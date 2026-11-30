@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,4 +88,36 @@ func (m *mockProvider) Name() string { return "mock" }
 func (m *mockProvider) Generate(ctx context.Context, req Request) (Response, error) {
 	m.calls++
 	return Response{Text: m.answer, Model: req.Model, Tokens: Tokens{Total: 10}, Usd: 0, Elapsed: 1}, nil
+}
+
+func TestCassetteSaveRedactsSecrets(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/c.json"
+	c, err := WrapCassette(&fakeSecretProvider{}, path, "record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Model: "m", User: "config token=abcd1234secret here"}
+	if _, err := c.Generate(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "abcd1234secret") || strings.Contains(string(b), "zzsecretvalue") {
+		t.Fatalf("secret written to cassette: %s", b)
+	}
+	// Replay still finds the entry by the unredacted request hash.
+	r, err := NewCassetteOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Generate(context.Background(), req); err != nil {
+		t.Fatalf("replay after redaction: %v", err)
+	}
+}
+
+type fakeSecretProvider struct{}
+
+func (fakeSecretProvider) Name() string { return "fake" }
+func (fakeSecretProvider) Generate(ctx context.Context, req Request) (Response, error) {
+	return Response{Text: `{"note":"password=zzsecretvalue"}`}, nil
 }

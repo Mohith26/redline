@@ -198,3 +198,34 @@ func TestKnownSignalsIncludesAll(t *testing.T) {
 		t.Fatalf("too few signals: %d", len(KnownSignals))
 	}
 }
+
+func TestLBSinkholeSignal(t *testing.T) {
+	mk := func(v float64, n int) []float64 {
+		s := make([]float64, n)
+		for i := range s {
+			s[i] = v
+		}
+		return s
+	}
+	ups := []UpstreamSeries{
+		{Upstream: "a", Reqs: mk(10, 20), Errs: mk(0, 20)},
+		{Upstream: "b", Reqs: mk(10, 20), Errs: mk(0, 20)},
+		{Upstream: "c", Reqs: mk(10, 20), Errs: mk(0, 20)},
+	}
+	in := SignalInput{TS: &Timeseries{Ticks: make([]Tick, 20)}, P: Protocol{WarmupEnd: 2, BaselineEnd: 6, VulnerableEnd: 8, TriggerEnd: 12, RecoveryEnd: 20}, LBUpstreams: ups}
+	if r := EvaluateSignals(in, []string{SignalLBSinkhole}); r[0].Seen {
+		t.Fatalf("even spread reported as sinkhole: %+v", r)
+	}
+	for i := 9; i < 14; i++ {
+		ups[0].Reqs[i], ups[0].Errs[i] = 80, 78
+	}
+	if r := EvaluateSignals(in, []string{SignalLBSinkhole}); !r[0].Seen {
+		t.Fatalf("sinkhole not seen: %+v", r)
+	}
+	for i := 9; i < 14; i++ {
+		ups[0].Errs[i] = 0 // draws traffic but serves it: not a sinkhole
+	}
+	if r := EvaluateSignals(in, []string{SignalLBSinkhole}); r[0].Seen {
+		t.Fatalf("healthy hot upstream reported as sinkhole: %+v", r)
+	}
+}

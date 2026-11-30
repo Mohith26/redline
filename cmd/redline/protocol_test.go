@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/types"
 )
 
 func writeRecs(t *testing.T, recs [][5]int64) string {
@@ -57,7 +58,8 @@ func TestEnrichFromRecordsLagAndRetries(t *testing.T) {
 func TestPhasePlanFastScalesSpec(t *testing.T) {
 	rc := &runCtx{profile: "fast"}
 	ph := rc.phasePlan(30)
-	if ph.Warmup != 12 || ph.Baseline != 12 || ph.Trigger != 12 || ph.Recovery != 48 || ph.RecoveryTail != 12 {
+	// The trigger duration is a lever value and is never scaled.
+	if ph.Warmup != 12 || ph.Baseline != 12 || ph.Vulnerable != 12 || ph.Trigger != 30 || ph.Recovery != 48 || ph.RecoveryTail != 12 {
 		t.Fatalf("fast phases: %+v", ph)
 	}
 	rc.profile = "standard"
@@ -122,5 +124,37 @@ func TestOverridesRenderWithDockerCompose(t *testing.T) {
 		if !strings.Contains(string(out), "internal: true") {
 			t.Fatalf("replicas=%d: network is not internal:\n%s", reps, out)
 		}
+	}
+}
+
+func TestExperimentLoadRule(t *testing.T) {
+	ty := targetYAML{Entry: "api", Replicas: 6}
+	surgeOnly := types.Hypothesis{Trigger: types.Trigger{Load: 1.6, DurationS: 30}}
+	if L, s := experimentLoad(surgeOnly, leversFromHypothesis(surgeOnly, ty), nil); L != 1 || s != 1.6 {
+		t.Fatalf("load-only trigger: L=%v surge=%v, want 1 and 1.6", L, s)
+	}
+	held := types.Hypothesis{Trigger: types.Trigger{Load: 1.5, DurationS: 20, CapacityLoss: &types.CapacityLoss{N: 2, Mode: "hang"}}}
+	if L, s := experimentLoad(held, leversFromHypothesis(held, ty), nil); L != 1.5 || s != 1 {
+		t.Fatalf("capacity-loss trigger: L=%v surge=%v, want 1.5 held and no surge", L, s)
+	}
+	noLoad := types.Hypothesis{Trigger: types.Trigger{DurationS: 20, RestartWave: 1}}
+	if L, s := experimentLoad(noLoad, leversFromHypothesis(noLoad, ty), nil); L != 1 || s != 1 {
+		t.Fatalf("restart without load: L=%v surge=%v", L, s)
+	}
+}
+
+func TestPlannerCompletesOnlyUnsetLevers(t *testing.T) {
+	rc := &runCtx{target: targetYAML{Entry: "api", Replicas: 6}}
+	rc.ncpu = 8
+	// No fleet: space() has no replicas, so only cores/load can be filled.
+	h := types.Hypothesis{Class: "retry_timeout", Trigger: types.Trigger{Load: 1.2, DurationS: 20}}
+	got, added := rc.completeLevers(h)
+	if got.Trigger.Load != 1.6 || len(added) == 0 {
+		t.Fatalf("retry_timeout: %+v %v", got.Trigger, added)
+	}
+	set := types.Hypothesis{Class: "retry_timeout", Trigger: types.Trigger{Load: 1.8, DurationS: 30}}
+	got, added = rc.completeLevers(set)
+	if got.Trigger.Load != 1.8 || len(added) != 0 {
+		t.Fatalf("agent-set load overridden: %+v %v", got.Trigger, added)
 	}
 }

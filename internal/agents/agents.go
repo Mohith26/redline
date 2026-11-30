@@ -32,10 +32,12 @@ const (
 	RoleSuspectMemoryGC      Role = "suspect.memory_gc"
 	RoleSuspectLBFailover    Role = "suspect.lb_failover"
 	RoleSuspectRecovery      Role = "suspect.recovery"
-	RolePlanner              Role = "planner"
-	RoleAnalyst              Role = "analyst"
-	RoleFixer                Role = "fixer"
-	RoleReporter             Role = "reporter"
+	// RoleSuspectAll is the M2 single agent: one call covering every class.
+	RoleSuspectAll Role = "suspect.all"
+	RolePlanner    Role = "planner"
+	RoleAnalyst    Role = "analyst"
+	RoleFixer      Role = "fixer"
+	RoleReporter   Role = "reporter"
 )
 
 // Suspect roles enumeration for round-robin fanning out.
@@ -179,7 +181,12 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 			if err != nil {
 				continue
 			}
-			if containsFold(text, e.Quote) || containsFold(e.Quote, text) {
+			// A blank (or near-blank) line matches nothing: otherwise any
+			// quote next to an empty line would pass.
+			if t := strings.TrimSpace(text); len(t) < 4 {
+				continue
+			}
+			if containsFold(text, e.Quote) || containsFold(e.Quote, strings.TrimSpace(text)) {
 				goto next
 			}
 		}
