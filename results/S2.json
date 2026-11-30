@@ -1,0 +1,273 @@
+{
+  "model": "qwen2.5:7b",
+  "rows": [
+    {
+      "target": "clean-go",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 7071,
+      "class": "lock_contention_core_scaling",
+      "err": "agents: citation check: quote \"s.mu.Unlock()\" not found near src/main.go:45"
+    },
+    {
+      "target": "clean-go",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 3425,
+      "class": "lock_contention_core_scaling"
+    },
+    {
+      "target": "clean-node",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 6000,
+      "class": "pools_queues"
+    },
+    {
+      "target": "clean-node",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 5229,
+      "class": "pools_queues"
+    },
+    {
+      "target": "clean-py",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4349,
+      "class": "lb_failover"
+    },
+    {
+      "target": "clean-py",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 2932,
+      "class": "lb_failover"
+    },
+    {
+      "target": "coldstart",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 3734,
+      "class": "lb_failover"
+    },
+    {
+      "target": "coldstart",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 2983,
+      "class": "lb_failover"
+    },
+    {
+      "target": "fanout",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 5056,
+      "class": "retry_timeout"
+    },
+    {
+      "target": "fanout",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 4050,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"retry: 2\" not found near src/aggr/main.go:30"
+    },
+    {
+      "target": "gcspiral",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 4159,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"evidence\\\":\\\"src/main.go:80\\\"\" not found near src/main.go:80"
+    },
+    {
+      "target": "gcspiral",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 3793,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"knobs: [kind: timeout, name: 3, evidence: src/main.go:80]\" not found near src/main.go:80"
+    },
+    {
+      "target": "herdlock",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 6021,
+      "class": "cache_stampede"
+    },
+    {
+      "target": "herdlock",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4410,
+      "class": "cache_stampede"
+    },
+    {
+      "target": "liarhealth",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 3454,
+      "class": "lb_failover"
+    },
+    {
+      "target": "liarhealth",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 2640,
+      "class": "lb_failover"
+    },
+    {
+      "target": "mailgate",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 5552,
+      "class": "lock_contention_core_scaling"
+    },
+    {
+      "target": "mailgate",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 5463,
+      "class": "lock_contention_core_scaling",
+      "err": "agents: citation check: quote \"fanOut(50)\" not found near src/gateway/main.go:55"
+    },
+    {
+      "target": "poolhog",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4616,
+      "class": "pools_queues",
+      "err": "agents: citation check: quote \"const c = await pool.connect();\" not found near src/server.js:22"
+    },
+    {
+      "target": "poolhog",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 5089,
+      "class": "pools_queues"
+    },
+    {
+      "target": "retrystorm",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 8249,
+      "class": "retry_timeout"
+    },
+    {
+      "target": "retrystorm",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 3709,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"retry: 3\" not found near src/edge/main.go:32"
+    },
+    {
+      "target": "sinkhole",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 3754,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"if err != nil { retryAfter := time.Until(nextRetry) context.WithTimeout(ctx, retryAfter) time.Sleep(retryAfter) }\" not found near go/service.go:42"
+    },
+    {
+      "target": "sinkhole",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": false,
+      "wall_ms": 3326,
+      "class": "retry_timeout",
+      "err": "agents: citation check: quote \"retryOnTimeout: true\" not found near topology.go:10"
+    },
+    {
+      "target": "stampede",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4585,
+      "class": "lb_failover"
+    },
+    {
+      "target": "stampede",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4107,
+      "class": "lb_failover"
+    },
+    {
+      "target": "timeoutcascade",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4288,
+      "class": "retry_timeout"
+    },
+    {
+      "target": "timeoutcascade",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 3392,
+      "class": "retry_timeout"
+    },
+    {
+      "target": "unboundq",
+      "condition": "with_code",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 4022,
+      "class": "lock_contention_core_scaling"
+    },
+    {
+      "target": "unboundq",
+      "condition": "topology_only",
+      "schema_valid": true,
+      "citation_valid": true,
+      "wall_ms": 3554,
+      "class": "lock_contention_core_scaling"
+    }
+  ],
+  "run_at": "2026-11-30T11:56:14Z",
+  "study": "S2",
+  "summary": {
+    "topology_only": {
+      "citation_valid": 10,
+      "citation_valid_pct": 66,
+      "n": 15,
+      "schema_valid": 15,
+      "schema_valid_pct": 100
+    },
+    "with_code": {
+      "citation_valid": 12,
+      "citation_valid_pct": 80,
+      "n": 15,
+      "schema_valid": 15,
+      "schema_valid_pct": 100
+    }
+  },
+  "title": "Code-access ablation: with code excerpts vs ServiceMap topology only"
+}
