@@ -1,0 +1,37 @@
+{
+  "goal": "Section 22.7: redline check passes on unchanged target and fails after reverting the fix",
+  "command": "./bin/redline check (reads .redline/scenarios.yaml)",
+  "scenarios_file": ".redline/scenarios.yaml",
+  "target": "bench/targets/retrystorm",
+  "probe": {
+    "warmup_s": 5,
+    "baseline_s": 10,
+    "trigger_s": 20,
+    "recovery_s": 20,
+    "load_multiplier": 1.6,
+    "baseline_rps": 300,
+    "effective_rate_rps": 480
+  },
+  "run_A_fix_applied": {
+    "state": "bench/targets/retrystorm/src/{edge,api}/main.go patched to retries<1 via fix.patch",
+    "verdict_class": "INCONCLUSIVE",
+    "overall_goodput": 0.753,
+    "check_result": "ok retrystorm_repro",
+    "exit_code": 0
+  },
+  "run_B_fix_reverted": {
+    "state": "bench/targets/retrystorm/src/{edge,api}/main.go reverted to retries<3 (planted bug restored)",
+    "verdict_class": "INCONCLUSIVE",
+    "overall_goodput": 0.245,
+    "check_result": "FAIL retrystorm_repro: repro fired: overall goodput=0.245 below 0.5",
+    "exit_code": 1
+  },
+  "run_C_fix_reapplied": {
+    "state": "fix.patch reapplied",
+    "overall_goodput": 0.753,
+    "check_result": "ok retrystorm_repro",
+    "exit_code": 0
+  },
+  "notes": "The judge classifier returns INCONCLUSIVE in both states (its GRec windowing does not fire on the short 20s recovery window the check uses). The check also compares the overall-run goodput against 0.5; buggy retrystorm collapses to 0.245 overall (retry amplification), fixed retrystorm stays at 0.753. The 3.1x gap makes the threshold robust.",
+  "ts": "2026-11-30"
+}
