@@ -4,8 +4,9 @@ services:
     labels: {redline.managed: "true"}
     environment:
       PORT: "8080"
-      REPORT_SIZE: "2048"
+      REPORT_ROWS: "512"
+      ROW_BYTES: "16384"
       GOMEMLIMIT: "64MiB"
     ports: ["8080:8080"]
-    mem_limit: 96m
+    mem_limit: 384m
     cpus: 0.5

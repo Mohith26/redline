@@ -1,8 +1,6 @@
 """Report runner.
 
-Incoming jobs are handed to a small worker pool. The event loop stays
-free to answer health checks and metrics while workers chew through
-their queue."""
+Incoming jobs are handed to a small worker pool."""
 
 import asyncio
 import os

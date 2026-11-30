@@ -29,7 +29,7 @@ def verify(record: str) -> bool:
 
 
 def touch(sid: str):
-    # last-seen update in the regional session store (sync client)
+    # last-seen update in the regional session store
     state["store"].set(f"seen:{sid}", int(time.time()))
     time.sleep(TOUCH_MS / 1000.0)
 

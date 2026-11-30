@@ -1,8 +1,8 @@
 # clean-go
 
-A control: a well-built Go service used as a false-positive check in the bench.
+A small Go session-counter service.
 
-- `api` (Go, :8080): simple request handler with sharded per-user state, bounded queue, admission control, and a readiness-aware health check.
+- `api` (Go, :8080): request handler that counts requests per user; `GET /healthz` is the health endpoint.
 
 ## Build and run
 

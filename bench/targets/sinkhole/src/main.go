@@ -10,9 +10,8 @@ import (
 	"time"
 )
 
-// index is the product index this node serves from. It is fetched from
-// object storage in the background after start so the listener comes up
-// right away.
+// index is the product index this node serves from, fetched from object
+// storage after start.
 var index atomic.Pointer[map[int]string]
 
 func env(k, def string) string {

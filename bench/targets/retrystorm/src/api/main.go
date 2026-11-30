@@ -21,8 +21,7 @@ func env(k, def string) string {
 	return def
 }
 
-// callStore reaches the storage layer. Retries protect against short
-// blips in the datastore so callers see a stable interface.
+// callStore reaches the storage layer.
 func callStore(path string) (*http.Response, error) {
 	var lastErr error
 	for i := 0; i < 3; i++ {

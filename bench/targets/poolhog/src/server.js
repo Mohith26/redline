@@ -32,8 +32,7 @@ async function ensureSchema() {
   }
 }
 
-// Preferences live in a separate profile store; a lookup takes about
-// 100 ms.
+// Preferences live in a separate profile store.
 async function loadPreferences(id) {
   await new Promise((r) => setTimeout(r, 90 + Math.random() * 20));
   return { theme: id % 2 ? "dark" : "light" };
