@@ -28,6 +28,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -155,8 +156,12 @@ type runCtx struct {
 	// Deterministic target config (target.yaml).
 	target targetYAML
 
+	// Working copy (runs/<inv-id>/worktree) of the target, so FIX never mutates
+	// bench/targets/<name>. Populated in stepBuild.
+	worktree string
+
 	// Discovered at FLEET_UP.
-	composeFile string // compose.yaml path
+	composeFile string // compose.yaml path (points into worktree once stepBuild runs)
 	composeOverride string // generated .redline/<inv>.yaml for labels
 	projectName string // docker compose --project-name
 	entryHostPort int  // host port the entry service publishes
@@ -251,17 +256,6 @@ func (rc *runCtx) close() { _ = rc.store.Close() }
 // cleanup reaps every container and network carrying our investigation label.
 // It also runs `docker compose down -v` to catch any resource compose made.
 func (rc *runCtx) cleanup(ctx context.Context) {
-	// If FIX mutated the target source, restore it. Known-issue workaround
-	// (notes/decisions.md Mon Nov 30 03:46 EST 2026): stepFix should apply
-	// the patch to a working copy, but the bootstrap version mutates
-	// bench/targets/<name>/src/ in place. Restore from git so a re-run sees
-	// the planted bug.
-	if rc.fixApplied && rc.targetDir != "" {
-		// git checkout -- <targetDir>/src is best-effort; fine if the target is
-		// outside a git tree.
-		rest := exec.CommandContext(ctx, "git", "-C", rc.targetDir, "checkout", "--", "src")
-		_ = rest.Run()
-	}
 	// compose down first - gives compose a chance to remove its volumes cleanly.
 	if rc.composeFile != "" {
 		args := []string{"compose", "-f", rc.composeFile, "--project-name", rc.projectName}
@@ -325,6 +319,17 @@ func (rc *runCtx) stepIntake(ctx context.Context) error {
 
 func (rc *runCtx) stepBuild(ctx context.Context) error {
 	fmt.Println("[BUILD] docker compose build")
+	// Copy target directory into runs/<inv>/worktree so FIX never mutates
+	// bench/targets/<name> (spec Section 13 step 1: "create a git worktree of
+	// the target at the investigated commit"). Build context is relative to
+	// compose.yaml, so pointing compose at the worktree reroutes all build
+	// contexts automatically.
+	wt := filepath.Join(rc.runsDir, "worktree")
+	if err := copyDir(rc.targetDir, wt); err != nil {
+		return fmt.Errorf("copy target to worktree: %w", err)
+	}
+	rc.worktree = wt
+	rc.composeFile = filepath.Join(wt, "compose.yaml")
 	// Generate a compose override file so every service picks up our investigation label.
 	override, err := rc.writeComposeOverride()
 	if err != nil {
@@ -337,6 +342,69 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 		return fmt.Errorf("docker compose build: %w", err)
 	}
 	return nil
+}
+
+// copyDir recursively copies src to dst. Symlinks are copied as regular files
+// (we don't expect any in bench/targets). File modes are preserved (important
+// for executable scripts and for Dockerfiles that rely on exec bits).
+func copyDir(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode().Perm())
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Resolve and copy the underlying file instead of the link.
+			resolved, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if !filepath.IsAbs(resolved) {
+				resolved = filepath.Join(filepath.Dir(path), resolved)
+			}
+			in, err := os.Open(resolved)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			defer out.Close()
+			if _, err := io.Copy(out, in); err != nil {
+				return err
+			}
+			return nil
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if _, err := io.Copy(out, in); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (rc *runCtx) writeComposeOverride() (string, error) {
@@ -609,22 +677,26 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 		return fmt.Errorf("read fix.patch: %w", err)
 	}
 	rc.fixPatchPath = patchPath
+	// Patch target: the per-investigation worktree populated in stepBuild.
+	// This keeps bench/targets/<name> immutable across runs.
+	if rc.worktree == "" {
+		return fmt.Errorf("stepFix: worktree not populated; stepBuild must run first")
+	}
 	// Try fixer.Apply (git apply) first because it is the spec Section 13 path.
-	// On this repo, git apply can report "Skipped" when the target lives under
-	// the parent repo's working tree even though `patch -p1` applies cleanly;
-	// so we fall back to `patch -p1` if git apply left the files unchanged.
+	// The worktree is not a git repo, so git apply often reports "Skipped"; we
+	// fall back to `patch -p1` when the files are still unchanged.
 	fixerErr := fixer.Apply(ctx, fixer.Fix{
 		FindingID:      "pending",
-		TargetWorktree: rc.targetDir,
+		TargetWorktree: rc.worktree,
 		Patch:          patch,
 	})
 	if fixerErr != nil {
 		fmt.Printf("[FIX] fixer.Apply failed (%v); trying patch -p1\n", fixerErr)
 	}
-	if !patchLandedOnDisk(rc.targetDir) {
+	if !patchLandedOnDisk(rc.worktree) {
 		fmt.Println("[FIX] git apply left files unchanged; using patch -p1 fallback")
 		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", patchPath)
-		cmd.Dir = rc.targetDir
+		cmd.Dir = rc.worktree
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {

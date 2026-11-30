@@ -175,6 +175,43 @@ func TestFlagParsingAfterTarget(t *testing.T) {
 	}
 }
 
+func TestCopyDirIsolatesTarget(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "b.txt"), []byte("beta"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "worktree")
+	if err := copyDir(src, dst); err != nil {
+		t.Fatalf("copyDir: %v", err)
+	}
+	// Mutate the copy and confirm the original is unchanged - this is the
+	// whole point of the fix: FIX must never touch bench/targets/<name>.
+	if err := os.WriteFile(filepath.Join(dst, "a.txt"), []byte("MUTATED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(src, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "alpha" {
+		t.Errorf("source mutated: %q", got)
+	}
+	// Nested file copied.
+	nested, err := os.ReadFile(filepath.Join(dst, "sub", "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(nested) != "beta" {
+		t.Errorf("nested=%q", nested)
+	}
+}
+
 func mustAbs(t *testing.T, rel string) string {
 	t.Helper()
 	abs, err := filepath.Abs(rel)
