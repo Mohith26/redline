@@ -45,6 +45,10 @@ func RunCell(ctx context.Context, binary, targetPath string, method Method, seed
 		args = append(args, "--llm", "cassette")
 	}
 	args = append(args, "--seed", fmt.Sprintf("%d", seed))
+	// Point the child redline at the harness's runsDir so latestFinding()
+	// picks up the finding below; without this the child writes to its own
+	// default "runs/" and the harness sees empty cells.
+	args = append(args, "--runs-dir", runsDir)
 
 	start := time.Now()
 	cmd := exec.CommandContext(runCtx, binary, args...)
