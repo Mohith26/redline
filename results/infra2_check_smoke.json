@@ -1,0 +1,7 @@
+{
+  "id": "infra2_check_smoke",
+  "command": "cd /tmp/rl-infra2-check && redline check --scenarios .redline/scenarios.yaml (scenario: retrystorm target_dir, baseline_rps 50, load 1.6, edge_lever load, edge_redline 4.0)",
+  "note": "Smoke test of the redline check compose path: internal project network via sandbox.ComposeOverride, rl-ingress as the only published port. The edge_redline value is a test input, not a measured redline.",
+  "exit_code": 0,
+  "output": "## redline check: PASS\n\n2 check(s), 0 failed.\n\n| scenario | check | setting | recorded | now | result |\n|---|---|---|---|---|---|\n| retrystorm_repro | repro | load=1.60x | STABLE | STABLE | ok |\n| retrystorm_repro | edge | load=3.400x (redline 4.000x - 15%) | collapse at load>=4.000x | STABLE | ok |\n\nJudge thresholds (internal/judge defaults): stable_frac=0.9 collapse_frac=0.5 collapse_win_s=5 recovery_frac=0.9 baseline_cv_max=0.05 generator_lag_max=0.02 hysteresis_frac=0.9\n"
+}

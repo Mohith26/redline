@@ -218,3 +218,22 @@ func TestCheckEndToEndRealRLLoad(t *testing.T) {
 		t.Fatalf("expected repro ok and edge failure:\n%s", buf.String())
 	}
 }
+
+func TestComposeServiceNamesAndEgressOptIn(t *testing.T) {
+	dir := t.TempDir()
+	cf := filepath.Join(dir, "compose.yaml")
+	os.WriteFile(cf, []byte("services:\n  edge:\n    build: {context: .}\n    ports: [\"8080:8080\"]\n  api:\n    image: x\nvolumes:\n  data:\n"), 0o644)
+	got := composeServiceNames(cf)
+	if strings.Join(got, ",") != "edge,api" {
+		t.Fatalf("services=%v", got)
+	}
+	ty := filepath.Join(dir, "target.yaml")
+	os.WriteFile(ty, []byte("name: x\nnetwork:\n  egress: true # opt in\n"), 0o644)
+	if !targetAllowsEgress(ty) {
+		t.Fatal("egress opt-in not detected")
+	}
+	os.WriteFile(ty, []byte("name: x\n"), 0o644)
+	if targetAllowsEgress(ty) {
+		t.Fatal("egress must default to off")
+	}
+}

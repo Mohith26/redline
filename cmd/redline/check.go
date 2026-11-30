@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/sandbox"
 )
 
 // edgeProbeMargin is the Section 18.1 tolerance: the edge may not move down
@@ -475,6 +476,67 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	return judge.Classify(ts, p, th), nil
 }
 
+// composeServiceNames lists the top-level service names in a compose file
+// (two-space indented keys under "services:").
+func composeServiceNames(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	in := false
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, " ") {
+			in = strings.HasPrefix(line, "services:")
+			continue
+		}
+		if in && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
+			if k, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+// targetAllowsEgress reports the target.yaml opt-in for outbound internet:
+// a line "egress: true" (top level or under network:).
+func targetAllowsEgress(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && strings.TrimSpace(k) == "egress" {
+			v = strings.TrimSpace(v)
+			if i := strings.Index(v, "#"); i >= 0 {
+				v = strings.TrimSpace(v[:i])
+			}
+			return v == "true"
+		}
+	}
+	return false
+}
+
+// findRepoRoot walks up from dir to the directory holding cmd/rl-lb/Dockerfile.
+func findRepoRoot(dir string) string {
+	d, _ := filepath.Abs(dir)
+	for {
+		if _, err := os.Stat(filepath.Join(d, "cmd", "rl-lb", "Dockerfile")); err == nil {
+			return d
+		}
+		p := filepath.Dir(d)
+		if p == d {
+			return ""
+		}
+		d = p
+	}
+}
+
 // freeLocalAddr returns a free 127.0.0.1 TCP address for rl-load's control endpoint.
 func freeLocalAddr() (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -535,6 +597,8 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 		return "", fmt.Errorf("compose.yaml missing in %s", targetDir)
 	}
 	entry, port := e.Entry, e.Port
+	var services []string
+	allowEgress := false
 	if ty, err := readTargetYAML(filepath.Join(targetDir, "target.yaml")); err == nil {
 		if entry == "" {
 			entry = ty.Entry
@@ -542,6 +606,8 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 		if port == 0 {
 			port = ty.Port
 		}
+		services = append(services, ty.Dependencies...)
+		allowEgress = targetAllowsEgress(filepath.Join(targetDir, "target.yaml"))
 	}
 	if entry == "" {
 		entry = "edge"
@@ -549,10 +615,19 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	if port == 0 {
 		port = 8080
 	}
+	services = append(services, composeServiceNames(composeFile)...)
 	id := fmt.Sprintf("check-%d", time.Now().UnixNano())
 	project := "rl-" + id
+	// Section 7.1: internal project network, no target ports, rl-lb ingress
+	// on 127.0.0.1 is the only way in.
+	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
+		InvestigationID: id, Entry: entry, Port: port, Services: services,
+		AllowEgress: allowEgress, IngressBuildContext: findRepoRoot(targetDir),
+	})
+	if err != nil {
+		return "", err
+	}
 	override := filepath.Join(os.TempDir(), project+".override.yaml")
-	ov := "services:\n  " + entry + ":\n    labels:\n      redline.investigation: \"" + id + "\"\n      redline.managed: \"true\"\n    ports: !override\n      - \"127.0.0.1::" + strconv.Itoa(port) + "\"\n"
 	if err := os.WriteFile(override, []byte(ov), 0o644); err != nil {
 		return "", err
 	}
@@ -563,6 +638,7 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 		tctx, tc := context.WithTimeout(context.Background(), 90*time.Second)
 		defer tc()
 		_ = exec.CommandContext(tctx, "docker", composeArgs("down", "-v", "--remove-orphans")...).Run()
+		_, _ = sandbox.Reap(tctx, id)
 		os.Remove(override)
 	})
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -570,7 +646,7 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	if out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("compose up: %w: %s", err, out)
 	}
-	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", entry, strconv.Itoa(port))...).Output()
+	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", sandbox.ComposeIngressService, strconv.Itoa(port))...).Output()
 	if err != nil {
 		return "", fmt.Errorf("compose port: %w", err)
 	}
