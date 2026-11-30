@@ -56,7 +56,7 @@ func cmdBenchImpl(args []string) error {
 	profile := fs.String("profile", "fast", "run profile")
 	budget := fs.Int("budget-runs", 30, "experiment run budget per cell (Section 14.3)")
 	agentLLM := fs.String("agent-llm", "ollama", "llm mode for single_agent and team: ollama (live, records a cassette) or cassette")
-	model := fs.String("model", "qwen2.5:7b", "local model for agent methods")
+	model := fs.String("model", "", "local model for agent methods ('' = the engine's default; the cell records the model the engine reports)")
 	detectOnly := fs.Bool("detect-only", true, "stop each cell after TEST (no trace/fix/verify)")
 	validation := fs.String("require-validated", "", "zoo_validation.json; bug targets without pass=true are skipped")
 	study := fs.String("study", "S1", "study id written into the results file")

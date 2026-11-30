@@ -740,7 +740,7 @@ func (d *driver) runCell(ctx context.Context, c CellSpec, key, targetTree string
 	switch {
 	case llm == "ollama":
 		res.Model = cfg.Model
-		res.LLMPath = "ollama live (" + cfg.Model + "), calls recorded to <runs_dir>/<investigation>/cassette.json"
+		res.LLMPath = "ollama live (" + cfg0(cfg.Model) + "), calls recorded to <runs_dir>/<investigation>/cassette.json"
 	case llm == "cassette":
 		res.Model = cfg.Model
 		res.LLMPath = "cassette replay (no live model calls)"
@@ -937,8 +937,9 @@ func (d *driver) readSummary(res *CellResult, ak AnswerKey) error {
 			res.CassettePath, res.CassetteSHA256 = cp, hex.EncodeToString(h[:])
 		}
 	}
-	if res.LLM != "none" && res.Model == "" {
-		res.Model = s.Model
+	if res.LLM != "none" && s.Model != "" {
+		res.Model = s.Model // what the engine actually used
+		res.LLMPath = strings.Replace(res.LLMPath, "("+cfg0(d.cfg.Model)+")", "("+s.Model+")", 1)
 	}
 	return nil
 }
@@ -1186,4 +1187,11 @@ func expandTargets(spec, root string) ([]string, error) {
 		return bug, nil
 	}
 	return append(ctl, bug...), nil
+}
+
+func cfg0(m string) string {
+	if m == "" {
+		return "engine default model"
+	}
+	return m
 }
