@@ -1,0 +1,14 @@
+name: mailgate
+entry: gateway
+port: 8080
+replicas: 6
+dependencies: [mailbox]
+traffic:
+  baseline_rps: 400
+  mix:
+    - {method: GET,  path: "/inbox?user={user}",            weight: 0.7}
+    - {method: POST, path: "/send?user={user}",             weight: 0.2}
+    - {method: GET,  path: "/search?user={user}&q={word}",  weight: 0.1}
+  slo_ms: 500
+  client_retry: {max: 3, backoff: none, timeout_ms: 1000}
+flush_commands: []

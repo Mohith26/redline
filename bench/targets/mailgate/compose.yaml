@@ -1,0 +1,26 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SVC: gateway
+    labels:
+      redline.managed: "true"
+    environment:
+      PORT: "8080"
+      MAILBOX_URL: "http://mailbox:8081"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - mailbox
+  mailbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SVC: mailbox
+    labels:
+      redline.managed: "true"
+    environment:
+      PORT: "8081"
