@@ -105,15 +105,17 @@ Rows are targets; columns are methods. Each cell shows `found/N (median_wall_s)`
 
 | target | random | sweep |
 |---|---|---|
-| clean-go | 0/1 (243s) | 0/1 (250s) |
+| clean-go | 0/1 (196s) | 0/1 (194s) |
 
 ### Aggregate
 
 | method | found rate | median wall s | n cells |
 |---|---|---|---|
-| random | 0/1 (0%) | 243 | 1 |
-| sweep | 0/1 (0%) | 250 | 1 |
+| random | 0/1 (0%) | 196 | 1 |
+| sweep | 0/1 (0%) | 194 | 1 |
 <!-- BENCH_RESULTS_END -->
+
+
 
 
 See `notes/FINAL_REPORT.md` for the complete session log.
