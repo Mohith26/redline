@@ -2,51 +2,65 @@ package main
 
 import (
 	"encoding/json"
+	"hash/crc32"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 )
 
 type Row struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Blob  []byte `json:"blob"`
+	ID   int
+	Name string
+	Tags []string
+	Blob []byte
 }
 
-// buildReport allocates a fresh batch of rows for each call. Each row's
-// Blob is a small byte slice; the total is sized so the whole working
-// set lives inside the configured memory limit at light load.
-func buildReport(n int) []Row {
+// buildReport materializes the report rows for one request. Each row
+// carries its raw record bytes so the summary can checksum them.
+func buildReport(n, rowBytes int) []Row {
 	out := make([]Row, 0, n)
 	for i := 0; i < n; i++ {
-		b := make([]byte, 4096)
-		for j := range b {
-			b[j] = byte(i)
+		b := make([]byte, rowBytes)
+		for j := 0; j < len(b); j++ {
+			b[j] = byte(i + j)
 		}
-		out = append(out, Row{ID: i, Name: "r-" + itoa(i), Blob: b})
+		tags := []string{"region-" + strconv.Itoa(i%7), "team-" + strconv.Itoa(i%13), "sku-" + strconv.Itoa(i)}
+		out = append(out, Row{ID: i, Name: "r-" + strconv.Itoa(i), Tags: tags, Blob: b})
 	}
 	return out
 }
 
-func itoa(x int) string {
-	if x == 0 {
-		return "0"
-	}
-	buf := make([]byte, 0, 10)
-	for x > 0 {
-		buf = append([]byte{byte('0' + x%10)}, buf...)
-		x /= 10
-	}
-	return string(buf)
+type Summary struct {
+	Rows     int    `json:"rows"`
+	Bytes    int    `json:"bytes"`
+	Checksum uint32 `json:"checksum"`
 }
 
-var reportSize = 256
+func summarize(rows []Row) Summary {
+	s := Summary{Rows: len(rows)}
+	h := crc32.NewIEEE()
+	for _, r := range rows {
+		for _, t := range r.Tags {
+			h.Write([]byte(t))
+		}
+		h.Write(r.Blob)
+		s.Bytes += len(r.Blob)
+	}
+	s.Checksum = h.Sum32()
+	return s
+}
+
+var (
+	reportRows = envInt("REPORT_ROWS", 8192)
+	rowBytes   = envInt("ROW_BYTES", 2048)
+)
 
 func report(w http.ResponseWriter, r *http.Request) {
-	rows := buildReport(reportSize)
+	rows := buildReport(reportRows, rowBytes)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(rows)
+	_ = json.NewEncoder(w).Encode(summarize(rows))
 }
 
 func health(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"ok":true}`)) }
@@ -58,26 +72,19 @@ func env(k, def string) string {
 	return def
 }
 
-func main() {
-	// tune working set via REPORT_SIZE
-	if v := os.Getenv("REPORT_SIZE"); v != "" {
-		var n int
-		for _, c := range v {
-			if c < '0' || c > '9' {
-				n = 0
-				break
-			}
-			n = n*10 + int(c-'0')
-		}
-		if n > 0 {
-			reportSize = n
-		}
+func envInt(k string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(k)); err == nil && n > 0 {
+		return n
 	}
+	return def
+}
+
+func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", health)
 	mux.HandleFunc("/", report)
 	addr := ":" + env("PORT", "8080")
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 3 * time.Second}
-	log.Println("gcspiral on", addr, "rows=", reportSize)
+	log.Println("report on", addr, "rows=", reportRows, "row_bytes=", rowBytes)
 	log.Fatal(srv.ListenAndServe())
 }

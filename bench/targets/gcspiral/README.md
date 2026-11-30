@@ -2,15 +2,15 @@
 
 A small report generator.
 
-- `report` (Go, :8080): `GET /` returns a JSON array of 256 rows, each carrying a 4 KiB blob. Rows are freshly built per request.
+- `report` (Go, :8080): `GET /` builds a report of 8,192 rows (each row carries tags and its 2 KiB raw record) and returns a checksum summary as JSON. Rows are freshly built per request. `GET /healthz` is a liveness probe.
 
-Container memory limit is 160 MiB and `GOMEMLIMIT` is 128 MiB.
+Each replica runs with 0.5 CPU, a 384 MiB container memory limit, and `GOMEMLIMIT=64MiB`.
 
 ## Build and run
 
 ```
 docker compose up --build
-curl http://localhost:8080/ > /dev/null
+curl http://localhost:8080/
 ```
 
 ## Deployment shape

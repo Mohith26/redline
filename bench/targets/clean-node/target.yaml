@@ -1,7 +1,7 @@
 name: clean-node
 entry: api
 port: 8080
-replicas: 3
+replicas: 6
 dependencies: [db]
 traffic:
   baseline_rps: 30

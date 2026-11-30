@@ -4,8 +4,7 @@ import { request } from "undici";
 
 const BACK_URL = process.env.BACK_URL || "http://back:8081";
 
-// Snappy timeout on upstream calls so one slow backend does not bog down
-// the edge.
+// Upstream call timeout.
 const UPSTREAM_TIMEOUT_MS = parseInt(
   process.env.UPSTREAM_TIMEOUT_MS || "150",
   10

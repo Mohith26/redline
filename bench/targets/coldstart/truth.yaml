@@ -2,22 +2,25 @@
 name: coldstart
 bug_class: recovery
 location:
-  file: src/app.py
-  line_start: 22
-  line_end: 30
+  files:
+    - {file: src/app.py, line_start: 25, line_end: 58}
+    - {file: src/app.py, line_start: 63, line_end: 72}
 mechanism: |
-  On startup, every replica replays the same WARM_SIZE=2000 records from
-  Redis before marking itself ready. During a restart wave, Redis becomes
-  the bottleneck: N replicas simultaneously pull 2,000 entries each.
-  Meanwhile the load balancer pushes traffic at replicas as soon as they
-  bind the port. There is no slow-start ramp, no readiness-gated LB, and
-  no per-replica backoff on warmup. The service enters a self-sustaining
-  loop of slow starts and backlog spikes.
+  On startup each replica replays up to 2,000 recent session records and
+  verifies each one synchronously on the event loop (about 6 s), but the
+  replay runs as a background task after the server is already accepting
+  traffic, and the load balancer sends a restarted replica its full share
+  at once (no slow start). Requests queue behind the blocked loop, time
+  out, and clients retry (3x, no backoff). Every request also does a
+  blocking 30 ms session-store write on the event loop, so a replica
+  serves about 33 rps; once the replay ends, the retried and abandoned
+  backlog plus the amplified arrival rate stay above what the fleet can
+  serve, even at half the baseline load.
 known_trigger:
   env:
     client_retry: {max: 3, backoff: none, timeout_ms: 1000}
   trigger:
-    restart_wave: {k: 6}
+    restart_wave: {k: 3}
     load: 1.0
     duration_s: 10
 expected_verdict: METASTABLE_STUCK

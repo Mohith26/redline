@@ -45,6 +45,12 @@ func search(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"hits":[]}`))
 }
 
+func session(w http.ResponseWriter, r *http.Request) {
+	// session write to the datastore
+	time.Sleep(time.Duration(20+rand.Intn(6)) * time.Millisecond)
+	w.Write([]byte(`{"ok":true}`))
+}
+
 func health(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
@@ -54,6 +60,7 @@ func main() {
 	mux.HandleFunc("/inbox", listInbox)
 	mux.HandleFunc("/send", send)
 	mux.HandleFunc("/search", search)
+	mux.HandleFunc("/session", session)
 	mux.HandleFunc("/healthz", health)
 	addr := ":" + env("PORT", "8081")
 	log.Println("mailbox on", addr)

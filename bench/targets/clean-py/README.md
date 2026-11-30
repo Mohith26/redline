@@ -1,6 +1,6 @@
 # clean-py
 
-A control Python service used as a false-positive check in the bench.
+A small product catalog.
 
-- `catalog` (Python / FastAPI, :8080): coalesced lookaside cache in front of a simulated backend, bounded in-flight, admission control.
-- `cache` (Redis 7): product cache with jittered TTL.
+- `catalog` (Python / FastAPI, :8080): `GET /product/{id}` serves products from a Redis cache in front of a simulated backend.
+- `cache` (Redis 7): product cache.

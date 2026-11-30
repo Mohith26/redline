@@ -5,9 +5,13 @@ services:
     environment:
       PG_DSN: "postgres://app:app@db:5432/app"
       REDIS_URL: "redis://cache:6379/0"
-      CACHE_TTL: "300"
+      CACHE_TTL: "600"
+      N_PRODUCTS: "20000"
+      PG_POOL: "2"
       PORT: "8080"
     ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 192m
     depends_on: [db, cache]
   db:
     image: postgres:16-alpine
@@ -16,6 +20,8 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
+    mem_limit: 512m
   cache:
     image: redis:7-alpine
     labels: {redline.managed: "true"}
+    mem_limit: 256m

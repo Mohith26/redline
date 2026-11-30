@@ -7,6 +7,8 @@ services:
       IDP_URL: "http://idp:8081"
       APP_MODULE: "app"
     ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 160m
     depends_on: [idp]
   idp:
     build: {context: ., dockerfile: Dockerfile}
@@ -14,5 +16,9 @@ services:
     environment:
       PORT: "8081"
       APP_MODULE: "idp"
-      IDP_CONCURRENCY: "1"
-      TOKEN_TTL: "3"
+      IDP_SLOTS: "8"
+      TOKEN_TTL: "15"
+      TOKEN_MS: "200"
+      API_MS: "40"
+    cpus: 1.0
+    mem_limit: 256m

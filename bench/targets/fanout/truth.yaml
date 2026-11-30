@@ -3,8 +3,8 @@ name: fanout
 bug_class: retry_timeout
 location:
   files:
-    - {file: src/aggr/main.go, line_start: 26, line_end: 42}
-    - {file: src/aggr/main.go, line_start: 44, line_end: 60}
+    - {file: src/aggr/main.go, line_start: 16, line_end: 40}
+    - {file: src/aggr/main.go, line_start: 42, line_end: 63}
 mechanism: |
   Each user request issues 20 parallel sub-calls to the shard service.
   Each sub-call does up to 2 retries with no backoff. One user request

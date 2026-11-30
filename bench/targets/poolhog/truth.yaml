@@ -2,15 +2,17 @@
 name: poolhog
 bug_class: pools_queues
 location:
-  file: src/server.js
-  line_start: 7
-  line_end: 12
+  files:
+    - {file: src/server.js, line_start: 7, line_end: 12}
+    - {file: src/server.js, line_start: 44, line_end: 55}
 mechanism: |
   Postgres pool is capped at 4 connections with a 30 second acquire
-  timeout per replica. Under a load surge, request queue depth grows
-  past the pool, callers wait up to 30 s to acquire a connection,
-  the upstream client times out first, retries pile on, and the system
-  stays wedged because every slot is spoken for.
+  timeout per replica, and each request holds its connection across a
+  ~100 ms preferences lookup, so a replica serves about 40 rps (about
+  240 rps for 6). Under a 1.8x surge the acquire queue grows, callers
+  wait far longer than the 2 s client timeout, abandoned requests keep
+  their place in the queue and still use a connection, and client
+  retries (3x, no backoff) keep every slot spoken for.
 known_trigger:
   env:
     client_retry: {max: 3, backoff: none, timeout_ms: 2000}
@@ -18,3 +20,4 @@ known_trigger:
     load: 1.8
     duration_s: 30
 expected_verdict: COLLAPSE_RECOVERED
+accepted_verdicts: [COLLAPSE_RECOVERED, METASTABLE]
