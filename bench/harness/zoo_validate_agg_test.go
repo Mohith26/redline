@@ -16,7 +16,7 @@ func TestAggregateZooStatus(t *testing.T) {
 	for i, n := range ZooTargets {
 		r := ZooResult{Name: n, Kind: "bug", Pass: true, FinishedAt: "x",
 			BaselineAttempts: []string{"STABLE", "INCONCLUSIVE", "STABLE", "STABLE"},
-			BaselineRuns: []RunRecord{{Seed: 2, Verdict: "INCONCLUSIVE", InconclusiveCause: "generator lag: mean 0.03 > 0.02"}}}
+			BaselineRuns:     []RunRecord{{Seed: 2, Verdict: "INCONCLUSIVE", InconclusiveCause: "generator lag: mean 0.03 > 0.02"}}}
 		d := ZooTargetDoc{Target: n, Status: "finished", Pass: true, HarnessCommit: "h1", Result: r}
 		if i == 0 {
 			d.Status, d.Result.FinishedAt = "in_progress", ""
