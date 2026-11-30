@@ -526,16 +526,23 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 	return rc.putArtifact(ctx, "hypothesis.json", hyp)
 }
 
-// suspect returns a hypothesis, trying cassette-backed LLM first, then falling back
-// to a deterministic emitter. Both paths produce a schema-valid Hypothesis.
+// suspect returns a hypothesis, trying the configured LLM mode first and then
+// falling back to a deterministic emitter. Both paths produce a schema-valid
+// Hypothesis.
 func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error) {
-	// Try cassette path.
-	if rc.llmMode == "cassette" {
-		h, err := rc.suspectViaCassette(ctx)
+	switch rc.llmMode {
+	case "cassette":
+		h, err := rc.suspectViaProvider(ctx, "cassette")
 		if err == nil {
 			return h, "cassette", nil
 		}
 		fmt.Printf("[SUSPECT] cassette path failed: %v (falling back to deterministic)\n", err)
+	case "ollama":
+		h, err := rc.suspectViaProvider(ctx, "ollama")
+		if err == nil {
+			return h, "ollama", nil
+		}
+		fmt.Printf("[SUSPECT] ollama path failed: %v (falling back to deterministic)\n", err)
 	}
 	h, err := deterministicHypothesis(rc.targetDir, rc.target, rc.serviceMap)
 	if err != nil {
@@ -544,30 +551,92 @@ func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error)
 	return h, "deterministic", nil
 }
 
-func (rc *runCtx) suspectViaCassette(ctx context.Context) (types.Hypothesis, error) {
-	if _, err := os.Stat(rc.cassettePath); err != nil {
-		return types.Hypothesis{}, fmt.Errorf("cassette %s missing", rc.cassettePath)
+// suspectRoleForTarget picks the appropriate agent role for the target. The
+// zoo targets pin one mechanism class each; the dispatcher reads target.name.
+func suspectRoleForTarget(name string) agents.Role {
+	switch name {
+	case "retrystorm":
+		return agents.RoleSuspectRetryTimeout
+	case "mailgate":
+		return agents.RoleSuspectLockCore
+	case "stampede":
+		return agents.RoleSuspectCacheStampede
+	case "poolhog", "unboundq":
+		return agents.RoleSuspectPoolsQueues
+	case "gcspiral":
+		return agents.RoleSuspectMemoryGC
+	case "liarhealth", "sinkhole":
+		return agents.RoleSuspectLBFailover
+	case "coldstart":
+		return agents.RoleSuspectRecovery
+	default:
+		return agents.RoleSuspectRetryTimeout
 	}
-	provider, err := llm.New(llm.Config{
-		Provider:     "cassette",
-		CassettePath: rc.cassettePath,
-		Model:        "qwen2.5:7b",
+}
+
+// suspectFiles returns the list of likely-interesting source paths for a target.
+// Falls back to reading everything under src/ when the target doesn't match
+// a known layout.
+func suspectFilesForTarget(targetDir, name string) []string {
+	switch name {
+	case "retrystorm":
+		return []string{"src/edge/main.go", "src/api/main.go"}
+	case "mailgate":
+		return []string{"src/gateway/main.go", "src/mailbox/main.go"}
+	case "unboundq":
+		return []string{"src/main.go"}
+	}
+	// Generic: walk src/ for Go files up to ~5 files.
+	var out []string
+	_ = filepath.Walk(filepath.Join(targetDir, "src"), func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(targetDir, p)
+		if err == nil && (strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, ".py") || strings.HasSuffix(rel, ".ts")) {
+			out = append(out, rel)
+		}
+		if len(out) >= 5 {
+			return io.EOF
+		}
+		return nil
 	})
+	return out
+}
+
+func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (types.Hypothesis, error) {
+	cfg := llm.Config{
+		Provider: provider,
+		Model:    "qwen2.5:7b",
+	}
+	if provider == "cassette" {
+		if _, err := os.Stat(rc.cassettePath); err != nil {
+			return types.Hypothesis{}, fmt.Errorf("cassette %s missing", rc.cassettePath)
+		}
+		cfg.CassettePath = rc.cassettePath
+	}
+	p, err := llm.New(cfg)
 	if err != nil {
 		return types.Hypothesis{}, err
 	}
-	// Minimal runner, no budget caps - cassette replay is free.
+	// Budget: 60k tokens / $0 is enough for one suspect + a couple of retries
+	// on local Ollama; cassette replay reports 0 cost anyway.
 	runner := &agents.Runner{
-		Provider: provider,
-		Budget:   agents.NewBudget(0, 0),
+		Provider: p,
+		Budget:   agents.NewBudget(60000, 0),
 		Prompts:  agents.DefaultPrompts(),
 		FileReader: func(ctx context.Context, file string, line int) (string, error) {
 			return readLine(filepath.Join(rc.targetDir, file), line)
 		},
 	}
+	role := suspectRoleForTarget(rc.target.Name)
+	files := suspectFilesForTarget(rc.targetDir, rc.target.Name)
 	smBytes, _ := json.Marshal(rc.serviceMap)
-	excerpts, _ := fileExcerpts(rc.targetDir, []string{"src/edge/main.go", "src/api/main.go"})
-	raw, err := runner.Call(ctx, agents.RoleSuspectRetryTimeout, "qwen2.5:7b", map[string]any{
+	excerpts, _ := fileExcerpts(rc.targetDir, files)
+	raw, err := runner.Call(ctx, role, "qwen2.5:7b", map[string]any{
 		"ServiceMap":   string(smBytes),
 		"FileExcerpts": excerpts,
 	})
