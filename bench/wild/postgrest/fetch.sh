@@ -9,4 +9,7 @@ git clone --quiet --depth 1 --branch v13.0.8 --filter=blob:none --sparse https:/
 git -C src sparse-checkout set src main
 test "$(git -C src rev-parse HEAD)" = "f9e1af2fa55dbc9f505e11814aaf90ddf7ec3659"
 rm -rf src/.git
+# Agents read production code only: drop tests, test data and mocks.
+find src \( -name "*_test.go" -o -name "*_test.hs" \) -delete
+find src -depth -type d \( -name testdata -o -name mocks -o -name test -o -name tests \) -exec rm -rf {} +
 echo "fetched PostgREST/postgrest@v13.0.8 (f9e1af2fa55dbc9f505e11814aaf90ddf7ec3659) into $(pwd)/src"
