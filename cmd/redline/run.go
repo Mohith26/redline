@@ -81,10 +81,11 @@ func cmdRunImpl(args []string) error {
 
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	profile := fs.String("profile", "standard", "run profile: standard or fast")
-	llmMode := fs.String("llm", "ollama", "llm mode: ollama, cassette, anthropic, openai")
+	llmMode := fs.String("llm", "ollama", "llm mode: ollama, cassette, anthropic, openai, none")
 	cassettePath := fs.String("cassette", "", "cassette file path (default cassettes/<target>.json)")
 	keepContainers := fs.Bool("keep-containers", false, "do not reap docker resources on exit (debug only)")
 	runsDir := fs.String("runs-dir", "runs", "root dir for per-investigation artifacts and state.db")
+	seedFlag := fs.Int64("seed", 1, "RNG seed for arrivals and templates")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -99,6 +100,7 @@ func cmdRunImpl(args []string) error {
 	if err != nil {
 		return err
 	}
+	rc.seed = *seedFlag
 	defer rc.close()
 	// Guaranteed reap even on error, unless --keep-containers.
 	defer func() {
