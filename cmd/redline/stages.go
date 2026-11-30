@@ -252,6 +252,9 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 		}
 	} else {
 		for _, c := range rc.candidates {
+			if rc.decided(c.Hyp.ID) {
+				continue // decided before a resume
+			}
 			if rc.budgetLeft() <= 0 {
 				rc.outcomes = append(rc.outcomes, hypOutcome{Candidate: c, Effective: c.Hyp, Status: StatusUnresolved, Reason: "not tested: run budget exhausted"})
 				continue
@@ -267,6 +270,7 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 			fmt.Printf("[TEST] %s -> %s (%s)\n", c.Hyp.ID, o.Status, o.Reason)
 			rc.outcomes = append(rc.outcomes, o)
 			rc.pickFinding()
+			rc.saveState()
 		}
 	}
 	rc.pickFinding()

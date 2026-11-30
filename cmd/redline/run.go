@@ -95,6 +95,7 @@ func cmdRunImpl(args []string) error {
 	modelFlag := fs.String("model", "qwen2.5:7b", "local model for agent roles")
 	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
 	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
+	resumeInv := fs.String("resume", "", "resume investigation <inv-id> under --runs-dir after a crash or kill")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
@@ -106,45 +107,56 @@ func cmdRunImpl(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	rc, err := newRunCtx(ctx, targetRef, *profile, *llmMode, *cassettePath, *runsDir)
-	if err != nil {
-		return err
-	}
-	rc.seed = *seedFlag
-	rc.method = *methodFlag
-	rc.runBudget = *budgetRuns
-	if *budgetAlias > 0 {
-		rc.runBudget = *budgetAlias
-	}
-	rc.tokenBudget = *budgetTokens
-	rc.exportScenarios = *exportScen
-	rc.detectOnly = *detectOnly
-	if *replicasFlag > 0 {
-		rc.target.Replicas = *replicasFlag
-	}
-	rc.model = *modelFlag
-	rc.startedAt = time.Now()
-	switch rc.method {
-	case "random", "sweep", "single_agent", "team", "extractor":
-	default:
-		return fmt.Errorf("unknown --method %q", rc.method)
-	}
-	methodSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "method" {
-			methodSet = true
+	var rc *runCtx
+	var err error
+	if *resumeInv != "" {
+		rc, err = openForResume(targetRef, *runsDir, *resumeInv)
+		if err != nil {
+			return err
 		}
-	})
-	if !methodSet && rc.llmMode == "none" {
-		// The default method is the agent team, which needs a model. Without
-		// one, run the labeled deterministic baseline instead; results are
-		// recorded as method=extractor, never as team.
-		rc.method = "extractor"
-		fmt.Println("redline: --llm none and no --method: running the deterministic extractor baseline (method=extractor)")
+		fmt.Printf("redline: resuming %s (resume #%d) method=%s\n", rc.invID, rc.resumes, rc.method)
+	} else {
+		rc, err = newRunCtx(ctx, targetRef, *profile, *llmMode, *cassettePath, *runsDir)
+		if err != nil {
+			return err
+		}
+		rc.seed = *seedFlag
+		rc.method = *methodFlag
+		rc.runBudget = *budgetRuns
+		if *budgetAlias > 0 {
+			rc.runBudget = *budgetAlias
+		}
+		rc.tokenBudget = *budgetTokens
+		rc.exportScenarios = *exportScen
+		rc.detectOnly = *detectOnly
+		if *replicasFlag > 0 {
+			rc.target.Replicas = *replicasFlag
+		}
+		rc.model = *modelFlag
+		rc.startedAt = time.Now()
+		switch rc.method {
+		case "random", "sweep", "single_agent", "team", "extractor":
+		default:
+			return fmt.Errorf("unknown --method %q", rc.method)
+		}
+		methodSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "method" {
+				methodSet = true
+			}
+		})
+		if !methodSet && rc.llmMode == "none" {
+			// The default method is the agent team, which needs a model. Without
+			// one, run the labeled deterministic baseline instead; results are
+			// recorded as method=extractor, never as team.
+			rc.method = "extractor"
+			fmt.Println("redline: --llm none and no --method: running the deterministic extractor baseline (method=extractor)")
+		}
+		if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode == "none" {
+			return fmt.Errorf("--method %s needs a model (--llm ollama or --llm cassette); use --method extractor for the deterministic baseline", rc.method)
+		}
 	}
-	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode == "none" {
-		return fmt.Errorf("--method %s needs a model (--llm ollama or --llm cassette); use --method extractor for the deterministic baseline", rc.method)
-	}
+	defer rc.close()
 	if p := judge.FindConfig("."); p != "" {
 		th, err := judge.LoadThresholds(p)
 		if err != nil {
@@ -154,7 +166,6 @@ func cmdRunImpl(args []string) error {
 	} else {
 		rc.thresholds, rc.thresholdsSrc = judge.DefaultThresholds(), "built-in defaults (configs/judge.yaml not found)"
 	}
-	defer rc.close()
 	// Guaranteed reap even on error, unless --keep-containers.
 	defer func() {
 		if *keepContainers {
@@ -176,7 +187,7 @@ func cmdRunImpl(args []string) error {
 	o := &orch.Orchestrator{
 		Store:  rc.store,
 		Holder: fmt.Sprintf("orch-%d", os.Getpid()),
-		Steps:  rc.steps(),
+		Steps:  rc.withSave(rc.steps()),
 	}
 
 	final, err := o.RunToDone(runCtx, rc.invID, 32)
@@ -268,6 +279,7 @@ type runCtx struct {
 	firstConfirmRun int
 	hostPorts       [2]int
 	exportScenarios string
+	resumes         int
 	tokenBudget     int
 	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
 

@@ -360,6 +360,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		tr.N, kind, h.ID, seed, surge, ph.Trigger, v.Class, v.Metrics.G0, v.Metrics.MinGTrigger, v.Metrics.GRec,
 		map[bool]string{true: " +hysteresis", false: ""}[tr.Hysteresis], tr.WallS)
 	rc.trials = append(rc.trials, tr)
+	rc.saveState()
 	return tr, nil
 }
 
