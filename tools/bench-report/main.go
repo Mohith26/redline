@@ -44,7 +44,21 @@ func main() {
 	}
 	cells := selectCells(f, *allEngines)
 	if len(cells) == 0 {
-		die(fmt.Errorf("no finished cells in %s", *in))
+		if *out == "" {
+			die(fmt.Errorf("no finished cells in %s", *in))
+		}
+		// No S1 data yet: replace any stale table with a number-free note so
+		// docs never show results that no committed results file backs.
+		doc, err := os.ReadFile(*out)
+		if err != nil {
+			die(err)
+		}
+		note := "<!-- BENCH_RESULTS_BEGIN -->\n## S1 results\n\nNot run yet on the validated zoo and the current engine. `scripts/s1_bench.sh` writes " + *in + " and `go run ./tools/bench-report` regenerates this section from it.\n<!-- BENCH_RESULTS_END -->\n"
+		if err := os.WriteFile(*out, []byte(replaceSection(string(doc), "BENCH_RESULTS_BEGIN", "BENCH_RESULTS_END", note)), 0o644); err != nil {
+			die(err)
+		}
+		fmt.Printf("patched %s: no finished cells in %s, wrote the not-run note\n", *out, *in)
+		return
 	}
 	rep := build(f, cells, *in)
 	md := render(rep, *svg)
