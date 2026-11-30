@@ -12,7 +12,8 @@
 //     dependencies alike, goes through toxiproxy, with no change to the
 //     target's code or config. The proxy for D is named D (the name the
 //     lever plan uses).
-//   - the admin API (8474) is published on 127.0.0.1 only.
+//   - the admin API (8474) is published on 127.0.0.1 only, through the
+//     rl-ingress bridge the load balancer already uses.
 //
 // A dependency whose listening port cannot be found (compose ports/expose,
 // or a "D:<port>" reference anywhere in the compose file) is left direct and
@@ -30,6 +31,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mohith26/redline/internal/sandbox"
 )
 
 const (
@@ -204,6 +207,9 @@ func (rc *runCtx) writeToxiproxyOverride() (string, []string, error) {
 	sb.WriteString("    mem_limit: 64m\n")
 	sb.WriteString("    networks:\n")
 	sb.WriteString("      default:\n        aliases: [" + names("") + "]\n")
+	// Internal networks cannot publish ports: the admin API is published
+	// through the ingress bridge (Redline infrastructure, not the target).
+	sb.WriteString("      " + sandbox.ComposeIngressService + ": {}\n")
 	for _, e := range use {
 		if a := names(e.Name); a != "" {
 			sb.WriteString("      rl-dep-" + e.Name + ":\n        aliases: [" + a + "]\n")

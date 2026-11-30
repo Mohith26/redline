@@ -705,8 +705,19 @@ func (rc *runCtx) composeArgs(subcmd ...string) []string {
 
 func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 	fmt.Println("[FLEET_UP] docker compose up -d")
-	if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), nil, 5*time.Minute); err != nil {
-		return fmt.Errorf("docker compose up: %w", err)
+	if out, err := runCmdCombined(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), 5*time.Minute); err != nil {
+		// The per-dependency networks cost one subnet each; when Docker's
+		// address pools are exhausted, run without toxiproxy (L5-L7 are then
+		// reported as skipped) rather than fail the investigation.
+		if !strings.Contains(out+err.Error(), "fully subnetted") || !fileExists(rc.toxiOverridePath()) {
+			return fmt.Errorf("docker compose up: %w: %s", err, tailStr(out, 800))
+		}
+		fmt.Println("[FLEET_UP] Docker address pools exhausted; retrying without toxiproxy (network levers L5-L7 unavailable)")
+		_ = runCmd(ctx, "docker", rc.composeArgs("down", "--remove-orphans"), nil, 2*time.Minute)
+		os.Remove(rc.toxiOverridePath())
+		if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), nil, 5*time.Minute); err != nil {
+			return fmt.Errorf("docker compose up: %w", err)
+		}
 	}
 	// Discover the entry host port.
 	port, err := rc.discoverEntryPort(ctx)
@@ -1250,4 +1261,13 @@ func ensureWorktreeCompose(wt string, ty targetYAML) error {
 		return os.WriteFile(filepath.Join(wt, "compose.yaml"), []byte(c), 0o644)
 	}
 	return fmt.Errorf("worktree %s has no compose file or Dockerfile", wt)
+}
+
+// runCmdCombined runs a command with a timeout and returns stdout+stderr.
+func runCmdCombined(ctx context.Context, name string, args []string, timeout time.Duration) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
+	os.Stdout.Write(out)
+	return string(out), err
 }
