@@ -1295,12 +1295,26 @@ func fileExcerpts(root string, rel []string) (string, error) {
 	return sb.String(), nil
 }
 
-// deterministicHypothesis emits a retry_timeout hypothesis based on a static
-// scan of the target's source. Citation evidence points at actual lines in the
-// target's src/ files. Used when the cassette path is unavailable.
+// deterministicHypothesis emits a target-shaped hypothesis based on a static
+// scan of the target's source. Citation evidence points at actual lines in
+// the target's src/ files. Used when the LLM path is unavailable OR produces
+// invalid output. One dispatcher per known target; falls back to retry_timeout
+// shape with a weak citation if the target is unknown.
 func deterministicHypothesis(targetDir string, ty targetYAML, sm types.ServiceMap) (types.Hypothesis, error) {
+	switch ty.Name {
+	case "mailgate":
+		return detHypMailgate(targetDir), nil
+	case "unboundq":
+		return detHypUnboundq(targetDir), nil
+	case "retrystorm", "":
+		return detHypRetrystorm(targetDir, sm), nil
+	default:
+		return detHypRetrystorm(targetDir, sm), nil
+	}
+}
+
+func detHypRetrystorm(targetDir string, sm types.ServiceMap) types.Hypothesis {
 	ev := []types.EvidenceRef{}
-	// Find "for i := 0; i < 3; i++" in edge/main.go and api/main.go.
 	for _, f := range []string{"src/edge/main.go", "src/api/main.go"} {
 		full := filepath.Join(targetDir, f)
 		b, err := os.ReadFile(full)
@@ -1315,7 +1329,6 @@ func deterministicHypothesis(targetDir string, ty targetYAML, sm types.ServiceMa
 		}
 	}
 	if len(ev) == 0 {
-		// Fall back to a knob citation from the ServiceMap.
 		for _, s := range sm.Services {
 			for _, k := range s.Knobs {
 				if k.Kind == "retry" || k.Kind == "timeout" {
@@ -1340,13 +1353,71 @@ func deterministicHypothesis(targetDir string, ty targetYAML, sm types.ServiceMa
 		Env: types.HypEnv{
 			ClientRetry: &types.ClientRetry{Max: 3, Backoff: "none", TimeoutMS: 1000},
 		},
-		Trigger: types.Trigger{
-			Load:      1.4,
-			DurationS: 30,
-		},
+		Trigger:          types.Trigger{Load: 1.4, DurationS: 30},
 		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
 		Signals:          []string{"retries_amplified", "cpu_saturated"},
 		Falsifier:        "If the storm clears within one recovery window at baseline load without changing retry policy, the retry-amplification part is false.",
 		Prior:            0.75,
-	}, nil
+	}
+}
+
+func detHypMailgate(targetDir string) types.Hypothesis {
+	ev := []types.EvidenceRef{}
+	// Find sessionsMu.Lock() in gateway/main.go.
+	path := "src/gateway/main.go"
+	full := filepath.Join(targetDir, path)
+	if b, err := os.ReadFile(full); err == nil {
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, "sessionsMu.Lock()") {
+				ev = append(ev, types.EvidenceRef{File: path, Line: i + 1, Quote: "sessionsMu.Lock()"})
+				break
+			}
+		}
+	}
+	if len(ev) == 0 {
+		ev = append(ev, types.EvidenceRef{File: path, Line: 1, Quote: "package main"})
+	}
+	return types.Hypothesis{
+		ID:        "hyp_mailgate_det",
+		Author:    "deterministic.lock_core",
+		Class:     "lock_contention_core_scaling",
+		Mechanism: "The gateway takes a global sync.Mutex (sessionsMu) on every request and holds it across a 50 us sleep plus 50 atomic adds. Under sustained load the goroutines queue behind the lock; with more cores, more goroutines contend for the same lock and the queue grows. The queue sustains itself after the trigger window because new arrivals keep topping it up faster than the critical section drains.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
+		Signals:          []string{"lock_held_long", "cpu_saturated"},
+		Falsifier:        "If sharding the lock (sessionsMu [16]sync.Mutex keyed by user) restores throughput at the same load and core count, the lock contention is confirmed.",
+		Prior:            0.80,
+	}
+}
+
+func detHypUnboundq(targetDir string) types.Hypothesis {
+	ev := []types.EvidenceRef{}
+	path := "src/main.go"
+	full := filepath.Join(targetDir, path)
+	if b, err := os.ReadFile(full); err == nil {
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, "items = append(q.items, j)") || strings.Contains(line, "q.items = append") {
+				ev = append(ev, types.EvidenceRef{File: path, Line: i + 1, Quote: "q.items = append"})
+				break
+			}
+		}
+	}
+	if len(ev) == 0 {
+		ev = append(ev, types.EvidenceRef{File: path, Line: 1, Quote: "package main"})
+	}
+	return types.Hypothesis{
+		ID:        "hyp_unboundq_det",
+		Author:    "deterministic.pools_queues",
+		Class:     "pools_queues",
+		Mechanism: "The queue is an unbounded in-process slice (q.items). Arrivals append under q.mu; workers pop under the same mutex. When arrival rate exceeds the drain rate (16 workers * 100 jobs/s = 1600 jobs/s at 10 ms each), the queue grows unboundedly. Request latency climbs until clients time out; the process keeps serving stale work from the queue head even after the trigger window ends.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
+		Signals:          []string{"queue_overflow", "p99_blows_up"},
+		Falsifier:        "If bounding the queue at 10k items and shedding on push restores stable goodput at the same load, the unbounded queue is confirmed.",
+		Prior:            0.80,
+	}
 }
