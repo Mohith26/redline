@@ -20,7 +20,7 @@ while [ $b -lt 10 ]; do
     j=$((j+1))
   done
   body="$body]}}"
-  post /stores/$STORE/write "$body" >/dev/null
+  post /stores/$STORE/write "$body" >/dev/null || echo "batch $b already written"
   b=$((b+1))
 done
 echo "seeded store $STORE with 1000 tuples"
