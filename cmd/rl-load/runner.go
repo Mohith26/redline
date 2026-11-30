@@ -55,6 +55,9 @@ type Runner struct {
 	// has not dispatched yet; 0 when no arrival is pending (paused or done).
 	cursorNs atomic.Int64
 
+	// MaxRate, when > 0, caps every rate change (URL mode).
+	MaxRate float64
+
 	// beforeSend, when set, runs in the arrival loop just before each
 	// dispatch. Tests use it to simulate a slow sender.
 	beforeSend func()
@@ -106,6 +109,9 @@ func NewRunner(s *traffic.Scenario, log *RecordLog) (*Runner, error) {
 func (r *Runner) setRate(v float64) {
 	if v < 0 {
 		v = 0
+	}
+	if r.MaxRate > 0 && v > r.MaxRate {
+		v = r.MaxRate
 	}
 	r.rate.Store(math.Float64bits(v))
 }
