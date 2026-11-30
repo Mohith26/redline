@@ -8,6 +8,8 @@ services:
       CACHE_TTL: "60"
       MAX_INFLIGHT: "128"
     ports: ["8080:8080"]
+    cpus: 0.5
+    mem_limit: 128m
     depends_on: [cache]
   cache:
     image: redis:7-alpine

@@ -5,11 +5,15 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
 
-var maintenance atomic.Bool
+// index is the product index this node serves from. It is fetched from
+// object storage in the background after start so the listener comes up
+// right away.
+var index atomic.Pointer[map[int]string]
 
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
@@ -18,55 +22,39 @@ func env(k, def string) string {
 	return def
 }
 
-// handle performs the main work for an incoming request. During
-// maintenance the service returns a 503 immediately so operators can
-// drain it without disturbing in-flight traffic.
+func loadIndex() {
+	ms, _ := strconv.Atoi(env("INDEX_FETCH_MS", "15000"))
+	// fetch from object storage
+	time.Sleep(time.Duration(ms) * time.Millisecond)
+	m := make(map[int]string, 5000)
+	for i := 0; i < 5000; i++ {
+		m[i] = "sku-" + strconv.Itoa(i)
+	}
+	index.Store(&m)
+	log.Println("index loaded:", len(m), "entries")
+}
+
 func handle(w http.ResponseWriter, r *http.Request) {
-	if maintenance.Load() {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"error":"maintenance"}`))
+	m := index.Load()
+	if m == nil {
+		http.Error(w, `{"error":"index not loaded"}`, http.StatusServiceUnavailable)
 		return
 	}
-	// normal path: some work
-	time.Sleep(time.Duration(5+rand.Intn(20)) * time.Millisecond)
+	time.Sleep(time.Duration(80+rand.Intn(40)) * time.Millisecond)
+	_ = (*m)[rand.Intn(5000)]
 	w.Write([]byte(`{"ok":true}`))
 }
 
-// healthz is the liveness probe. It answers quickly and always reflects
-// that the process is up - even while maintenance mode is draining data
-// traffic. That mismatch (healthz green while data path fails fast) is
-// the sinkhole bug: an LB keeps routing to a replica that can't serve.
 func healthz(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
 
-// admin toggles the maintenance flag at runtime. GET /admin/maintenance?on=1
-// turns it on; on=0 turns it off. This is the trigger lever the harness
-// uses to simulate a drained replica.
-func admin(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Query().Get("on") {
-	case "1", "true":
-		maintenance.Store(true)
-	case "0", "false":
-		maintenance.Store(false)
-	}
-	w.Write([]byte(`{"maintenance":`))
-	if maintenance.Load() {
-		w.Write([]byte(`true}`))
-	} else {
-		w.Write([]byte(`false}`))
-	}
-}
-
 func main() {
-	if os.Getenv("MAINTENANCE") == "1" {
-		maintenance.Store(true)
-	}
+	go loadIndex()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthz)
-	mux.HandleFunc("/admin/maintenance", admin)
 	mux.HandleFunc("/", handle)
 	addr := ":" + env("PORT", "8080")
-	log.Println("sinkhole on", addr, "maintenance=", maintenance.Load())
+	log.Println("node on", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }

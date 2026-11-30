@@ -3,14 +3,17 @@ name: stampede
 bug_class: cache_stampede
 location:
   file: src/app.py
-  line_start: 59
-  line_end: 71
+  line_start: 74
+  line_end: 96
 mechanism: |
-  Read-through cache with no request coalescing. When the cache is
-  flushed (FLUSHALL) the next N concurrent requests for a popular key
-  all miss and all hit Postgres with the same query. Postgres saturates,
-  tail latency rises past the catalog's upstream timeout, callers retry,
-  and the cache never warms enough to absorb traffic.
+  Lookaside cache with no request coalescing and no protection for the
+  database. Steady state is served from Redis (warmed at deploy). A cache
+  flush turns every request into a ~100 ms catalog query on a pool of 2
+  connections per replica (about 120 queries/s for the fleet) while the
+  offered rate is 150 rps, so the pool queue grows, requests age past the
+  client timeout, clients retry (3x, no backoff), and every retry is
+  another miss. Refilling 20,000 keys at 120/s takes minutes while the
+  retried backlog keeps the pool saturated, so goodput does not return.
 known_trigger:
   env:
     client_retry: {max: 3, backoff: none, timeout_ms: 1000}

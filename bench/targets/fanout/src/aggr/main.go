@@ -22,9 +22,7 @@ func env(k, def string) string {
 	return def
 }
 
-// callShard asks one shard for its slice of the answer. Short per-call
-// retries smooth over the occasional slow shard so the aggregated
-// result stays stable.
+// callShard asks one shard for its slice of the answer.
 func callShard(shard int) (int, error) {
 	var lastErr error
 	for i := 0; i < 2; i++ {

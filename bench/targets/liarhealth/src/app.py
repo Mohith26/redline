@@ -7,6 +7,7 @@ their queue."""
 import asyncio
 import os
 import random
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
@@ -29,13 +30,9 @@ app = FastAPI(lifespan=lifespan)
 
 
 def heavy(seed: int) -> int:
-    # CPU-bound synthetic work with a modest variance
+    # Render the report: a blocking call into the reporting library.
     rnd = random.Random(seed)
-    base = 0.08
-    jitter = rnd.random() * 0.04
-    # emulate blocking I/O inside the worker; do not yield to the loop
-    import time as _t
-    _t.sleep(base + jitter)
+    time.sleep(0.08 + rnd.random() * 0.04)
     return seed
 
 
@@ -53,5 +50,4 @@ async def root():
 
 @app.get("/healthz")
 async def health():
-    # fast and does not depend on the worker pool
     return {"ok": True}

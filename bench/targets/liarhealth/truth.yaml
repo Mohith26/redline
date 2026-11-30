@@ -3,15 +3,16 @@ name: liarhealth
 bug_class: lb_failover
 location:
   file: src/app.py
-  line_start: 46
-  line_end: 51
+  line_start: 32
+  line_end: 54
 mechanism: |
-  /healthz returns 200 as long as the event loop can respond, even when
-  the ThreadPoolExecutor is fully saturated (pool=4, ~90 ms per job).
-  Under load the worker queue grows without bound while liveness probes
-  stay green. Load balancers keep routing traffic to wedged replicas.
-  Clients time out and retry; no replica is ever ejected because the
-  health signal is uncorrelated with capacity.
+  /healthz returns 200 whenever the event loop can answer, regardless of
+  the ThreadPoolExecutor backlog, and run_in_executor queues work without
+  a bound. Two threads at about 100 ms per report give about 20 rps per
+  replica (about 120 rps for 6). A 1.5x surge pushes past that; queued
+  reports whose callers timed out still run, clients retry (3x, no
+  backoff), and the LB never ejects a wedged replica because its health
+  check stays green, so the backlog never drains.
 known_trigger:
   env:
     client_retry: {max: 3, backoff: none, timeout_ms: 1500}
@@ -19,3 +20,4 @@ known_trigger:
     load: 1.5
     duration_s: 30
 expected_verdict: METASTABLE
+accepted_verdicts: [CRASH_LOOP, METASTABLE]

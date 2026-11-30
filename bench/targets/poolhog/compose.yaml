@@ -6,6 +6,8 @@ services:
       PG_URL: "postgres://app:app@db:5432/app"
       PORT: "8080"
     ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 192m
     depends_on: [db]
   db:
     image: postgres:16-alpine
@@ -14,3 +16,4 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
+    mem_limit: 512m

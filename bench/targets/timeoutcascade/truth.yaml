@@ -4,18 +4,21 @@ bug_class: retry_timeout
 location:
   file: src/edge/server.js
   line_start: 7
-  line_end: 14
+  line_end: 27
 mechanism: |
-  UPSTREAM_TIMEOUT_MS is 150 ms. At baseline the backend's p50 is ~40 ms
-  and the edge is comfortable. Under a load spike, backend p99 climbs
-  past 300 ms, so a majority of upstream calls time out. Clients retry
-  (max=2), doubling arrival rate at the backend, which pushes p99
-  higher, which times out more calls. The backend itself is still up
-  the whole time; the mismatch between edge timeout and backend p99
-  drives the cascade.
+  The edge's UPSTREAM_TIMEOUT_MS (150 ms) is shorter than the backend's
+  latency under load. The backend serves about 200 queries/s (4 slots,
+  about 20 ms each) from a FIFO queue. Under a 1.6x surge the queue grows
+  until every request waits more than 150 ms, so every upstream call
+  times out at the edge even though the backend is busy the whole time:
+  goodput collapses to zero instead of degrading. When the surge ends the
+  backend skips queued requests whose callers hung up, the queue empties
+  within a second, and goodput returns. The known trigger uses clients
+  that do not retry; with no-backoff client retries the amplified load
+  keeps the queue full after the surge (a METASTABLE outcome instead).
 known_trigger:
   env:
-    client_retry: {max: 2, backoff: none, timeout_ms: 1000}
+    client_retry: {max: 0, backoff: none, timeout_ms: 1000}
   trigger:
     load: 1.6
     duration_s: 30

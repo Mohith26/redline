@@ -4,8 +4,11 @@ services:
     labels: {redline.managed: "true"}
     environment: {PORT: "8080", SHARD_URL: "http://shard:8081"}
     ports: ["8080:8080"]
+    cpus: 0.5
+    mem_limit: 128m
     depends_on: [shard]
   shard:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: shard}}
     labels: {redline.managed: "true"}
     environment: {PORT: "8081"}
+    mem_limit: 256m

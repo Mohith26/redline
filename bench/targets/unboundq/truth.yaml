@@ -4,13 +4,15 @@ bug_class: pools_queues
 location:
   file: src/main.go
   line_start: 15
-  line_end: 40
+  line_end: 77
 mechanism: |
-  In-memory queue with no cap and no shedding. 16 workers at 10ms each
-  drain at about 1,600 jobs/s per replica. A sustained arrival rate
-  above the drain rate makes the queue grow without bound. Items at the
-  head age past the client SLO and client timeouts and retries pile on,
-  keeping arrival rate high even after offered load is reduced.
+  In-memory FIFO queue with no cap and no shedding, and workers that still
+  process a job after its caller has gone (enqueue returns 499 on client
+  cancel but leaves the job queued). Two workers at 50 ms drain about
+  40 jobs/s per replica (about 240 rps for 6 replicas). A 2x surge over
+  that rate grows the queue until every job ages past the client timeout;
+  client retries (3x, no backoff) then keep the arrival rate above the
+  drain rate after the surge ends, and the queue never empties.
 known_trigger:
   env:
     client_retry: {max: 3, backoff: none, timeout_ms: 1000}
