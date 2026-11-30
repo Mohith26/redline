@@ -138,7 +138,7 @@ func (rc *runCtx) callSuspects(ctx context.Context, roles []agents.Role, method 
 	}
 	runner := &agents.Runner{
 		Provider: p,
-		Budget:   agents.NewBudget(400000, 0),
+		Budget:   agents.NewBudget(rc.tokenBudget, 0),
 		Prompts:  agents.DefaultPrompts(),
 		FileReader: func(ctx context.Context, file string, line int) (string, error) {
 			return readLine(filepath.Join(rc.targetDir, file), line)
@@ -337,6 +337,13 @@ func (rc *runCtx) stepReport(ctx context.Context) error {
 	if rc.finding != nil {
 		if err := rc.writeFinding(ctx, sum); err != nil {
 			fmt.Fprintf(os.Stderr, "[REPORT] finding: %v\n", err)
+		}
+	}
+	if rc.finding != nil && rc.exportScenarios != "" {
+		if err := rc.writeScenarios(rc.exportScenarios); err != nil {
+			fmt.Fprintf(os.Stderr, "[REPORT] export scenarios: %v\n", err)
+		} else {
+			sum["scenarios_path"] = rc.exportScenarios
 		}
 	}
 	sum["finding_path"] = rc.findingPath
@@ -604,4 +611,48 @@ func (rc *runCtx) replayBundle(t *trialResult) *replay.Bundle {
 		}
 	}
 	return &replay.Bundle{Version: 1, RunID: rc.invID, Topology: top, TickHz: 1, Frames: frames, Goodput: gp, Events: evs}
+}
+
+// writeScenarios writes the `redline check` scenarios file (Section 18.1)
+// for the confirmed finding: the repro at the confirming trigger plus the
+// traced load edge. check only probes load, so a finding without a traced
+// load edge is exported without an edge probe and check fails closed on it.
+func (rc *runCtx) writeScenarios(path string) error {
+	o := rc.finding
+	h := o.Effective
+	lvl := o.Own
+	if o.ConfirmedAt == "escalation" && o.Escalation != nil {
+		lvl = *o.Escalation
+	}
+	verdict := h.PredictedVerdict
+	for _, t := range rc.trials {
+		for _, n := range lvl.Trials {
+			if t.N == n && isBadFor(t.Verdict.Class, h.PredictedVerdict) {
+				verdict = string(t.Verdict.Class)
+			}
+		}
+	}
+	e := map[string]any{
+		"name":           rc.targetName + "_" + h.ID,
+		"target_dir":     rc.targetDir,
+		"entry":          rc.target.Entry,
+		"expect_verdict": verdict,
+		"load":           leversFromHypothesis(h, rc.target).Generator.LoadMultiplier,
+		"baseline_rps":   rc.target.Traffic.BaselineRPS,
+		"trigger_s":      rc.phasePlan(h.Trigger.DurationS).Trigger,
+		"port":           rc.target.Port,
+		"slo_ms":         rc.target.Traffic.SLOMS,
+	}
+	for _, le := range rc.edges {
+		if le.Name == "load" {
+			e["edge_lever"] = "load"
+			e["edge_redline"] = le.Edge
+		}
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return writeJSON(path, map[string]any{"scenarios": []any{e}})
 }

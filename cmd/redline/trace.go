@@ -125,6 +125,10 @@ func (rc *runCtx) stepTrace(ctx context.Context) error {
 		fmt.Println("[TRACE] skipped: no confirmed finding")
 		return rc.putArtifact(ctx, "edge_trace.json", map[string]any{"skipped": true, "reason": "no confirmed finding"})
 	}
+	if rc.detectOnly {
+		fmt.Println("[TRACE] skipped: --detect-only")
+		return rc.putArtifact(ctx, "edge_trace.json", map[string]any{"skipped": true, "reason": "--detect-only"})
+	}
 	h := rc.finding.Effective
 	seed := int64(100)
 	var edges []leverEdge
@@ -252,11 +256,13 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 	}
 	av, bv := vals(axes[0]), vals(axes[1])
 	grid := make([][]string, steps)
+	runIDs := make([][]string, steps)
 	measured := 0
 	seed := int64(300)
 	deadline, hasDL := ctx.Deadline()
 	for i := range grid {
 		grid[i] = make([]string, steps)
+		runIDs[i] = make([]string, steps)
 		for j := range grid[i] {
 			grid[i][j] = "UNMEASURED"
 			// Leave room for FIX and VERIFY (about 6 trials) before the deadline.
@@ -274,6 +280,7 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 				continue
 			}
 			grid[i][j] = string(t.Verdict.Class)
+			runIDs[i][j] = fmt.Sprintf("%s/trial/%d", rc.invID, t.N)
 			measured++
 		}
 	}
@@ -294,6 +301,7 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 			{"lever": axes[1].Name, "min": bv[0], "max": bv[steps-1], "steps": steps, "values": bv},
 		},
 		"grid":           grid,
+		"run_ids":        runIDs,
 		"ts":             time.Now().UTC().Format(time.RFC3339),
 		"target":         rc.targetName,
 		"frontier_load":  rc.edgeMinLoad,
@@ -352,6 +360,9 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 	if rc.finding == nil {
 		return verifyRecord{Reason: "no confirmed finding", FixStatus: "skipped"}
+	}
+	if rc.detectOnly {
+		return verifyRecord{Reason: "--detect-only", FixStatus: "skipped"}
 	}
 	if !rc.fixApplied {
 		st := "none"

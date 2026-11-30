@@ -98,6 +98,9 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	if rc.finding == nil {
 		return fixRecord{Status: "skipped", Source: "none", Reason: "no confirmed finding"}
 	}
+	if rc.detectOnly {
+		return fixRecord{Status: "skipped", Source: "none", Reason: "--detect-only"}
+	}
 	h := rc.finding.Effective
 	if rc.llmMode == "none" {
 		return fixRecord{Status: "no_fixer", Source: "none", Reason: "the Fixer is an LLM role and --llm none was set"}

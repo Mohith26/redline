@@ -89,8 +89,12 @@ func cmdRunImpl(args []string) error {
 	// uses the full agent role split; "random" and "sweep" skip agents.
 	methodFlag := fs.String("method", "team", "search method: random | sweep | single_agent | team | extractor")
 	budgetRuns := fs.Int("budget-runs", 30, "experiment run budget for TEST (Section 14.3 default 30)")
+	budgetAlias := fs.Int("budget", 0, "alias of --budget-runs")
+	budgetTokens := fs.Int("budget-tokens", 400000, "LLM token budget for agent roles (Section 11.2); 0 = no cap")
 	deadline := fs.Duration("deadline", 100*time.Minute, "hard wall-clock limit for the whole investigation")
 	modelFlag := fs.String("model", "qwen2.5:7b", "local model for agent roles")
+	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
+	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
@@ -109,6 +113,12 @@ func cmdRunImpl(args []string) error {
 	rc.seed = *seedFlag
 	rc.method = *methodFlag
 	rc.runBudget = *budgetRuns
+	if *budgetAlias > 0 {
+		rc.runBudget = *budgetAlias
+	}
+	rc.tokenBudget = *budgetTokens
+	rc.exportScenarios = *exportScen
+	rc.detectOnly = *detectOnly
 	if *replicasFlag > 0 {
 		rc.target.Replicas = *replicasFlag
 	}
@@ -256,7 +266,10 @@ type runCtx struct {
 	safeNeighbor    map[string]any
 	startedAt       time.Time
 	firstConfirmRun int
-	hostPorts       [2]int // entry (or rl-lb data) port, rl-lb control port
+	hostPorts       [2]int
+	exportScenarios string
+	tokenBudget     int
+	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
 
 	// TRACE output.
 	edgeMinLoad     float64
@@ -915,6 +928,9 @@ func newInvID() string {
 
 // isBoolFlagName returns true for flags we know are boolean (no value expected).
 func isBoolFlagName(a string) bool {
+	if strings.TrimLeft(a, "-") == "detect-only" {
+		return true
+	}
 	trim := strings.TrimLeft(a, "-")
 	switch trim {
 	case "keep-containers":
