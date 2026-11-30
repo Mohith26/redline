@@ -1,0 +1,5 @@
+# DO NOT SHOW AGENTS
+name: clean-node
+kind: control
+bug_class: none
+expected_verdict: STABLE

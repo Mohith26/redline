@@ -1,0 +1,12 @@
+name: clean-go
+entry: api
+port: 8080
+replicas: 3
+dependencies: []
+traffic:
+  baseline_rps: 400
+  mix:
+    - {method: GET, path: "/?user=u{int:1:1000}", weight: 1.0}
+  slo_ms: 500
+  client_retry: {max: 1, backoff: exp, timeout_ms: 1000}
+flush_commands: []
