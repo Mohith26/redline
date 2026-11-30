@@ -41,7 +41,7 @@ type Aggregator struct {
 	current *secondBucket
 
 	last    atomic.Pointer[probe.GeneratorTick]
-	retries atomic.Int64 // in-flight retries (currently sleeping between attempts)
+	retries atomic.Int64 // retry attempts in backoff or in flight
 
 	completed []*secondBucket
 
@@ -124,7 +124,9 @@ func (a *Aggregator) RecordCompleted(at time.Time, latencyMS float64, status int
 	a.mu.Unlock()
 }
 
-// RetryStarted / RetryFinished track currently-sleeping retries.
+// RetryStarted / RetryFinished bracket one retry attempt (attempt > 1):
+// started when the retry is decided, finished when that attempt's response
+// or error arrives, so the gauge covers backoff waits and in-flight retries.
 func (a *Aggregator) RetryStarted()  { a.retries.Add(1) }
 func (a *Aggregator) RetryFinished() { a.retries.Add(-1) }
 

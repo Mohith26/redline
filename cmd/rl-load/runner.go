@@ -317,6 +317,18 @@ func (r *Runner) doRequest(ctx context.Context, seq uint32, sched time.Time, rou
 	// A per-request jitter rng for backoff.
 	jrng := rand.New(rand.NewPCG(uint64(seq), uint64(r.Scenario.TemplateSeed)^0xABCDEF))
 
+	// retries_in_flight counts retry attempts (attempt number > 1) from the
+	// moment the retry is decided, through its backoff wait, until that
+	// attempt's response or error arrives.
+	inRetry := false
+	endRetry := func() {
+		if inRetry {
+			r.Agg.RetryFinished()
+			inRetry = false
+		}
+	}
+	defer endRetry()
+
 	for a := 0; a <= retry.Max; a++ {
 		attempts = a + 1
 		req, rerr := http.NewRequestWithContext(ctx, route.Method, urlStr, nil)
@@ -346,6 +358,7 @@ func (r *Runner) doRequest(ctx context.Context, seq uint32, sched time.Time, rou
 				errClass = ""
 			}
 		}
+		endRetry()
 
 		// Decide whether to retry.
 		if errClass == "" || a == retry.Max {
@@ -355,19 +368,18 @@ func (r *Runner) doRequest(ctx context.Context, seq uint32, sched time.Time, rou
 		if errClass == "4xx" {
 			break
 		}
+		r.Agg.RetryStarted()
+		inRetry = true
 		// Backoff.
 		d := retry.Delay(a+1, jrng)
 		if d > 0 {
-			r.Agg.RetryStarted()
 			timer := time.NewTimer(d)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				r.Agg.RetryFinished()
 				goto done
 			case <-timer.C:
 			}
-			r.Agg.RetryFinished()
 		}
 	}
 
