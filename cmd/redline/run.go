@@ -43,6 +43,7 @@ import (
 	"github.com/Mohith26/redline/internal/fixer"
 	"github.com/Mohith26/redline/internal/intake"
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/levers"
 	"github.com/Mohith26/redline/internal/llm"
 	"github.com/Mohith26/redline/internal/orch"
 	"github.com/Mohith26/redline/internal/replay"
@@ -181,6 +182,12 @@ type runCtx struct {
 	confirmVerdictCount    int    // runs with the predicted bad verdict in 3 repeats
 	confirmControlStable   int    // control runs with STABLE verdict in 3 repeats
 	triggerLoadMultiplier  float64
+	escalationRan          bool   // true iff escalation step 4 was performed in stepTest
+	escalationBad          int    // bad verdicts at escalation step (0 or 1)
+
+	// Lever plan (PLAN output; used by TEST and BASELINE).
+	plan leverPlan
+	leversEnv *leverEnvState // fleet discovery + lever application state
 
 	// TRACE output.
 	edgeMinLoad float64
@@ -488,6 +495,8 @@ func (rc *runCtx) discoverEntryPort(ctx context.Context) (int, error) {
 
 func (rc *runCtx) stepBaseline(ctx context.Context) error {
 	fmt.Println("[BASELINE] running baseline window via rl-load")
+	// Baseline runs BEFORE SUSPECT/PLAN, so we have no Hypothesis yet; there
+	// are no lever applications on a bare baseline measurement.
 	v, err := rc.runExperiment(ctx, 1.0, 0, false, rc.target.Traffic.BaselineRPS)
 	if err != nil {
 		return err
@@ -499,6 +508,255 @@ func (rc *runCtx) stepBaseline(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// leverEnvState holds discovered fleet + the levers.Env used by Apply/Revert.
+type leverEnvState struct {
+	env            *levers.Env
+	envApplied     []leverResult // for levers_applied.json
+	triggerApplied []leverResult
+	skipped        []leverSkip
+}
+
+type leverResult struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+type leverSkip struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// discoverFleet runs `docker compose ps --format json` and builds a Fleet map
+// keyed by service name -> []*sandbox.Container. The container IDs are the
+// handles docker expects for update/pause/kill/etc.
+func (rc *runCtx) discoverFleet(ctx context.Context) (map[string][]*sandbox.Container, error) {
+	out, err := runCmdOut(ctx, "docker", rc.composeArgs("ps", "--format", "json"), 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	fleet := map[string][]*sandbox.Container{}
+	// `docker compose ps --format json` emits either one JSON object per line
+	// (Docker Desktop 24+) or a single JSON array (older). Handle both.
+	trim := strings.TrimSpace(out)
+	if trim == "" {
+		return fleet, nil
+	}
+	type composePS struct {
+		Name    string `json:"Name"`
+		ID      string `json:"ID"`
+		Service string `json:"Service"`
+		State   string `json:"State"`
+	}
+	addOne := func(e composePS) {
+		if e.ID == "" || e.Service == "" {
+			return
+		}
+		fleet[e.Service] = append(fleet[e.Service], &sandbox.Container{
+			ID: e.ID, Name: e.Name, Alias: e.Service,
+		})
+	}
+	if trim[0] == '[' {
+		var arr []composePS
+		if err := json.Unmarshal([]byte(trim), &arr); err != nil {
+			return nil, fmt.Errorf("parse compose ps array: %w", err)
+		}
+		for _, e := range arr {
+			addOne(e)
+		}
+		return fleet, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(trim))
+	for dec.More() {
+		var e composePS
+		if err := dec.Decode(&e); err != nil {
+			return nil, fmt.Errorf("parse compose ps line: %w", err)
+		}
+		addOne(e)
+	}
+	return fleet, nil
+}
+
+// buildLeverEnv builds a levers.Env from the current fleet and target config.
+// FlushCommands are populated from target.yaml. Toxiproxy is set only if the
+// target declares a toxiproxy service; LBControlURL only if rl-lb is present.
+func (rc *runCtx) buildLeverEnv(ctx context.Context) (*leverEnvState, error) {
+	fleet, err := rc.discoverFleet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env := &levers.Env{
+		Fleet:         fleet,
+		FlushCommands: rc.target.FlushCmds,
+	}
+	// If a toxiproxy container is in the fleet, publish its admin URL. We try
+	// to read the published 8474 port; if that fails we skip toxiproxy-backed
+	// levers via the `skipped` list.
+	if _, ok := fleet["toxiproxy"]; ok {
+		out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "toxiproxy", "8474"), 15*time.Second)
+		if err == nil {
+			if line := strings.TrimSpace(strings.Split(out, "\n")[0]); line != "" {
+				env.Toxiproxy = "http://" + line
+			}
+		}
+	}
+	if _, ok := fleet["rl-lb"]; ok {
+		out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "rl-lb", "9090"), 15*time.Second)
+		if err == nil {
+			if line := strings.TrimSpace(strings.Split(out, "\n")[0]); line != "" {
+				env.LBControlURL = "http://" + line
+			}
+		}
+	}
+	return &leverEnvState{env: env}, nil
+}
+
+// applyEnvLevers applies the environment levers from rc.plan. Levers whose
+// prerequisites are not met (no toxiproxy, no rl-lb, missing service) are
+// recorded as skipped rather than failing the whole experiment.
+func (rc *runCtx) applyEnvLevers(ctx context.Context) error {
+	if rc.leversEnv == nil {
+		return nil
+	}
+	for _, l := range rc.plan.Env {
+		if reason := rc.leverSkipReason(l); reason != "" {
+			rc.leversEnv.skipped = append(rc.leversEnv.skipped, leverSkip{ID: l.ID(), Name: l.Name(), Reason: reason})
+			continue
+		}
+		err := l.Apply(ctx, rc.leversEnv.env)
+		rc.leversEnv.envApplied = append(rc.leversEnv.envApplied, resultOf(l, err))
+		if err != nil {
+			return fmt.Errorf("apply env %s: %w", l.ID(), err)
+		}
+	}
+	return nil
+}
+
+// revertEnvLevers reverts in reverse order. Best-effort: errors are logged but
+// do not fail the step.
+func (rc *runCtx) revertEnvLevers(ctx context.Context) {
+	if rc.leversEnv == nil {
+		return
+	}
+	for i := len(rc.plan.Env) - 1; i >= 0; i-- {
+		_ = rc.plan.Env[i].Revert(ctx, rc.leversEnv.env)
+	}
+}
+
+// applyTriggerLevers applies the trigger levers. Returns the count of levers
+// that were actually Applied (vs. skipped).
+func (rc *runCtx) applyTriggerLevers(ctx context.Context) int {
+	if rc.leversEnv == nil {
+		return 0
+	}
+	applied := 0
+	for _, l := range rc.plan.Trigger {
+		if reason := rc.leverSkipReason(l); reason != "" {
+			rc.leversEnv.skipped = append(rc.leversEnv.skipped, leverSkip{ID: l.ID(), Name: l.Name(), Reason: reason})
+			continue
+		}
+		err := l.Apply(ctx, rc.leversEnv.env)
+		rc.leversEnv.triggerApplied = append(rc.leversEnv.triggerApplied, resultOf(l, err))
+		if err == nil {
+			applied++
+		}
+	}
+	return applied
+}
+
+// revertTriggerLevers reverts trigger levers in reverse order.
+func (rc *runCtx) revertTriggerLevers(ctx context.Context) {
+	if rc.leversEnv == nil {
+		return
+	}
+	for i := len(rc.plan.Trigger) - 1; i >= 0; i-- {
+		_ = rc.plan.Trigger[i].Revert(ctx, rc.leversEnv.env)
+	}
+}
+
+// leverSkipReason returns a non-empty string when a lever cannot be applied
+// against the current environment (missing toxiproxy, missing rl-lb, missing
+// service). Empty string means the lever is good to apply.
+func (rc *runCtx) leverSkipReason(l levers.Lever) string {
+	env := rc.leversEnv.env
+	switch l.ID() {
+	case "L5", "L6", "L7":
+		if env.Toxiproxy == "" {
+			return "no toxiproxy in fleet"
+		}
+	case "L12":
+		if env.LBControlURL == "" {
+			return "no rl-lb control URL in fleet"
+		}
+	}
+	// Service-bound levers.
+	switch v := l.(type) {
+	case *levers.L2CapacityLoss:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L3CPUCores:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L4MemoryLimit:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L8CacheFlush:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L9RestartWave:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	}
+	return ""
+}
+
+func resultOf(l levers.Lever, err error) leverResult {
+	r := leverResult{ID: l.ID(), Name: l.Name(), OK: err == nil}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	return r
+}
+
+// writeLeversApplied writes runs/<inv>/levers_applied.json with the per-run
+// application record plus the Hypothesis fields that drove the choice.
+func (rc *runCtx) writeLeversApplied(ctx context.Context) error {
+	if rc.leversEnv == nil {
+		return nil
+	}
+	plan := []map[string]any{}
+	for _, l := range rc.plan.Env {
+		plan = append(plan, map[string]any{"id": l.ID(), "name": l.Name(), "class": "env"})
+	}
+	for _, l := range rc.plan.Trigger {
+		plan = append(plan, map[string]any{"id": l.ID(), "name": l.Name(), "class": "trigger"})
+	}
+	plan = append(plan, map[string]any{
+		"id": "L1", "name": "load", "class": "generator",
+		"multiplier": rc.plan.Generator.LoadMultiplier,
+	})
+	doc := map[string]any{
+		"hypothesis_id":      rc.hypothesis.ID,
+		"hypothesis_class":   rc.hypothesis.Class,
+		"hypothesis_env":     rc.hypothesis.Env,
+		"hypothesis_trigger": rc.hypothesis.Trigger,
+		"planned":            plan,
+		"env_applied":        rc.leversEnv.envApplied,
+		"trigger_applied":    rc.leversEnv.triggerApplied,
+		"skipped":            rc.leversEnv.skipped,
+		"escalation_ran":     rc.escalationRan,
+		"escalation_bad":    rc.escalationBad,
+	}
+	return rc.putArtifact(ctx, "levers_applied.json", doc)
 }
 
 // -------- MAP --------
@@ -746,12 +1004,25 @@ func extractHypothesis(raw []byte) (types.Hypothesis, error) {
 
 func (rc *runCtx) stepPlan(ctx context.Context) error {
 	fmt.Println("[PLAN] picking experiment from hypothesis trigger")
-	// The hypothesis already names the trigger; the plan is "run it with 3 repeats".
-	rc.triggerLoadMultiplier = rc.hypothesis.Trigger.Load
-	if rc.triggerLoadMultiplier < 1.0 {
-		rc.triggerLoadMultiplier = 1.4 // fallback matches retrystorm truth
+	// Build the typed lever plan from the Hypothesis. SPEC Section 7.3 splits
+	// into env levers (applied once per experiment) and trigger levers
+	// (applied inside the trigger window). The generator-side knobs (L1, L10,
+	// L11) are returned separately.
+	rc.plan = leversFromHypothesis(rc.hypothesis, rc.target)
+	rc.triggerLoadMultiplier = rc.plan.Generator.LoadMultiplier
+	// Discover the compose fleet so env/trigger levers have real container IDs
+	// to act on. If discovery fails (e.g. compose not up), lever application
+	// records a skip rather than failing PLAN.
+	st, err := rc.buildLeverEnv(ctx)
+	if err != nil {
+		fmt.Printf("[PLAN] WARN fleet discovery failed: %v (lever application will skip)\n", err)
+		rc.leversEnv = &leverEnvState{env: &levers.Env{Fleet: map[string][]*sandbox.Container{}}}
+	} else {
+		rc.leversEnv = st
 	}
-	fmt.Printf("[PLAN] load=%.2fx duration=%ds\n", rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS)
+	fmt.Printf("[PLAN] load=%.2fx duration=%ds env-levers=%d trigger-levers=%d\n",
+		rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS,
+		len(rc.plan.Env), len(rc.plan.Trigger))
 	return nil
 }
 
@@ -763,13 +1034,20 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 	if target == "" {
 		target = string(judge.MetastableLoadRecover)
 	}
-	// Control: load at trigger multiplier but no extra pressure - we use a short
-	// non-triggering window shape. For retrystorm the "control" is baseline load
-	// without the trigger window, which is the baseline we already ran. We'll
-	// re-run it 3x to feed the 2-of-3 control rule.
+	baseRPS := rc.target.Traffic.BaselineRPS
+	// Apply environment levers for the whole TEST stage. These persist across
+	// all 3 control + 3 trigger repeats, matching SPEC 8.1: "Vulnerable
+	// window: environment levers set".
+	if err := rc.applyEnvLevers(ctx); err != nil {
+		fmt.Printf("[TEST] env lever apply failed: %v (continuing with partial env)\n", err)
+	}
+	defer rc.revertEnvLevers(ctx)
+
 	controlStable := 0
 	triggerBad := 0
-	baseRPS := rc.target.Traffic.BaselineRPS
+	// Control runs: env levers on, trigger levers OFF, load at baseline. If
+	// any lever reconfigures the generator (L11), it is already in effect via
+	// rc.plan.Generator.
 	for i := 0; i < 3; i++ {
 		seed := int64(1 + i)
 		v, err := rc.runExperimentSeeded(ctx, 1.0, 0, false, baseRPS, seed)
@@ -781,9 +1059,12 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 			controlStable++
 		}
 	}
+	// Trigger runs: apply trigger levers right before each repeat, revert
+	// after. Revert is in a defer inside the loop so a failure in one repeat
+	// still unwinds state.
 	for i := 0; i < 3; i++ {
 		seed := int64(11 + i)
-		v, err := rc.runExperimentSeeded(ctx, rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS, true, baseRPS, seed)
+		v, err := rc.runTriggerRepeat(ctx, rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS, baseRPS, seed)
 		if err != nil {
 			return fmt.Errorf("trigger repeat %d: %w", i+1, err)
 		}
@@ -797,10 +1078,68 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 
 	fmt.Printf("[TEST] confirmation: control STABLE=%d/3  trigger %s=%d/3\n",
 		controlStable, target, triggerBad)
+
+	// Escalation (SPEC Section 8.3): "REFUTED if the bad verdict occurs in 0
+	// of 3 at the hypothesis's own proposed trigger AND at one escalation
+	// step." If we got 0/3 bad, run ONE more trigger repeat with the escalated
+	// setting: bump load by +0.2x, or if the hypothesis has a capacity_loss
+	// lever, bump N by 1 (clamped to the number of replicas in the fleet).
+	if triggerBad == 0 {
+		esc := rc.escalatePlan()
+		fmt.Printf("[TEST] escalation: load=%.2fx capacity_loss_bump=%v\n", esc.load, esc.capacityBump)
+		v, err := rc.runTriggerRepeat(ctx, esc.load, rc.hypothesis.Trigger.DurationS, baseRPS, 42)
+		if err == nil {
+			fmt.Printf("[TEST] escalation verdict=%s G_rec=%.3f\n", v.Class, v.Metrics.GRec)
+			if isBadMatch(string(v.Class), target) {
+				rc.escalationBad = 1
+			}
+		} else {
+			fmt.Printf("[TEST] escalation repeat failed: %v\n", err)
+		}
+		rc.escalationRan = true
+	}
+
 	if triggerBad < 2 || controlStable < 2 {
 		fmt.Printf("[TEST] not confirmed; continuing anyway with best-effort finding\n")
 	}
+	if err := rc.writeLeversApplied(ctx); err != nil {
+		fmt.Printf("[TEST] WARN levers_applied.json: %v\n", err)
+	}
 	return nil
+}
+
+// runTriggerRepeat applies trigger levers, runs one experiment, then reverts.
+// A single helper keeps apply/revert symmetric.
+func (rc *runCtx) runTriggerRepeat(ctx context.Context, loadMult float64, triggerDurS int, baseRPS float64, seed int64) (judge.Verdict, error) {
+	_ = rc.applyTriggerLevers(ctx)
+	defer rc.revertTriggerLevers(ctx)
+	return rc.runExperimentSeeded(ctx, loadMult, triggerDurS, true, baseRPS, seed)
+}
+
+// escalationStep encodes one step of SPEC 8.3's escalation: a louder trigger.
+type escalationStep struct {
+	load         float64
+	capacityBump bool
+}
+
+// escalatePlan returns the step to run when the primary trigger produced 0/3
+// bad verdicts. Policy: if the hypothesis has capacity_loss, bump N by 1 on
+// the live lever (if room in the fleet); else bump load by +0.2x.
+func (rc *runCtx) escalatePlan() escalationStep {
+	esc := escalationStep{load: rc.triggerLoadMultiplier + 0.2}
+	for _, l := range rc.plan.Trigger {
+		if cap, ok := l.(*levers.L2CapacityLoss); ok {
+			if rc.leversEnv != nil {
+				if replicas, okF := rc.leversEnv.env.Fleet[cap.Service]; okF && cap.N+1 < len(replicas) {
+					cap.N++
+					esc.capacityBump = true
+					esc.load = rc.triggerLoadMultiplier
+				}
+			}
+			break
+		}
+	}
+	return esc
 }
 
 // -------- TRACE --------
@@ -1080,18 +1419,29 @@ func (rc *runCtx) runExperimentSeeded(ctx context.Context, loadMult float64, tri
 		return judge.Verdict{}, fmt.Errorf("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
 	}
 
+	// L11 (client_retry): if the plan configured retries, use those; else the
+	// target-level default (0) - client retries live inside the target.
+	retryMax := 0
+	if rc.plan.Generator.RetryMax > 0 {
+		retryMax = rc.plan.Generator.RetryMax
+	}
+	// L10 (mix_shift): prefer the hypothesis's mix over the target default.
+	mixSlice := rc.target.Traffic.Mix
+	if len(rc.plan.Generator.Mix) > 0 {
+		mixSlice = rc.plan.Generator.Mix
+	}
 	args := []string{
 		"--target", fmt.Sprintf("http://127.0.0.1:%d", rc.entryHostPort),
 		"--rate", fmt.Sprintf("%.1f", triggerRate),
 		"--duration", fmt.Sprintf("%ds", totalS-warmup),
 		"--warmup", fmt.Sprintf("%ds", warmup),
 		"--slo-ms", strconv.Itoa(rc.target.Traffic.SLOMS),
-		"--retry-max", "0", // client retries live inside the target, not the generator
+		"--retry-max", strconv.Itoa(retryMax),
 		"--arrival-seed", fmt.Sprintf("%d", uint64(seed)),
 		"--template-seed", fmt.Sprintf("%d", uint64(seed^0xdead)),
 		"--agg-json", aggPath,
 	}
-	if mix := mixAsFlag(rc.target.Traffic.Mix); mix != "" {
+	if mix := mixAsFlag(mixSlice); mix != "" {
 		args = append(args, "--mix", mix)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
