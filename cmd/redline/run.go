@@ -107,12 +107,18 @@ func cmdRunImpl(args []string) error {
 	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
 	urlRate := fs.Float64("rate", 0, "URL mode: baseline RPS (default a quarter of the cap)")
 	urlSLO := fs.Int("slo-ms", 500, "URL mode: SLO for goodput")
+	codeAccessFlag := fs.String("code-access", "full", "what agents may read: full (source excerpts) or topology (ServiceMap and knob facts only; study S2)")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
 	if targetRef == "" {
 		return errors.New("usage: redline run <target> [--profile fast] [--llm cassette]")
+	}
+	switch *codeAccessFlag {
+	case "full", "topology":
+	default:
+		return fmt.Errorf("--code-access must be full or topology, got %q", *codeAccessFlag)
 	}
 	bud, err := parseBudget(*budgetFlag, budgetSpec{Runs: *budgetRuns, Tokens: *budgetTokens})
 	if err != nil {
@@ -188,6 +194,8 @@ func cmdRunImpl(args []string) error {
 		rc.method = *methodFlag
 		rc.runBudget = bud.Runs
 		rc.tokenBudget = bud.Tokens
+		rc.codeAccess = *codeAccessFlag
+		setCodeAccess(rc.codeAccess)
 		rc.exportScenarios = *exportScen
 		rc.detectOnly = *detectOnly
 		if *replicasFlag > 0 {
@@ -360,6 +368,7 @@ type runCtx struct {
 	resumes         int
 	tokenBudget     int
 	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
+	codeAccess      string // full | topology (--code-access)
 
 	// TRACE output.
 	edgeMinLoad     float64

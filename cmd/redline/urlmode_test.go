@@ -195,3 +195,10 @@ func TestURLModeRunsWithProof(t *testing.T) {
 		t.Fatalf("baseline not clamped: %+v", res2.Experiments[0])
 	}
 }
+
+func TestCodeAccessFlagValidated(t *testing.T) {
+	err := cmdRunImpl([]string{t.TempDir(), "--code-access", "everything"})
+	if err == nil || !strings.Contains(err.Error(), "--code-access") {
+		t.Fatalf("got %v", err)
+	}
+}

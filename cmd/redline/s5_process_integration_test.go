@@ -161,6 +161,15 @@ loop:
 func readS5Summary(t *testing.T, runDir string) (status, finding string, decisions map[string]string, verdicts []string, resumes int) {
 	b, err := os.ReadFile(filepath.Join(runDir, "summary.json"))
 	if err != nil {
+		logs, _ := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(runDir)), "*.log"))
+		for _, l := range logs {
+			lb, _ := os.ReadFile(l)
+			ls := string(lb)
+			if len(ls) > 3000 {
+				ls = ls[len(ls)-3000:]
+			}
+			t.Logf("tail of %s:\n%s", l, ls)
+		}
 		t.Fatalf("summary: %v", err)
 	}
 	var s struct {
@@ -220,7 +229,11 @@ func TestS5ProcessKillResume(t *testing.T) {
 		}
 	}
 	bin := filepath.Join(binDir, "redline")
-	work := t.TempDir()
+	work := os.Getenv("REDLINE_S5_WORK")
+	if work == "" {
+		work = t.TempDir()
+	}
+	os.MkdirAll(work, 0o755)
 	base := append([]string{"run", target, "--profile", "fast", "--seed", "1", "--deadline", "40m"}, extra...)
 
 	// Uninterrupted reference run.

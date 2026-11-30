@@ -59,6 +59,7 @@ type engineState struct {
 	LLMErrors       int              `json:"llm_errors"`
 	StartedAt       time.Time        `json:"started_at"`
 	Resumes         int              `json:"resumes"`
+	CodeAccess      string           `json:"code_access,omitempty"`
 }
 
 func (rc *runCtx) statePath() string { return filepath.Join(rc.runsDir, "engine_state.json") }
@@ -77,7 +78,7 @@ func (rc *runCtx) saveState() {
 		Edges: rc.edges, Tuple: rc.tuple, Safe: rc.safeNeighbor, EdgeMapPath: rc.edgeMapPath,
 		FixRec: rc.fixRec, FixApplied: rc.fixApplied, VerifyRec: rc.verifyRec,
 		LLMCalls: rc.llmCalls, LLMTokens: rc.llmTokens, LLMErrors: rc.llmErrors,
-		StartedAt: rc.startedAt, Resumes: rc.resumes,
+		StartedAt: rc.startedAt, Resumes: rc.resumes, CodeAccess: rc.codeAccess,
 	}
 	for _, t := range rc.trials {
 		st.TrialPaths = append(st.TrialPaths, t.Path)
@@ -104,6 +105,10 @@ func (rc *runCtx) loadState() error {
 	}
 	rc.method, rc.llmMode, rc.profile, rc.seed, rc.model = st.Method, st.LLM, st.Profile, st.Seed, st.Model
 	rc.runBudget, rc.tokenBudget, rc.detectOnly, rc.exportScenarios = st.RunBudget, st.TokenBudget, st.DetectOnly, st.ExportScenarios
+	rc.codeAccess = st.CodeAccess
+	if rc.codeAccess != "" {
+		setCodeAccess(rc.codeAccess)
+	}
 	if st.Replicas > 0 {
 		rc.target.Replicas = st.Replicas
 	}
