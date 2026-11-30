@@ -1,0 +1,19 @@
+name: redline-check
+
+# Example workflow for consumers of Redline. Checks confirmed repros still
+# reproduce and the edge has not moved more than 15%.
+
+on:
+  pull_request:
+
+jobs:
+  redline-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: go build -o ./bin/redline ./cmd/redline
+      - name: redline check
+        run: ./bin/redline check
