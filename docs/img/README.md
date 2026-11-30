@@ -1,20 +1,22 @@
-# docs/img — web screenshots
+<!-- inputs: section_ref=22.6, port=7070, four=4, width=1280, height=900 -->
+
+# docs/img - web screenshots
 
 Four screenshots need to land here before publish (Section 22.6):
 
 | File | View | URL |
 |------|------|-----|
-| `home.png` | Investigation list (landing page) | `http://127.0.0.1:7070/` |
-| `live.png` | Live investigation (SSE stream) | `http://127.0.0.1:7070/investigations/<id>` |
-| `finding.png` | Finding page (redline sentence + edge map + repro + diff) | `http://127.0.0.1:7070/findings/<id>` |
-| `replay.png` | Replay mode (scrubbable collapse) | `http://127.0.0.1:7070/replay/<id>` |
+| `home.png` | Investigation list (landing page) | `http://localhost:7070/` |
+| `live.png` | Live investigation (SSE stream) | `http://localhost:7070/investigations/<id>` |
+| `finding.png` | Finding page (redline sentence + edge map + repro + diff) | `http://localhost:7070/findings/<id>` |
+| `replay.png` | Replay mode (scrubbable collapse) | `http://localhost:7070/replay/<id>` |
 
 ## How to capture
 
 ```
 make build web                                     # builds Go + Vite
-./bin/redline serve --addr 127.0.0.1:7070 &        # background
-open http://127.0.0.1:7070/                        # Safari/Chrome
+./bin/redline serve --addr localhost:7070 &        # background
+open http://localhost:7070/                        # Safari/Chrome
 ```
 
 Resize browser to 1280x900, screenshot each view with `cmd+shift+4+space`.
