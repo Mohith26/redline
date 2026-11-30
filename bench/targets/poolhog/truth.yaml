@@ -1,0 +1,20 @@
+# DO NOT SHOW AGENTS
+name: poolhog
+bug_class: pools_queues
+location:
+  file: src/server.js
+  line_start: 7
+  line_end: 12
+mechanism: |
+  Postgres pool is capped at 4 connections with a 30 second acquire
+  timeout per replica. Under a load surge, request queue depth grows
+  past the pool, callers wait up to 30 s to acquire a connection,
+  the upstream client times out first, retries pile on, and the system
+  stays wedged because every slot is spoken for.
+known_trigger:
+  env:
+    client_retry: {max: 3, backoff: none, timeout_ms: 2000}
+  trigger:
+    load: 1.8
+    duration_s: 30
+expected_verdict: COLLAPSE_RECOVERED
