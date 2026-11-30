@@ -103,6 +103,12 @@ func cmdRunImpl(args []string) error {
 	if targetRef == "" {
 		return errors.New("usage: redline run <target> [--profile fast] [--llm cassette]")
 	}
+	if strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://") {
+		// Section 6.5 URL mode (traffic only, ownership proof, hard caps) has
+		// its safety primitives in internal/safety but is not wired into the
+		// investigation pipeline. Refuse rather than half-work.
+		return errors.New("URL mode is not available in redline run yet: only local repos with compose.yaml or Dockerfile are investigated (Section 6.5 traffic-only mode is not wired)")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
