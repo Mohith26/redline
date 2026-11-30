@@ -642,14 +642,36 @@ func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (type
 		"ServiceMap":   string(smBytes),
 		"FileExcerpts": excerpts,
 	})
-	if err != nil {
+	// Accept raw even when the output failed schema validation: the LLM often
+	// wraps the Hypothesis in {"hypotheses": [...]}. We unwrap first and
+	// re-validate before returning.
+	if err != nil && len(raw) == 0 {
 		return types.Hypothesis{}, err
 	}
-	var h types.Hypothesis
-	if err := json.Unmarshal(raw, &h); err != nil {
-		return types.Hypothesis{}, err
+	h, extractErr := extractHypothesis(raw)
+	if extractErr != nil {
+		if err != nil {
+			return types.Hypothesis{}, err
+		}
+		return types.Hypothesis{}, extractErr
 	}
 	return h, nil
+}
+
+// extractHypothesis accepts either a bare Hypothesis JSON or a wrapper
+// {"hypotheses": [...]} and returns the first valid Hypothesis.
+func extractHypothesis(raw []byte) (types.Hypothesis, error) {
+	var h types.Hypothesis
+	if err := json.Unmarshal(raw, &h); err == nil && h.Class != "" {
+		return h, nil
+	}
+	var wrap struct {
+		Hypotheses []types.Hypothesis `json:"hypotheses"`
+	}
+	if err := json.Unmarshal(raw, &wrap); err == nil && len(wrap.Hypotheses) > 0 {
+		return wrap.Hypotheses[0], nil
+	}
+	return types.Hypothesis{}, fmt.Errorf("could not parse Hypothesis from LLM response (%d bytes)", len(raw))
 }
 
 // -------- PLAN --------
