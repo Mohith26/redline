@@ -1,0 +1,40 @@
+{
+  "goal": "Section 22.8: MCP server tested from a local MCP client config",
+  "command": "./bin/redline mcp (JSON-RPC over stdio)",
+  "transport": "JSON-RPC 2.0, one request/response per line, over stdin/stdout",
+  "client_script": "/tmp/mcp-client-test.sh (shell pipeline)",
+  "calls": [
+    {
+      "method": "tools/list",
+      "result": ["redline_start", "redline_status", "redline_findings", "redline_replay_url", "redline_check"]
+    },
+    {
+      "method": "tools/call redline_status",
+      "args": {"investigation_id": "inv_20261130083111_16762"},
+      "result": {"id": "inv_20261130083111_16762", "state": "DONE", "profile": "fast", "seed": 1}
+    },
+    {
+      "method": "tools/call redline_findings",
+      "args": {"investigation_id": "inv_20261130083111_16762"},
+      "result_headline": "retrystorm collapses and recovers only after load drops when load is 2x normal.",
+      "notes": "Returns the full finding JSON including confirmations, hypothesis_id, redline_tuple, mechanism_paragraph, and repro_scenario path."
+    },
+    {
+      "method": "tools/call redline_replay_url",
+      "args": {"finding_id": "find_inv_20261130083111_16762"},
+      "result": {"url": "file:///Users/mohithgajjela/redline/runs/inv_20261130083111_16762/finding-find_inv_20261130083111_16762.replay.json.gz"}
+    },
+    {
+      "method": "tools/call with name=nonexistent",
+      "expected": "RPC error -32601 no such tool",
+      "observed": "RPC error -32601 no such tool: nonexistent"
+    }
+  ],
+  "sample_mcp_client_config": {
+    "name": "redline",
+    "command": "/Users/mohithgajjela/redline/bin/redline",
+    "args": ["mcp", "--runs-dir", "/Users/mohithgajjela/redline/runs"]
+  },
+  "ts": "2026-11-30",
+  "notes": "All five tools exposed. Error polarity correct for unknown tool. ReplayURL returns a file:// URL the web app can open directly."
+}
