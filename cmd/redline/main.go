@@ -2,7 +2,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -65,7 +64,7 @@ func run(args []string) error {
 // the surface of main.go stays small.
 func cmdRun(args []string) error { return cmdRunImpl(args) }
 
-func cmdBench(args []string) error { return errors.New("not implemented yet") }
+func cmdBench(args []string) error { return cmdBenchImpl(args) }
 
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
