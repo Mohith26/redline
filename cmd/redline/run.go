@@ -653,13 +653,39 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// composeArgs builds `docker compose -f <file> [-f override] --project-name <p> <subcmd...>`.
+// composeArgs builds `docker compose -f <file> [-f overrides...] --project-name <p> <subcmd...>`.
+//
+// A plain "build" first refreshes the content-addressed image cache
+// (imagecache.go) and builds only services whose image tag is missing; when
+// every image is cached it runs `config --quiet` instead (a no-op check), so
+// BUILD and the FIX rebuild never rebuild unchanged code and never tag new
+// code with an old hash.
 func (rc *runCtx) composeArgs(subcmd ...string) []string {
+	if len(subcmd) == 1 && subcmd[0] == "build" && rc.composeOverride != "" && rc.runsDir != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		toBuild, err := rc.prepareImageCache(ctx)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "redline: image cache disabled: %v\n", err)
+			os.Remove(rc.imageOverridePath())
+		} else if fileExists(rc.imageOverridePath()) {
+			if len(toBuild) == 0 {
+				fmt.Println("[BUILD] every service image is cached by content hash; nothing to build")
+				subcmd = []string{"config", "--quiet"}
+			} else {
+				fmt.Printf("[BUILD] building %s (other images cached by content hash)\n", strings.Join(toBuild, ", "))
+				subcmd = append([]string{"build"}, toBuild...)
+			}
+		}
+	}
 	args := []string{"compose", "-f", rc.composeFile}
 	if rc.composeOverride != "" {
 		args = append(args, "-f", rc.composeOverride)
 		if rc.runsDir != "" && fileExists(rc.toxiOverridePath()) {
 			args = append(args, "-f", rc.toxiOverridePath())
+		}
+		if rc.runsDir != "" && fileExists(rc.imageOverridePath()) {
+			args = append(args, "-f", rc.imageOverridePath())
 		}
 	}
 	args = append(args, "--project-name", rc.projectName)
