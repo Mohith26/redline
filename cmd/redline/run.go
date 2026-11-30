@@ -119,6 +119,19 @@ func cmdRunImpl(args []string) error {
 	default:
 		return fmt.Errorf("unknown --method %q", rc.method)
 	}
+	methodSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "method" {
+			methodSet = true
+		}
+	})
+	if !methodSet && rc.llmMode == "none" {
+		// The default method is the agent team, which needs a model. Without
+		// one, run the labeled deterministic baseline instead; results are
+		// recorded as method=extractor, never as team.
+		rc.method = "extractor"
+		fmt.Println("redline: --llm none and no --method: running the deterministic extractor baseline (method=extractor)")
+	}
 	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode == "none" {
 		return fmt.Errorf("--method %s needs a model (--llm ollama or --llm cassette); use --method extractor for the deterministic baseline", rc.method)
 	}

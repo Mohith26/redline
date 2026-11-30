@@ -28,7 +28,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -561,15 +560,6 @@ func (rc *runCtx) startLoad(ctx context.Context, rate float64, durS int, g genCo
 	return &loadProc{cmd: cmd, stderr: &eb, cancel: cancel}, nil
 }
 
-func freeLocalAddr() (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return addr, nil
-}
 
 func waitControl(ctx context.Context, addr string, d time.Duration) error {
 	cl := &http.Client{Timeout: 500 * time.Millisecond}

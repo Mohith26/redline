@@ -59,13 +59,13 @@ var allowList = map[string]string{
 	// internal/store schema fixtures include zoo names in JSON strings.
 	"internal/store/store_test.go": "fixture JSON contains target names; no branching",
 	// internal/api serves bench pages; it references target names in test fixtures.
-	"internal/api/server.go": "serves bench page data; target names flow through as data, not branching",
+	// The start page lists the bundled examples; this constant only orders
+	// that list in the UI. It does not reach the engine or any result.
+	"web/src/pages/StartPage.tsx": "display order of the example list on the start page; no engine behavior",
 	// Prompt system includes example mechanism text that mentions mailgate as
 	// an illustration. Prompts don't branch on target name either; the text is
 	// a template.
-	"internal/agents/prompts.go": "prompt templates may use zoo names as examples",
 	// Report headline template uses the target name as a field value (not a branch).
-	"internal/report/headline.go": "renders target name as data in the headline; no branching",
 }
 
 // TestNoZooTargetNamesInEngine walks cmd/ and internal/ and fails if a zoo
