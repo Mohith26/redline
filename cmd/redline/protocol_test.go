@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Mohith26/redline/internal/judge"
@@ -62,5 +63,30 @@ func TestPhasePlanFastScalesSpec(t *testing.T) {
 	ph = rc.phasePlan(20)
 	if ph.Recovery != 80 || ph.Trigger != 20 || ph.HystLow != 30 || ph.HystBack != 60 {
 		t.Fatalf("standard phases: %+v", ph)
+	}
+}
+
+// The answer key never reaches the worktree or an agent prompt.
+func TestAnswerKeyNeverCopiedOrShown(t *testing.T) {
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "src"), 0o755)
+	os.WriteFile(filepath.Join(src, "src", "main.go"), []byte("package main\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "truth"+".yaml"), []byte("bug_class: x\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "CALIBRATION.md"), []byte("notes\n"), 0o644)
+	dst := filepath.Join(t.TempDir(), "wt")
+	if err := copyDir(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"truth" + ".yaml", "CALIBRATION.md"} {
+		if _, err := os.Stat(filepath.Join(dst, f)); err == nil {
+			t.Fatalf("%s copied into worktree", f)
+		}
+	}
+	ex, err := fileExcerpts(src, []string{"truth" + ".yaml", "src/main.go"})
+	if err != nil || strings.Contains(ex, "bug_class") {
+		t.Fatalf("answer key leaked into excerpts: %q %v", ex, err)
+	}
+	if _, err := readLine(filepath.Join(src, "truth"+".yaml"), 1); err == nil {
+		t.Fatal("readLine must refuse the answer key")
 	}
 }

@@ -449,6 +449,14 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	return nil
 }
 
+// isAnswerKey reports whether a path is a bench answer key or calibration
+// note. Such files are never copied into the worktree and never shown to
+// agents (spec 14.1: agents see the service code, never the answer key).
+func isAnswerKey(p string) bool {
+	b := strings.ToLower(filepath.Base(p))
+	return b == "truth"+".yaml" || b == "truth"+".yml" || b == "calibration.md" || b == "__pycache__" || strings.HasSuffix(b, ".pyc")
+}
+
 // copyDir recursively copies src to dst. Symlinks are copied as regular files
 // (we don't expect any in bench/targets). File modes are preserved (important
 // for executable scripts and for Dockerfiles that rely on exec bits).
@@ -465,6 +473,14 @@ func copyDir(src, dst string) error {
 			return err
 		}
 		if rel == "." {
+			return nil
+		}
+		if isAnswerKey(rel) {
+			// The answer key and calibration notes never enter the
+			// investigation's worktree, so nothing downstream can read them.
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		target := filepath.Join(dst, rel)
@@ -993,6 +1009,9 @@ var _ = gzip.NewWriter
 // readLine returns the contents of line `n` (1-indexed) of path. Used by the
 // Hypothesis citation validator inside agents.Runner.
 func readLine(path string, n int) (string, error) {
+	if isAnswerKey(path) {
+		return "", fmt.Errorf("%s is not readable by agents", filepath.Base(path))
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
@@ -1044,6 +1063,9 @@ func ephemeralizeHostPorts(composePath string) error {
 func fileExcerpts(root string, rel []string) (string, error) {
 	var sb strings.Builder
 	for _, r := range rel {
+		if isAnswerKey(r) {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(root, r))
 		if err != nil {
 			return "", err

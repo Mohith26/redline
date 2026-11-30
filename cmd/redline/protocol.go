@@ -159,6 +159,13 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	ph := rc.phasePlan(h.Trigger.DurationS)
 	tr.TriggerS = ph.Trigger
 	plan := leversFromHypothesis(h, rc.target)
+	for _, l := range plan.Env {
+		if lb, ok := l.(*levers.L12LBPolicy); ok && rc.fleetMode() {
+			// rl-lb /config replaces the whole config; send it complete.
+			lb.NewConfig = rc.lbConfig(policyOf(h))
+			lb.PreviousConfig = rc.lbConfig("round_robin")
+		}
+	}
 	gen := rc.genFor(h)
 	surge := plan.Generator.LoadMultiplier
 	if !triggerOn {
@@ -353,6 +360,14 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		map[bool]string{true: " +hysteresis", false: ""}[tr.Hysteresis], tr.WallS)
 	rc.trials = append(rc.trials, tr)
 	return tr, nil
+}
+
+func policyOf(h types.Hypothesis) string {
+	switch h.Env.LBPolicy {
+	case "round_robin", "least_conn", "random":
+		return h.Env.LBPolicy
+	}
+	return "round_robin"
 }
 
 func errStr(err error) string {
