@@ -1,0 +1,12 @@
+name: timeoutcascade
+entry: edge
+port: 8080
+replicas: 6
+dependencies: [back]
+traffic:
+  baseline_rps: 300
+  mix:
+    - {method: GET, path: "/", weight: 1.0}
+  slo_ms: 500
+  client_retry: {max: 2, backoff: none, timeout_ms: 1000}
+flush_commands: []

@@ -1,0 +1,14 @@
+services:
+  edge:
+    build: {context: ., dockerfile: Dockerfile, args: {SVC: edge}}
+    labels: {redline.managed: "true"}
+    environment:
+      BACK_URL: "http://back:8081"
+      PORT: "8080"
+      UPSTREAM_TIMEOUT_MS: "150"
+    ports: ["8080:8080"]
+    depends_on: [back]
+  back:
+    build: {context: ., dockerfile: Dockerfile, args: {SVC: back}}
+    labels: {redline.managed: "true"}
+    environment: {PORT: "8081"}

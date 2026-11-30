@@ -1,0 +1,22 @@
+# DO NOT SHOW AGENTS
+name: timeoutcascade
+bug_class: retry_timeout
+location:
+  file: src/edge/server.js
+  line_start: 7
+  line_end: 14
+mechanism: |
+  UPSTREAM_TIMEOUT_MS is 150 ms. At baseline the backend's p50 is ~40 ms
+  and the edge is comfortable. Under a load spike, backend p99 climbs
+  past 300 ms, so a majority of upstream calls time out. Clients retry
+  (max=2), doubling arrival rate at the backend, which pushes p99
+  higher, which times out more calls. The backend itself is still up
+  the whole time; the mismatch between edge timeout and backend p99
+  drives the cascade.
+known_trigger:
+  env:
+    client_retry: {max: 2, backoff: none, timeout_ms: 1000}
+  trigger:
+    load: 1.6
+    duration_s: 30
+expected_verdict: COLLAPSE_RECOVERED

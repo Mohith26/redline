@@ -1,0 +1,11 @@
+{
+  "name": "tc-edge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "dependencies": {
+    "fastify": "4.28.1",
+    "undici": "6.19.8"
+  }
+}
