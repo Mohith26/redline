@@ -39,10 +39,15 @@ func TestServeIntegration(t *testing.T) {
 		t.Fatalf("index.html: %v", err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	body, _ := io.ReadAll(res.Body)
+	if len(missingWebAssets(WebDist())) > 0 {
+		// go build without `make web`: a clear message, not a blank app.
+		if res.StatusCode != 503 || !strings.Contains(string(body), "Web assets not built") {
+			t.Fatalf("unbuilt web: status %d body %q", res.StatusCode, body)
+		}
+	} else if res.StatusCode != 200 {
 		t.Fatalf("index.html status %d", res.StatusCode)
 	}
-	body, _ := io.ReadAll(res.Body)
 	if !strings.Contains(strings.ToLower(string(body)), "<html") {
 		t.Fatalf("index.html did not look like HTML: %q", string(body))
 	}

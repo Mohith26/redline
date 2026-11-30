@@ -105,9 +105,15 @@ func VerifyOwnership(ctx context.Context, host, token string, v Verifier) (Proof
 		reasons = append(reasons, fmt.Sprintf("TXT %s: %v", name, err))
 	}
 
-	scheme := v.Scheme
-	if scheme == "" {
-		scheme = "https"
+	schemes := []string{v.Scheme}
+	if v.Scheme == "" {
+		schemes = []string{"https"}
+		// A loopback host is on the caller's own machine; plain http is
+		// accepted there as a second try (local development servers rarely
+		// have TLS). Any other host needs https.
+		if IsLoopbackHost(host) {
+			schemes = append(schemes, "http")
+		}
 	}
 	client := v.Client
 	if client == nil {
@@ -115,28 +121,42 @@ func VerifyOwnership(ctx context.Context, host, token string, v Verifier) (Proof
 	}
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	u := scheme + "://" + host + ChallengePath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err == nil {
-		var resp *http.Response
-		resp, err = c.Do(req)
+	for _, scheme := range schemes {
+		u := scheme + "://" + host + ChallengePath
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			switch {
-			case resp.StatusCode != http.StatusOK:
-				reasons = append(reasons, fmt.Sprintf("%s: status %d", u, resp.StatusCode))
-			case tokenEqual(strings.TrimSpace(string(body)), token):
-				return Proof{Host: host, Method: "well_known", Where: u}, nil
-			default:
-				reasons = append(reasons, u+": content does not match the token")
+			var resp *http.Response
+			resp, err = c.Do(req)
+			if err == nil {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				switch {
+				case resp.StatusCode != http.StatusOK:
+					reasons = append(reasons, fmt.Sprintf("%s: status %d", u, resp.StatusCode))
+				case tokenEqual(strings.TrimSpace(string(body)), token):
+					return Proof{Host: host, Method: "well_known", Where: u}, nil
+				default:
+					reasons = append(reasons, u+": content does not match the token")
+				}
 			}
 		}
-	}
-	if err != nil {
-		reasons = append(reasons, fmt.Sprintf("%s: %v", u, err))
+		if err != nil {
+			reasons = append(reasons, fmt.Sprintf("%s: %v", u, err))
+		}
 	}
 	return Proof{}, fmt.Errorf("%w for %s: %s", ErrNotProven, host, strings.Join(reasons, "; "))
+}
+
+// IsLoopbackHost reports whether host (optionally with a port) names the
+// local machine: localhost or a loopback IP.
+func IsLoopbackHost(host string) bool {
+	h := strings.ToLower(hostOnly(host))
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 func tokenEqual(a, b string) bool {

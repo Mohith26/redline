@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/Mohith26/redline/schemas"
@@ -233,7 +234,23 @@ func TestSPAFallback(t *testing.T) {
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode != 200 || !strings.Contains(strings.ToLower(string(body)), "<html") {
-		t.Fatalf("SPA fallback failed: %d", res.StatusCode)
+	want := 200
+	if len(missingWebAssets(WebDist())) > 0 {
+		want = 503
+	}
+	if res.StatusCode != want || !strings.Contains(strings.ToLower(string(body)), "<html") {
+		t.Fatalf("SPA fallback failed: %d (want %d)", res.StatusCode, want)
+	}
+}
+
+func TestMissingWebAssetsDetected(t *testing.T) {
+	idx := []byte(`<html><script type="module" src="/assets/index-A.js"></script><link rel="stylesheet" href="/assets/index-B.css"></html>`)
+	built := fstest.MapFS{"index.html": {Data: idx}, "assets/index-A.js": {Data: []byte("x")}, "assets/index-B.css": {Data: []byte("y")}}
+	if m := missingWebAssets(built); len(m) != 0 {
+		t.Fatalf("built tree reported missing %v", m)
+	}
+	bare := fstest.MapFS{"index.html": {Data: idx}}
+	if m := missingWebAssets(bare); len(m) != 2 {
+		t.Fatalf("bare tree: missing=%v", m)
 	}
 }
