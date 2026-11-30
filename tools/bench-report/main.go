@@ -30,6 +30,25 @@ func main() {
 	if len(cells) == 0 {
 		die(fmt.Errorf("no cells in %s", *in))
 	}
+	// Dedupe: keep the LAST cell per (target, method, seed). The bench harness
+	// appends on every run so a restarted S1 can produce duplicates.
+	type dedupKey struct {
+		target, method string
+		seed           int
+	}
+	seen := map[dedupKey]harness.Cell{}
+	order := []dedupKey{}
+	for _, c := range cells {
+		k := dedupKey{string(c.Target), string(c.Method), c.Seed}
+		if _, ok := seen[k]; !ok {
+			order = append(order, k)
+		}
+		seen[k] = c
+	}
+	cells = cells[:0]
+	for _, k := range order {
+		cells = append(cells, seen[k])
+	}
 
 	// Group by (target, method). Aggregate: found rate = sum(found)/n,
 	// median wall seconds.
