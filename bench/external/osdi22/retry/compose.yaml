@@ -18,7 +18,14 @@ services:
     image: golang:1.22-alpine
     labels: {redline.managed: "true"}
     volumes:
-      - ../../osdi22-src/Retry_Metastability:/src:ro
+      # Mount read-write because `go run` needs a writable module cache
+      # for `go mod download`. The upstream source is unmodified across
+      # the run (go.mod and go.sum are ours; the upstream .go file is
+      # read verbatim).
+      - ../../osdi22-src/Retry_Metastability:/src
     working_dir: /src/client
-    command: ["sh", "-c", "go run ./..."]
+    environment:
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /tmp/.go-cache
+    command: ["sh", "-c", "go mod download && go run ./... -primary=mongo-primary:27017 -n=10000 -interval=120000 -timeout=3 -resends=5"]
     depends_on: [mongo-primary, mongo-s1, mongo-s2]

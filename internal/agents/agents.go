@@ -120,7 +120,11 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 			return nil, err
 		}
 	}
-	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: nil}
+	// Pass the output schema to the provider so Ollama's structured output can
+	// constrain tokens to a valid JSON object. Providers that don't honor
+	// JSONSchema (frontier / cassette) ignore it.
+	schemaRaw, _ := schemas.Raw(schemaKind)
+	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: schemaRaw}
 	resp, err := r.Provider.Generate(ctx, req)
 	if err != nil {
 		return nil, err
