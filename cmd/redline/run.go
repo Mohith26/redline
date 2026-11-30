@@ -436,9 +436,11 @@ func (rc *runCtx) writeComposeOverride() (string, error) {
 		sb.WriteString("    labels:\n")
 		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
 		sb.WriteString("      redline.managed: \"true\"\n")
-		sb.WriteString("    ports: !reset\n")
-		// "0.0.0.0::<port>" asks Docker to pick a free host port.
-		sb.WriteString("      - \"0.0.0.0::" + strconv.Itoa(rc.target.Port) + "\"\n")
+		// "ports: !override [<port>]" asks Docker to pick a free host port,
+		// REPLACING the base compose's ports stanza. Verified working via
+		// `docker compose port <svc> <port>` returning a bound 0.0.0.0:<rand>.
+		sb.WriteString("    ports: !override\n")
+		sb.WriteString("      - \"" + strconv.Itoa(rc.target.Port) + "\"\n")
 	}
 	for _, s := range rc.target.Dependencies {
 		if s == "" {

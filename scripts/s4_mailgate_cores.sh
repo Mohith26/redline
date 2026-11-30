@@ -46,8 +46,8 @@ services:
     cpus: $CORES
     # Let Docker assign a free host port so S4 does not collide with other
     # fleets that already bind :8080 (W_ZOO validations, etc).
-    ports: !reset
-      - "0.0.0.0::8080"
+    ports: !override
+      - "8080"
 EOF
   PROJ="rl-s4-cores-$CORES-$$"
   docker compose -p "$PROJ" -f "$TARGET_DIR/compose.yaml" -f "$OVERRIDE" down -v --remove-orphans >/dev/null 2>&1 || true
