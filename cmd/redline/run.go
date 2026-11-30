@@ -364,6 +364,7 @@ type runCtx struct {
 	startedAt       time.Time
 	firstConfirmRun int
 	hostPorts       [2]int
+	subnets         map[string]string // network -> explicit /24 (sandbox.AllocSubnets)
 	exportScenarios string
 	resumes         int
 	tokenBudget     int
@@ -543,6 +544,11 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	if err := ensureLBImage(ctx); err != nil {
 		return fmt.Errorf("rl-lb image: %w", err)
 	}
+	if len(rc.subnets) == 0 {
+		if err := rc.allocSubnets(ctx, 0); err != nil {
+			return fmt.Errorf("allocate subnets: %w", err)
+		}
+	}
 	if rc.fleetMode() {
 		override, err = rc.writeFleetOverride()
 	} else {
@@ -705,18 +711,24 @@ func (rc *runCtx) composeArgs(subcmd ...string) []string {
 
 func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 	fmt.Println("[FLEET_UP] docker compose up -d")
-	if out, err := runCmdCombined(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), 5*time.Minute); err != nil {
-		// The per-dependency networks cost one subnet each; when Docker's
-		// address pools are exhausted, run without toxiproxy (L5-L7 are then
-		// reported as skipped) rather than fail the investigation.
-		if !strings.Contains(out+err.Error(), "fully subnetted") || !fileExists(rc.toxiOverridePath()) {
+	// Every Redline network has an explicit /24 outside Docker's default
+	// pools; a concurrent investigation can still take the same /24 between
+	// allocation and creation, so reallocate and retry on a subnet error.
+	for attempt := 1; ; attempt++ {
+		out, err := runCmdCombined(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), 5*time.Minute)
+		if err == nil {
+			break
+		}
+		if !sandbox.IsSubnetError(out+err.Error()) || attempt >= 4 {
 			return fmt.Errorf("docker compose up: %w: %s", err, tailStr(out, 800))
 		}
-		fmt.Println("[FLEET_UP] Docker address pools exhausted; retrying without toxiproxy (network levers L5-L7 unavailable)")
+		fmt.Printf("[FLEET_UP] subnet collision (%s); reallocating (attempt %d)\n", strings.TrimSpace(tailStr(out, 160)), attempt+1)
 		_ = runCmd(ctx, "docker", rc.composeArgs("down", "--remove-orphans"), nil, 2*time.Minute)
-		os.Remove(rc.toxiOverridePath())
-		if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), nil, 5*time.Minute); err != nil {
-			return fmt.Errorf("docker compose up: %w", err)
+		if err := rc.allocSubnets(ctx, attempt); err != nil {
+			return err
+		}
+		if err := rc.writeOverrides(); err != nil {
+			return err
 		}
 	}
 	// Discover the entry host port.

@@ -192,6 +192,7 @@ func (rc *runCtx) writeToxiproxyOverride() (string, []string, error) {
 			sb.WriteString("    internal: true\n")
 		}
 		lab(&sb, "    ")
+		sb.WriteString(sandbox.IPAMBlock("    ", rc.subnets["rl-dep-"+e.Name]))
 	}
 	sb.WriteString("services:\n")
 	for _, e := range use {

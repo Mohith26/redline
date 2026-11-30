@@ -100,8 +100,10 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 		sb.WriteString("    internal: true\n")
 	}
 	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
+	sb.WriteString(sandbox.IPAMBlock("    ", rc.subnets["default"]))
 	sb.WriteString("  " + sandbox.ComposeIngressService + ":\n")
 	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
+	sb.WriteString(sandbox.IPAMBlock("    ", rc.subnets[sandbox.ComposeIngressService]))
 	sb.WriteString("services:\n")
 	sb.WriteString("  " + rc.target.Entry + ":\n")
 	sb.WriteString("    ports: !reset []\n")
@@ -165,6 +167,7 @@ func (rc *runCtx) writeSingleOverride() (string, error) {
 	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
 		InvestigationID: rc.invID, Entry: rc.target.Entry, Port: rc.target.Port,
 		Services: svcs, AllowEgress: rc.target.AllowEgress, IngressImage: rlLBImage,
+		Subnets: rc.subnets,
 	})
 	if err != nil {
 		return "", err
@@ -300,4 +303,47 @@ func ensureLBImage(ctx context.Context) error {
 	defer cancel()
 	return runCmd(bctx, "docker", []string{"build", "-q", "-t", rlLBImage, "--label", "redline.managed=true",
 		"-f", filepath.Join(dst, "Dockerfile"), tmp}, nil, 0)
+}
+
+// networkNames lists every network the overrides define for this fleet.
+func (rc *runCtx) networkNames() []string {
+	n := []string{"default", sandbox.ComposeIngressService}
+	for _, d := range rc.target.Dependencies {
+		if d != "" {
+			n = append(n, "rl-dep-"+d)
+		}
+	}
+	return n
+}
+
+// allocSubnets gives every Redline network of this investigation an explicit
+// /24 outside Docker's default pools (sandbox.AllocSubnets). salt changes the
+// probe start after a collision.
+func (rc *runCtx) allocSubnets(ctx context.Context, salt int) error {
+	used, err := sandbox.UsedSubnets(ctx)
+	if err != nil {
+		return fmt.Errorf("list docker subnets: %w", err)
+	}
+	m, err := sandbox.AllocSubnets(fmt.Sprintf("%s#%d", rc.invID, salt), rc.networkNames(), used)
+	if err != nil {
+		return err
+	}
+	rc.subnets = m
+	return nil
+}
+
+// writeOverrides (re)writes the fleet or single override and the toxiproxy
+// override with the current subnets and host ports.
+func (rc *runCtx) writeOverrides() error {
+	var err error
+	if rc.fleetMode() {
+		rc.composeOverride, err = rc.writeFleetOverride()
+	} else {
+		rc.composeOverride, err = rc.writeSingleOverride()
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = rc.writeToxiproxyOverride()
+	return err
 }

@@ -50,6 +50,7 @@ func TestToxiproxyOverrideRenders(t *testing.T) {
 	os.WriteFile(cf, []byte(toxiCompose), 0o644)
 	rc := &runCtx{invID: "inv_t", projectName: "rl-inv_t", runsDir: t.TempDir(), composeFile: cf,
 		target: targetYAML{Entry: "gw", Port: 8080, Replicas: 3, Dependencies: []string{"store", "db"}, Traffic: targetTraffic{SLOMS: 500}}}
+	rc.subnets = map[string]string{"default": "10.231.200.0/24", "rl-ingress": "10.231.201.0/24", "rl-dep-store": "10.231.202.0/24", "rl-dep-db": "10.231.203.0/24"}
 	ov, err := rc.writeFleetOverride()
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestToxiproxyOverrideRenders(t *testing.T) {
 		t.Fatalf("compose config: %v\n%s", err, out)
 	}
 	s := string(out)
-	for _, want := range []string{`"rl-dep-store"`, `"rl-dep-db"`, `"rl-toxiproxy"`, `"host_ip": "127.0.0.1"`, `"target": 8474`} {
+	for _, want := range []string{`"subnet": "10.231.200.0/24"`, `"subnet": "10.231.201.0/24"`, `"subnet": "10.231.202.0/24"`, `"subnet": "10.231.203.0/24"`, `"rl-dep-store"`, `"rl-dep-db"`, `"rl-toxiproxy"`, `"host_ip": "127.0.0.1"`, `"target": 8474`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("config lacks %s", want)
 		}

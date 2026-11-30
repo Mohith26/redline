@@ -604,15 +604,26 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	project := "rl-" + id
 	// Section 7.1: internal project network, no target ports, rl-lb ingress
 	// on 127.0.0.1 is the only way in.
-	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
-		InvestigationID: id, Entry: entry, Port: port, Services: services,
-		AllowEgress: allowEgress, IngressBuildContext: findRepoRoot(targetDir),
-	})
-	if err != nil {
-		return "", err
-	}
 	override := filepath.Join(os.TempDir(), project+".override.yaml")
-	if err := os.WriteFile(override, []byte(ov), 0o644); err != nil {
+	writeOv := func(salt int) error {
+		used, err := sandbox.UsedSubnets(ctx)
+		if err != nil {
+			return err
+		}
+		subnets, err := sandbox.AllocSubnets(fmt.Sprintf("%s#%d", id, salt), []string{"default", sandbox.ComposeIngressService}, used)
+		if err != nil {
+			return err
+		}
+		ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
+			InvestigationID: id, Entry: entry, Port: port, Services: services,
+			AllowEgress: allowEgress, IngressBuildContext: findRepoRoot(targetDir), Subnets: subnets,
+		})
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(override, []byte(ov), 0o644)
+	}
+	if err := writeOv(0); err != nil {
 		return "", err
 	}
 	composeArgs := func(sub ...string) []string {
@@ -627,8 +638,18 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	})
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	if out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("compose up: %w: %s", err, out)
+	for attempt := 1; ; attempt++ {
+		out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if !sandbox.IsSubnetError(string(out)) || attempt >= 4 {
+			return "", fmt.Errorf("compose up: %w: %s", err, out)
+		}
+		_ = exec.CommandContext(cctx, "docker", composeArgs("down", "--remove-orphans")...).Run()
+		if err := writeOv(attempt); err != nil {
+			return "", err
+		}
 	}
 	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", sandbox.ComposeIngressService, strconv.Itoa(port))...).Output()
 	if err != nil {

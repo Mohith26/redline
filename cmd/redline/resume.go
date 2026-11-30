@@ -23,43 +23,44 @@ import (
 )
 
 type engineState struct {
-	Method          string           `json:"method"`
-	LLM             string           `json:"llm"`
-	Profile         string           `json:"profile"`
-	Seed            int64            `json:"seed"`
-	Model           string           `json:"model"`
-	RunBudget       int              `json:"run_budget"`
-	TokenBudget     int              `json:"token_budget"`
-	Replicas        int              `json:"replicas"`
-	DetectOnly      bool             `json:"detect_only"`
-	ExportScenarios string           `json:"export_scenarios,omitempty"`
-	Worktree        string           `json:"worktree"`
-	ComposeFile     string           `json:"compose_file"`
-	ComposeOverride string           `json:"compose_override"`
-	HostPorts       [2]int           `json:"host_ports"`
-	ServiceMap      types.ServiceMap `json:"service_map"`
-	BaselineG0      float64          `json:"baseline_g0"`
-	BaselineP0      float64          `json:"baseline_p0"`
-	Candidates      []candidate      `json:"candidates"`
-	ModelLog        []modelCall      `json:"model_log"`
-	Outcomes        []hypOutcome     `json:"outcomes"`
-	TrialSeq        int              `json:"trial_seq"`
-	RunsUsed        int              `json:"runs_used"`
-	TrialPaths      []string         `json:"trial_paths"`
-	FirstConfirm    int              `json:"first_confirm_run"`
-	Edges           []leverEdge      `json:"edges"`
-	Tuple           map[string]any   `json:"tuple"`
-	Safe            map[string]any   `json:"safe_neighbor"`
-	EdgeMapPath     string           `json:"edge_map_path"`
-	FixRec          fixRecord        `json:"fix"`
-	FixApplied      bool             `json:"fix_applied"`
-	VerifyRec       verifyRecord     `json:"verify"`
-	LLMCalls        int              `json:"llm_calls"`
-	LLMTokens       int              `json:"llm_tokens"`
-	LLMErrors       int              `json:"llm_errors"`
-	StartedAt       time.Time        `json:"started_at"`
-	Resumes         int              `json:"resumes"`
-	CodeAccess      string           `json:"code_access,omitempty"`
+	Method          string            `json:"method"`
+	LLM             string            `json:"llm"`
+	Profile         string            `json:"profile"`
+	Seed            int64             `json:"seed"`
+	Model           string            `json:"model"`
+	RunBudget       int               `json:"run_budget"`
+	TokenBudget     int               `json:"token_budget"`
+	Replicas        int               `json:"replicas"`
+	DetectOnly      bool              `json:"detect_only"`
+	ExportScenarios string            `json:"export_scenarios,omitempty"`
+	Worktree        string            `json:"worktree"`
+	ComposeFile     string            `json:"compose_file"`
+	ComposeOverride string            `json:"compose_override"`
+	HostPorts       [2]int            `json:"host_ports"`
+	ServiceMap      types.ServiceMap  `json:"service_map"`
+	BaselineG0      float64           `json:"baseline_g0"`
+	BaselineP0      float64           `json:"baseline_p0"`
+	Candidates      []candidate       `json:"candidates"`
+	ModelLog        []modelCall       `json:"model_log"`
+	Outcomes        []hypOutcome      `json:"outcomes"`
+	TrialSeq        int               `json:"trial_seq"`
+	RunsUsed        int               `json:"runs_used"`
+	TrialPaths      []string          `json:"trial_paths"`
+	FirstConfirm    int               `json:"first_confirm_run"`
+	Edges           []leverEdge       `json:"edges"`
+	Tuple           map[string]any    `json:"tuple"`
+	Safe            map[string]any    `json:"safe_neighbor"`
+	EdgeMapPath     string            `json:"edge_map_path"`
+	FixRec          fixRecord         `json:"fix"`
+	FixApplied      bool              `json:"fix_applied"`
+	VerifyRec       verifyRecord      `json:"verify"`
+	LLMCalls        int               `json:"llm_calls"`
+	LLMTokens       int               `json:"llm_tokens"`
+	LLMErrors       int               `json:"llm_errors"`
+	StartedAt       time.Time         `json:"started_at"`
+	Resumes         int               `json:"resumes"`
+	CodeAccess      string            `json:"code_access,omitempty"`
+	Subnets         map[string]string `json:"subnets,omitempty"`
 }
 
 func (rc *runCtx) statePath() string { return filepath.Join(rc.runsDir, "engine_state.json") }
@@ -78,7 +79,7 @@ func (rc *runCtx) saveState() {
 		Edges: rc.edges, Tuple: rc.tuple, Safe: rc.safeNeighbor, EdgeMapPath: rc.edgeMapPath,
 		FixRec: rc.fixRec, FixApplied: rc.fixApplied, VerifyRec: rc.verifyRec,
 		LLMCalls: rc.llmCalls, LLMTokens: rc.llmTokens, LLMErrors: rc.llmErrors,
-		StartedAt: rc.startedAt, Resumes: rc.resumes, CodeAccess: rc.codeAccess,
+		StartedAt: rc.startedAt, Resumes: rc.resumes, CodeAccess: rc.codeAccess, Subnets: rc.subnets,
 	}
 	for _, t := range rc.trials {
 		st.TrialPaths = append(st.TrialPaths, t.Path)
@@ -106,6 +107,7 @@ func (rc *runCtx) loadState() error {
 	rc.method, rc.llmMode, rc.profile, rc.seed, rc.model = st.Method, st.LLM, st.Profile, st.Seed, st.Model
 	rc.runBudget, rc.tokenBudget, rc.detectOnly, rc.exportScenarios = st.RunBudget, st.TokenBudget, st.DetectOnly, st.ExportScenarios
 	rc.codeAccess = st.CodeAccess
+	rc.subnets = st.Subnets
 	if rc.codeAccess != "" {
 		setCodeAccess(rc.codeAccess)
 	}

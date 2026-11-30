@@ -32,6 +32,9 @@ type ComposeSpec struct {
 	// IngressBuildContext, when set, is the repo root; compose then builds
 	// the ingress image from cmd/rl-lb/Dockerfile if it is missing.
 	IngressBuildContext string
+	// Subnets maps "default" and ComposeIngressService to explicit /24s
+	// (AllocSubnets); empty means Docker's default pools.
+	Subnets map[string]string
 }
 
 // ComposeOverride returns a docker compose override file implementing
@@ -74,8 +77,10 @@ func ComposeOverride(spec ComposeSpec) (string, error) {
 		b.WriteString("    internal: true\n")
 	}
 	b.WriteString(labels("    "))
+	b.WriteString(IPAMBlock("    ", spec.Subnets["default"]))
 	b.WriteString("  " + ComposeIngressService + ":\n")
 	b.WriteString(labels("    "))
+	b.WriteString(IPAMBlock("    ", spec.Subnets[ComposeIngressService]))
 	b.WriteString("services:\n")
 	seen := map[string]bool{}
 	svcs := append([]string{spec.Entry}, spec.Services...)
