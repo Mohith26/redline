@@ -1,0 +1,2 @@
+[
+  {"cores": 1, "baseline_rps": 400, "load_rps": 560, "goodput_baseline": 0.000, "goodput_at_1_4x": 0.000}

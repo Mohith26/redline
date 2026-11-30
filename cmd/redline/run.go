@@ -423,12 +423,24 @@ func copyDir(src, dst string) error {
 
 func (rc *runCtx) writeComposeOverride() (string, error) {
 	// Written to runs/<inv>/compose.override.yaml so compose picks it up.
+	// For the entry service we also re-bind the port to 0 on the host so
+	// concurrent `redline run` invocations (bench harness, parallel
+	// validation fleets) do not fight over a single published port. The
+	// actual bound port is discovered after `compose up` via `compose port`.
 	path := filepath.Join(rc.runsDir, "compose.override.yaml")
-	services := []string{rc.target.Entry}
-	services = append(services, rc.target.Dependencies...)
 	var sb strings.Builder
 	sb.WriteString("services:\n")
-	for _, s := range services {
+	entry := rc.target.Entry
+	if entry != "" {
+		sb.WriteString("  " + entry + ":\n")
+		sb.WriteString("    labels:\n")
+		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
+		sb.WriteString("      redline.managed: \"true\"\n")
+		sb.WriteString("    ports: !reset\n")
+		// "0.0.0.0::<port>" asks Docker to pick a free host port.
+		sb.WriteString("      - \"0.0.0.0::" + strconv.Itoa(rc.target.Port) + "\"\n")
+	}
+	for _, s := range rc.target.Dependencies {
 		if s == "" {
 			continue
 		}
