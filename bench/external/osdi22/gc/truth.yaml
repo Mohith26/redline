@@ -1,0 +1,18 @@
+# DO NOT SHOW AGENTS
+name: osdi22-gc
+bug_class: memory_gc
+location:
+  file: bench/external/osdi22-src/GC_Metastability/GCMetastability.java
+  line_start: 1
+  line_end: 9999
+mechanism: |
+  OSDI'22 Section 5.4: a Java workload whose heap pressure plus GC cost
+  co-triggers metastable behavior. Levers: heap size, allocation rate,
+  workload duration.
+expected_verdict: METASTABLE
+known_trigger:
+  env: {heap: "256m"}
+  trigger: {duration_s: 220, workload_knob: "-1 1200 0"}
+notes: |
+  Run via upstream run.sh wrapped by adapter.sh. Phase 0 #6 confirmed
+  the upstream Dockerfile builds on Apple Silicon under linux/amd64.

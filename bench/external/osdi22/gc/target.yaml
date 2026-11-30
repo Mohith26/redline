@@ -1,0 +1,13 @@
+name: osdi22-gc
+kind: external
+upstream: https://github.com/lexiangh/Metastability
+upstream_path: GC_Metastability
+adapter: adapter.sh
+# This target runs directly via the upstream Dockerfile. The adapter wraps
+# run.sh, parses job.csv/gc.csv, and emits a run directory the harness can
+# consume. Levers from the upstream experiment: duration, GC size, heap.
+levers:
+  duration_s: 220
+  heap: 256m
+baseline_rps: 0
+slo_ms: 0

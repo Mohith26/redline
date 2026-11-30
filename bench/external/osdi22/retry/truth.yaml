@@ -1,0 +1,22 @@
+# DO NOT SHOW AGENTS
+name: osdi22-retry
+bug_class: retry_timeout
+location:
+  file: bench/external/osdi22-src/Retry_Metastability/client/mongoC3.go
+  line_start: 1
+  line_end: 9999
+mechanism: |
+  OSDI'22 Section 5.2: a MongoDB replica-set with Go client doing
+  unbounded retries. Throttling the primary causes election churn,
+  client retries pile on, and the system does not recover without
+  removing load. Phase 0 #6: upstream assumed 4 EC2 VMs + SSH, so
+  we port the trigger to local docker-compose with
+  `docker update --cpus` as the CPU throttle.
+expected_verdict: METASTABLE
+known_trigger:
+  env: {}
+  trigger: {primary_cpus: 0.5, duration_s: 60}
+notes: |
+  Adapter composes the replica-set + client on one host. If the
+  compose adapter cannot be made to work in Wave 2, document and
+  fall back to the retrystorm zoo target.

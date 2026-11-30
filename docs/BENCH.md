@@ -1,0 +1,88 @@
+# Redline Bench
+
+Redline Bench measures how well each investigation method (M0 random, M1 sweep, M2 single agent, M3 team) finds planted bugs in a zoo of small services.
+
+## Layout
+
+```
+bench/
+  targets/
+    <name>/
+      README.md          # describes the service (not the bug)
+      compose.yaml       # 2+ service targets; or Dockerfile only for single-service
+      Dockerfile         # multi-stage build, Apple Silicon friendly
+      src/               # source code
+      target.yaml        # entry service, port, replicas, baseline_rps, SLO
+      truth.yaml         # bug class + location + known_trigger + expected_verdict
+                         # NEVER shown to agents
+  external/
+    osdi22/
+      README.md          # how to clone the upstream repo (gitignored)
+      gc/, retry/        # adapters
+  harness/
+    README.md            # planned layout; harness.go lands in W3
+    methods/README.md
+```
+
+## Zoo targets
+
+| Target | Lang | Planted shape | Expected verdict |
+|--------|------|---------------|------------------|
+| mailgate | Go | global mutex on hot path; worse at 8 cores than 2 | METASTABLE |
+| retrystorm | Go | client retries x3 with no backoff at two layers | METASTABLE_LOAD_RECOVERABLE |
+| stampede | Python | lookaside cache, no coalescing, flush causes DB overload | METASTABLE |
+| poolhog | Node | 4-conn Postgres pool with 30 s acquire timeout | COLLAPSE_RECOVERED |
+| unboundq | Go | unbounded in-memory queue | METASTABLE |
+| sinkhole | Go | fast-failing replica that passes healthz | COLLAPSE_RECOVERED |
+| coldstart | Python | restart wave, no slow start, backlog replay | METASTABLE_STUCK |
+| timeoutcascade | Node | upstream timeout shorter than downstream p99 | COLLAPSE_RECOVERED |
+| gcspiral | Go | allocation-heavy path, GOMEMLIMIT near working set | METASTABLE |
+| liarhealth | Python | /healthz lies while worker pool wedged | METASTABLE |
+| fanout | Go | 20-way fan-out with per-call retries | METASTABLE |
+| herdlock | Python | thundering herd on shared refresh token | COLLAPSE_RECOVERED |
+
+Controls (expected STABLE): clean-go, clean-py, clean-node.
+
+## External targets (OSDI'22)
+
+From https://github.com/lexiangh/Metastability. Clone shallow into `bench/external/osdi22-src/` (gitignored):
+
+```
+git clone --depth 1 https://github.com/lexiangh/Metastability bench/external/osdi22-src
+```
+
+- `gc/`: direct Dockerfile wrap; adapter runs the upstream `run.sh` and parses `job.csv` / `gc.csv`.
+- `retry/`: upstream needed 4 EC2 VMs; adapter composes a local Mongo replica set + Go client and throttles the primary with `docker update --cpus`.
+- `lookasidecache`: re-implemented in the zoo as `stampede` because the upstream build does not work on Apple Silicon (bare-VM PHP 7.2). See `bench/external/osdi22/README.md`.
+
+## Running a single target (manual, pre-harness)
+
+Each target builds and boots via its own compose file:
+
+```
+cd bench/targets/mailgate
+docker compose up --build
+curl 'http://localhost:8080/inbox?user=u1'
+```
+
+Tear down: `docker compose down -v`. All artifacts carry `redline.managed=true`.
+
+## Validation
+
+Every target's `truth.yaml` names a `known_trigger`. Validation (Wave 2) runs each known trigger three times via the harness. Pass criteria:
+
+- Target: `expected_verdict` in 3 of 3 under known_trigger; STABLE in 3 of 3 at baseline.
+- Control: STABLE in 3 of 3 under each applicable zoo trigger.
+
+## What agents see
+
+The intake path excludes `truth.yaml` from anything the agents can read. Target READMEs describe the service, not the bug. Tell-tale comments were scrubbed.
+
+## Methods (planned, W3)
+
+- M0 random: uniform random experiments over lever ranges.
+- M1 sweep: Latin hypercube + logistic refinement.
+- M2 single agent: one LLM covers all suspect classes.
+- M3 team: Cartographer + per-class Suspect Hunters + Planner + Analyst + Fixer + Reporter.
+
+All methods share the Judge, the open-loop traffic generator, the same run budget, and the same confirmation rule (Section 8.3).

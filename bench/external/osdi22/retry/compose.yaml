@@ -1,0 +1,24 @@
+# Adapter compose for OSDI'22 Retry_Metastability.
+# Stands up a 3-node Mongo replica set and a Go client on one host.
+# Upstream used 4 EC2 VMs + SSH; see adapter.sh for the trigger shim.
+services:
+  mongo-primary:
+    image: mongo:6
+    labels: {redline.managed: "true"}
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+  mongo-s1:
+    image: mongo:6
+    labels: {redline.managed: "true"}
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+  mongo-s2:
+    image: mongo:6
+    labels: {redline.managed: "true"}
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+  client:
+    image: golang:1.22-alpine
+    labels: {redline.managed: "true"}
+    volumes:
+      - ../../osdi22-src/Retry_Metastability:/src:ro
+    working_dir: /src/client
+    command: ["sh", "-c", "go run ./..."]
+    depends_on: [mongo-primary, mongo-s1, mongo-s2]
