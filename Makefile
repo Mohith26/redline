@@ -1,4 +1,4 @@
-.PHONY: build test vet unit integration clean tidy fmt web web-test
+.PHONY: build test vet unit integration clean tidy fmt web web-test docs-check
 
 GO ?= go
 BIN := bin
@@ -26,6 +26,9 @@ integration:
 
 vet:
 	$(GO) vet ./...
+
+docs-check:
+	$(GO) run ./tools/numcheck
 
 fmt:
 	$(GO) fmt ./...
