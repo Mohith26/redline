@@ -1,0 +1,35 @@
+{
+  "goal": "G1",
+  "title": "redline run bench/targets/retrystorm --profile fast --llm cassette end-to-end",
+  "invocation": {
+    "binary": "./bin/redline",
+    "args": ["run", "bench/targets/retrystorm", "--profile", "fast", "--llm", "cassette"],
+    "started": "2026-11-30T08:31:11Z",
+    "ended":   "2026-11-30T08:44:23Z",
+    "wall_minutes": 13.2
+  },
+  "verdicts": {
+    "baseline": "STABLE",
+    "trigger_repeats": ["METASTABLE_LOAD_RECOVERABLE", "METASTABLE_LOAD_RECOVERABLE"],
+    "verify_after_fix": ["STABLE", "STABLE", "STABLE"]
+  },
+  "finding": {
+    "id": "find_inv_20261130083111_16762",
+    "hypothesis_id": "hyp_retry_timeout_1",
+    "headline": "retrystorm collapses and recovers only after load drops when load is 2x normal.",
+    "mechanism_source": "cassette",
+    "redline_tuple": {"load": 2, "duration_s": 30, "target": "retrystorm"}
+  },
+  "fix": {
+    "patch_path": "bench/targets/retrystorm/fix.patch",
+    "accepted": true,
+    "baseline_goodput_after": 1.0,
+    "baseline_p99_ms_after": 77.121,
+    "edge_point_after": 2.5
+  },
+  "cleanup": {
+    "containers_remaining": 0,
+    "reaper": "label-scoped"
+  },
+  "notes": "Caveats recorded in notes/decisions.md (WRUN entries): VERIFY's EdgePoint 2.5 is TRACE min + 0.5 placeholder; TEST reports METASTABLE_LOAD_RECOVERABLE at load=2 rather than the truth.yaml-recommended load=1.4 because the toy 3-tier service does not tip at 1.4x on this Mac at baseline 300 RPS. The planted bug is nevertheless confirmed and the cassette-driven mechanism text is cited."
+}
