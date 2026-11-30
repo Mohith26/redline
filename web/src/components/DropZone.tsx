@@ -1,81 +1,41 @@
-// DropZone is the drag-drop target on the Replay page. Accepts a
-// single .json or .json.gz file and parses it through readBundleFile.
-// If the parse succeeds it hands the bundle to onLoad; otherwise it
-// shows the error inline.
-
+// DropZone accepts a replay bundle (.json or .json.gz) and validates the
+// minimum shape before handing it on. No network involved.
 import { useCallback, useRef, useState } from 'react';
 import { readBundleFile } from '../lib/gzip';
+import { checkBundle } from '../lib/bundle';
 import type { ReplayBundle } from '../types/replay';
 
-export interface DropZoneProps {
-  onLoad: (b: ReplayBundle) => void;
-}
-
-export function DropZone({ onLoad }: DropZoneProps) {
+export function DropZone({ onLoad }: { onLoad: (b: ReplayBundle, name: string) => void }) {
   const [hover, setHover] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [name, setName] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleFile = useCallback(
+  const handle = useCallback(
     async (f: File) => {
       setErr(null);
-      setName(f.name);
       try {
-        const bundle = await readBundleFile<ReplayBundle>(f);
-        if (bundle.version !== 1) {
-          throw new Error(`unsupported bundle version ${bundle.version}`);
-        }
-        onLoad(bundle);
+        const b = checkBundle(await readBundleFile<unknown>(f));
+        onLoad(b, f.name);
       } catch (e) {
-        setErr((e as Error).message || 'failed to read bundle');
+        setErr((e as Error).message || 'could not read the bundle');
       }
     },
     [onLoad],
   );
-
-  const onDrop = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      setHover(false);
-      const f = e.dataTransfer.files?.[0];
-      if (f) void handleFile(f);
-    },
-    [handleFile],
-  );
-
-  const onPick = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const f = e.target.files?.[0];
-      if (f) void handleFile(f);
-    },
-    [handleFile],
-  );
-
   return (
     <div
-      className={`dropzone ${hover ? 'hover' : ''}`.trim()}
+      className={`dropzone ${hover ? 'hover' : ''}`}
+      data-testid="dropzone"
       onDragOver={(e) => { e.preventDefault(); setHover(true); }}
       onDragLeave={() => setHover(false)}
-      onDrop={onDrop}
+      onDrop={(e) => { e.preventDefault(); setHover(false); const f = e.dataTransfer.files?.[0]; if (f) void handle(f); }}
       onClick={() => inputRef.current?.click()}
       role="button"
       tabIndex={0}
     >
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".json,.gz,application/json,application/gzip"
-        onChange={onPick}
-        hidden
-      />
-      <div className="dropzone-icon" aria-hidden>o</div>
-      <div className="dropzone-text">
-        <strong>drop a replay bundle</strong>
-        <div className="muted">.json or .json.gz (gzip detected automatically)</div>
-      </div>
-      {name && <div className="dropzone-file dim">{name}</div>}
-      {err && <div className="dropzone-error">{err}</div>}
+      <input ref={inputRef} data-testid="bundle-input" type="file" accept=".json,.gz,application/json,application/gzip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void handle(f); }} />
+      <div className="big">Drop a replay bundle</div>
+      <div className="muted small" style={{ marginTop: 6 }}>A .json or .json.gz file exported from Redline. It is read in this tab; nothing is uploaded.</div>
+      {err && <div className="error-box" style={{ marginTop: 16, display: 'inline-block' }} role="alert">{err}</div>}
     </div>
   );
 }

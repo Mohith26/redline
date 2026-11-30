@@ -8,6 +8,7 @@ import { InvestigationPage } from './pages/InvestigationPage';
 import { FindingPage } from './pages/FindingPage';
 import { BenchPage } from './pages/BenchPage';
 import { ReplayModePage } from './pages/ReplayModePage';
+import { PerfPage } from './pages/PerfPage';
 
 import './styles/app.css';
 
@@ -23,10 +24,8 @@ createRoot(root).render(
           <Route path="investigation/:id" element={<InvestigationPage />} />
           <Route path="finding/:id" element={<FindingPage />} />
           <Route path="bench" element={<BenchPage />} />
-          {/* /replay with no id is the drag-drop landing page. /replay/:id
-              tries the backend first and falls back to the drop zone. */}
           <Route path="replay" element={<ReplayModePage />} />
-          <Route path="replay/:id" element={<ReplayModePage />} />
+          <Route path="lab/perf" element={<PerfPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

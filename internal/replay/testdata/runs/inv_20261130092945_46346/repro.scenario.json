@@ -1,0 +1,26 @@
+{
+  "arrival_seed": 1,
+  "client_retry": {
+    "backoff": "none",
+    "max": 3,
+    "timeout_ms": 1000
+  },
+  "duration": "30s",
+  "mix": {
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/",
+        "weight": 1
+      }
+    ]
+  },
+  "rate": {
+    "kind": "constant",
+    "start": 420
+  },
+  "slo_ms": 500,
+  "target": "http://127.0.0.1:8080",
+  "template_seed": 2,
+  "warmup": "5s"
+}

@@ -1,0 +1,24 @@
+{
+  "services": [
+    {
+      "name": "edge",
+      "replicas": 1,
+      "port": 0,
+      "lang": "unknown"
+    },
+    {
+      "name": "api",
+      "replicas": 1,
+      "port": 0,
+      "lang": "unknown"
+    },
+    {
+      "name": "store",
+      "replicas": 1,
+      "port": 0,
+      "lang": "unknown"
+    }
+  ],
+  "edges": null,
+  "routes": null
+}

@@ -1,61 +1,148 @@
-// Thin client for the Go API. Returns typed values; errors are raised
-// as plain Error so the page components can handle them with try/catch.
-//
-// Design: one named function per endpoint, all async, all returning
-// JSON. The components never touch `fetch` directly so there is a
-// single place to add retry, auth headers, telemetry, etc.
+// Typed client for the Go API in internal/api. Shapes mirror the Go
+// structs in rundata.go. Every value comes from run artifacts on disk.
 
-import type { ReplayBundle } from '../types/replay';
+import type { ReplayBundle, Topology, Frame } from '../types/replay';
 
-export interface InvestigationSummary {
+export interface RunStats {
+  rows: number;
+  offered_rps_mean: number;
+  goodput_min: number;
+  goodput_median: number;
+  goodput_tail: number;
+  p99_ms_median: number;
+  first_collapse_t: number;
+}
+
+export interface RunInfo {
   id: string;
-  target: { kind: string; ref: string; commit?: string };
-  profile: string;
-  state: string;
-  created_at: string;
-  budget: { runs: number; llm_tokens: number; llm_usd: number };
+  started_at?: string;
+  start_s: number;
   phase?: string;
-  elapsed_s?: number;
-  runs_used?: number;
-  tokens?: number;
-  dollars?: number;
+  load_x?: number;
+  stats: RunStats;
+  baseline: boolean;
+}
+
+export interface PhaseSpan {
+  name: string;
+  start: string;
+  end?: string;
+  start_s: number;
+  end_s?: number;
+}
+
+export interface Investigation {
+  id: string;
+  target: string;
+  target_ref: string;
+  profile?: string;
+  seed?: number;
+  state: string;
+  created_at?: string;
+  budget?: { runs?: number; llm_tokens?: number; llm_usd?: number };
+  phases: PhaseSpan[];
+  elapsed_s: number;
+  runs: RunInfo[];
+  baseline_rps?: number;
   finding_id?: string;
+  headline?: string;
+  confirmed?: boolean;
+  key_run?: string;
+  done: boolean;
 }
 
-export interface Finding {
-  id: string;
-  investigation_id: string;
-  headline: string;
-  class: string;
-  mechanism: string;
-  evidence: { file: string; line: number; quote: string }[];
-  repro: { path: string };
-  fix: {
-    diff: string;
-    accepted: boolean;
-    before: Record<string, number>;
-    after: Record<string, number>;
-  };
-  edge: Record<string, number>;
-  replay_id: string;
-  provenance: Record<string, unknown>;
+export interface Excerpt {
+  start_line: number;
+  lines: string[];
+  source: string;
+  quote_matches: boolean;
 }
 
-export interface Hypothesis {
+export interface Evidence {
+  file: string;
+  line: number;
+  quote: string;
+  excerpt?: Excerpt;
+}
+
+export interface LeverStatus {
+  id: string;
+  name: string;
+  class: string;
+  applied?: boolean;
+}
+
+export interface CaseCard {
   id: string;
   class: string;
-  title: string;
+  author?: string;
   claim: string;
-  evidence: { file: string; line: number; quote: string };
-  state: 'suspected' | 'testing' | 'confirmed' | 'refuted';
+  evidence: Evidence[] | null;
+  state: 'suspected' | 'testing' | 'tested' | 'confirmed' | 'not_confirmed';
   verdict?: string;
-  finding?: string;
+  predicted_verdict?: string;
+  falsifier?: string;
+  prior?: number;
+  levers?: LeverStatus[];
+  runs: string[];
+}
+
+export interface HeadlinePart {
+  text: string;
+  run?: string;
+  note?: string;
+}
+
+export interface EdgeMapAxis {
+  lever: string;
+  min?: number;
+  max?: number;
+  steps?: number;
+  values: number[];
+}
+
+export interface EdgeMapData {
+  axes: EdgeMapAxis[];
+  grid: (string | null)[][];
+  runs?: (string | null)[][];
+  target?: string;
+  frontier_load?: number;
+  downgraded?: boolean;
+  note?: string;
+  ts?: string;
+}
+
+export interface FindingView {
+  investigation: Investigation;
+  finding: Record<string, unknown> & {
+    id: string;
+    headline: string;
+    confirmed?: boolean;
+    confirmations?: unknown[];
+    mechanism_paragraph?: string;
+    redline_tuple?: Record<string, unknown>;
+  };
+  headline_parts: HeadlinePart[] | null;
+  cards: CaseCard[];
+  baseline_verdict?: {
+    Class: string;
+    Reason: string;
+    Thresholds: Record<string, number>;
+    Metrics: Record<string, number | boolean>;
+  };
+  edge_trace?: Record<string, unknown>;
+  edge_map?: EdgeMapData;
+  verify?: Record<string, unknown>;
+  repro?: { path: string; scenario: unknown; command: string };
+  fix?: { patch: string };
+  fix_run?: string;
+  fix_run_note?: string;
+  provenance: Record<string, unknown>;
 }
 
 export interface Example {
   name: string;
   path: string;
-  yaml: string;
   description: string;
 }
 
@@ -64,106 +151,134 @@ export interface BenchCell {
   method: string;
   seed: number;
   found: boolean;
-  mechanism_correct: boolean;
-  runs_to_first_confirmation: number;
-  wall_s: number;
-  tokens: number;
-  usd: number;
-  false_positives: number;
-  confirmed_class: string;
-  hypothesis_citation: string;
+  mechanism_correct?: boolean;
+  runs_to_first_confirmation?: number;
+  wall_s?: number;
+  tokens?: number;
+  usd?: number;
+  false_positives?: number;
+  confirmed_class?: string;
+  hypothesis_citation?: string;
 }
 
 export interface BenchResults {
   study: string;
-  title: string;
-  scope_note?: string;
-  method_note?: string;
+  title?: string;
   cells: BenchCell[];
-  note?: string;
+  ts?: string;
+  missing?: boolean;
+  links?: Record<string, { id: string; how: 'recorded' | 'matched' }>;
 }
 
-export interface RunEntry {
-  run_id: string;
-  profile?: string;
-  verdict?: string;
-  goodput?: number;
-  load?: number;
-  path?: string;
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
-
-export interface RunsResponse {
-  investigation_id: string;
-  runs: RunEntry[];
-}
-
-const JSON_HEADERS: HeadersInit = { 'content-type': 'application/json' };
 
 async function getJSON<T>(url: string): Promise<T> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body && typeof body.error === 'string') msg = body.error;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, msg);
+  }
   return (await res.json()) as T;
 }
 
-export async function listInvestigations(): Promise<InvestigationSummary[]> {
-  const body = await getJSON<{ investigations: InvestigationSummary[] }>('/api/investigations');
-  return body.investigations;
+export const api = {
+  investigations: () => getJSON<{ investigations: Investigation[]; runs_dir_set: boolean }>('/api/investigations'),
+  investigation: (id: string) =>
+    getJSON<{ investigation: Investigation; cards: CaseCard[] }>(`/api/investigations/${encodeURIComponent(id)}`),
+  finding: (id: string) => getJSON<FindingView>(`/api/findings/${encodeURIComponent(id)}`),
+  replay: (inv: string, run?: string) =>
+    getJSON<ReplayBundle>(`/api/replay/${encodeURIComponent(inv)}${run ? `?run=${encodeURIComponent(run)}` : ''}`),
+  featured: () => getJSON<{ id: string; target: string; reason: string }>('/api/featured'),
+  examples: () => getJSON<{ examples: Example[] }>('/api/examples'),
+  bench: () => getJSON<BenchResults>('/api/bench/results'),
+  result: <T,>(name: string) => getJSON<T>(`/api/results/${encodeURIComponent(name)}`),
+  start: async (target: string, profile: string): Promise<{ id: string }> => {
+    const res = await fetch('/api/investigations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, profile }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, body.error || `${res.status} ${res.statusText}`);
+    return body as { id: string };
+  },
+};
+
+// SSE payloads from internal/api/live.go.
+export interface PhaseMsg {
+  name: string;
+  kind: string;
+  at: string;
+  t: number;
 }
 
-export async function getInvestigation(id: string): Promise<InvestigationSummary> {
-  return getJSON<InvestigationSummary>(`/api/investigations/${encodeURIComponent(id)}`);
+export interface FrameMsg {
+  run: string;
+  i: number;
+  t: number;
+  goodput: number;
+  offered_rps: number;
+  p99_ms: number;
+  frame: Frame;
 }
 
-export async function createInvestigation(target: string, profile = 'fast'): Promise<InvestigationSummary> {
-  const res = await fetch('/api/investigations', {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ target, profile }),
+export interface LiveHandlers {
+  mode?: (m: { mode: 'live' | 'recorded'; speed?: number }) => void;
+  investigation?: (inv: Investigation) => void;
+  topology?: (t: Topology) => void;
+  cards?: (c: CaseCard[]) => void;
+  phase?: (p: PhaseMsg) => void;
+  run?: (r: RunInfo) => void;
+  frame?: (f: FrameMsg) => void;
+  done?: () => void;
+  error?: (msg: string) => void;
+}
+
+export function openLive(id: string, h: LiveHandlers, speed?: number): () => void {
+  const url = `/api/live/${encodeURIComponent(id)}${speed ? `?speed=${speed}` : ''}`;
+  const es = new EventSource(url);
+  let finished = false;
+  const on = <T,>(name: string, fn?: (v: T) => void) => {
+    es.addEventListener(name, (ev) => {
+      if (!fn) return;
+      try {
+        fn(JSON.parse((ev as MessageEvent).data) as T);
+      } catch {
+        /* ignore malformed */
+      }
+    });
+  };
+  on('mode', h.mode);
+  on('investigation', h.investigation);
+  on('topology', h.topology);
+  on('cards', h.cards);
+  on('phase', h.phase);
+  on('run', h.run);
+  on('frame', h.frame);
+  es.addEventListener('done', () => {
+    finished = true;
+    es.close();
+    h.done?.();
   });
-  if (!res.ok) throw new Error(`POST /api/investigations: ${res.status}`);
-  return (await res.json()) as InvestigationSummary;
-}
-
-export async function getFinding(id: string): Promise<Finding> {
-  return getJSON<Finding>(`/api/findings/${encodeURIComponent(id)}`);
-}
-
-export async function getReplay(id: string): Promise<ReplayBundle> {
-  // The browser's fetch transparently gunzips Content-Encoding: gzip.
-  return getJSON<ReplayBundle>(`/api/replay/${encodeURIComponent(id)}`);
-}
-
-export async function getExamples(): Promise<Example[]> {
-  const body = await getJSON<{ examples: Example[] }>('/api/examples');
-  return body.examples;
-}
-
-export async function getBenchResults(): Promise<BenchResults> {
-  return getJSON<BenchResults>('/api/bench/results');
-}
-
-export async function getRuns(invID: string): Promise<RunsResponse> {
-  return getJSON<RunsResponse>(`/api/runs/${encodeURIComponent(invID)}`);
-}
-
-export async function getHypotheses(invID: string): Promise<Hypothesis[]> {
-  const body = await getJSON<{ hypotheses: Hypothesis[] }>(
-    `/api/hypotheses/${encodeURIComponent(invID)}`,
-  );
-  return body.hypotheses;
-}
-
-// loadReplayFromURL is used by replay mode when no backend is available,
-// e.g. a static replay bundle hosted next to the HTML.
-export async function loadReplayFromURL(url: string): Promise<ReplayBundle> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`replay-static: ${res.status}`);
-  return (await res.json()) as ReplayBundle;
-}
-
-// buildEventsURL returns the SSE URL for a given investigation. The
-// server supports both /api/events?inv=<id> and /api/live/<id>; we
-// prefer the query form so load balancers can route by query.
-export function buildEventsURL(invID: string): string {
-  return `/api/events?inv=${encodeURIComponent(invID)}`;
+  es.onerror = () => {
+    if (finished) return;
+    es.close();
+    h.error?.('the live stream closed before the investigation finished');
+  };
+  return () => {
+    finished = true;
+    es.close();
+  };
 }

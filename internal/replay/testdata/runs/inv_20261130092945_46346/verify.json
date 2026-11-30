@@ -1,0 +1,9 @@
+{
+  "BuildOK": true,
+  "TestsOK": true,
+  "BaselineGoodput": 1,
+  "BaselineP99MS": 77.523,
+  "EdgePoint": 2.5,
+  "Accepted": true,
+  "RejectReason": ""
+}

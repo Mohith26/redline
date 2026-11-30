@@ -1,0 +1,36 @@
+{
+  "id": "hyp_retry_timeout_1",
+  "author": "suspect.retry_timeout",
+  "class": "retry_timeout",
+  "mechanism": "Both edge-\u003eapi and api-\u003estore retry up to 3 times with no backoff. Under sustained load the downstream latency rises past the caller's timeout; each call fans out to 3 retries at two layers, so offered load to the store multiplies by up to 9x. The storm sustains after the generator returns to baseline because the two internal retry layers keep amplifying.",
+  "evidence": [
+    {
+      "file": "src/edge/main.go",
+      "line": 32,
+      "quote": "for i := 0; i \u003c 3; i++"
+    },
+    {
+      "file": "src/api/main.go",
+      "line": 28,
+      "quote": "for i := 0; i \u003c 3; i++"
+    }
+  ],
+  "env": {
+    "client_retry": {
+      "max": 3,
+      "backoff": "none",
+      "timeout_ms": 1000
+    }
+  },
+  "trigger": {
+    "load": 1.4,
+    "duration_s": 30
+  },
+  "predicted_verdict": "METASTABLE_LOAD_RECOVERABLE",
+  "signals": [
+    "retries_amplified",
+    "cpu_saturated"
+  ],
+  "falsifier": "If removing the internal retry loops stops the collapse at the same trigger, the retry-amplification part is confirmed.",
+  "prior": 0.75
+}

@@ -1,177 +1,88 @@
-// ReplayModePage is "no-backend" replay. If a bundle id is in the URL
-// we try the API first; if the API 404s or the route is /replay without
-// an id, we show a drop zone that accepts .json / .json.gz bundles and
-// renders them client-side. Gzip is handled with the native
-// DecompressionStream so the page has zero npm dependencies.
-//
-// When the id is "demo" or any id the server knows, the API path works
-// and we also keep the drop zone visible (minimised) so users can swap
-// in a different bundle without reloading.
+// Replay mode works with no backend: it reads a bundle from a dropped
+// file or from a static URL (?src=). Samples are static files shipped in
+// the build under /bundles/, produced from recorded runs.
 
-import { useEffect, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-
-import { TopologyCanvas } from '../components/TopologyCanvas';
-import { GoodputLine } from '../components/GoodputLine';
-import { DropZone } from '../components/DropZone';
-import { Scrubber } from '../components/Scrubber';
-import { EventTimeline } from '../components/EventTimeline';
-import { NodeInspector } from '../components/NodeInspector';
-import { getReplay } from '../lib/api';
-import { readBundleFromURL } from '../lib/gzip';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { ReplayBundle } from '../types/replay';
+import { DropZone } from '../components/DropZone';
+import { ReplayPlayer } from '../components/ReplayPlayer';
+import { readBundleFromURL } from '../lib/gzip';
+import { checkBundle } from '../lib/bundle';
 
-export function ReplayModePage() {
-  const { id } = useParams();
-  const [params] = useSearchParams();
-  const src = params.get('src');
-
-  const [bundle, setBundle] = useState<ReplayBundle | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [frameIdx, setFrameIdx] = useState(0);
-  const [playing, setPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const lastRef = useRef<number>(performance.now());
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        let b: ReplayBundle | null = null;
-        if (src) {
-          b = await readBundleFromURL<ReplayBundle>(src);
-        } else if (id) {
-          b = await getReplay(id);
-        }
-        if (!cancelled && b) setBundle(b);
-      } catch (e) {
-        if (!cancelled) setErr((e as Error).message);
-      }
-    }
-    void load();
-    return () => { cancelled = true; };
-  }, [id, src]);
-
-  useEffect(() => {
-    if (!playing || !bundle) return;
-    const tick = (now: number) => {
-      const dt = (now - lastRef.current) / 1000;
-      lastRef.current = now;
-      setFrameIdx((prev) => {
-        const next = prev + bundle.tick_hz * dt * speed;
-        if (next >= bundle.frames.length - 1) {
-          setPlaying(false);
-          return bundle.frames.length - 1;
-        }
-        return next;
-      });
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    lastRef.current = performance.now();
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
-    };
-  }, [playing, bundle, speed]);
-
-  if (!bundle) {
-    return (
-      <div className="replay-empty">
-        <div className="title-bar">
-          <strong>replay mode</strong>
-          <span className="muted">no backend required</span>
-        </div>
-        <div className="replay-empty-body">
-          <DropZone onLoad={(b) => { setFrameIdx(0); setPlaying(true); setBundle(b); }} />
-          {err && <div className="dropzone-error">{err}</div>}
-          <div className="muted" style={{ marginTop: 20, fontSize: 12, maxWidth: 480, textAlign: 'center' }}>
-            Drop a <code>.json</code> or <code>.json.gz</code> bundle. The page reads it with
-            <code> DecompressionStream</code>, validates the version, and renders the topology
-            + goodput line.
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const frame = bundle.frames[Math.max(0, Math.min(bundle.frames.length - 1, Math.floor(frameIdx)))];
-  const t = frame?.t ?? 0;
-
-  return (
-    <div className="replay-fullscreen">
-      <div className="title-bar">
-        <div>
-          <strong>recorded investigation</strong>
-          <span className="muted" style={{ marginLeft: 12 }}>
-            run {bundle.run_id} &middot; {bundle.frames.length} frames &middot; {bundle.tick_hz} Hz
-          </span>
-        </div>
-        <button
-          type="button"
-          className="button"
-          onClick={() => { setBundle(null); setFrameIdx(0); setPlaying(true); }}
-        >
-          load another
-        </button>
-      </div>
-      <div className="replay-body">
-        <TopologyCanvas
-          topology={bundle.topology}
-          frame={frame}
-          onNodeClick={(id) => setSelectedNode(id)}
-          selectedNode={selectedNode}
-        />
-        <aside className="replay-side">
-          <EventTimeline
-            events={bundle.events}
-            currentT={t}
-            onPick={(pt) => {
-              const idx = nearestFrameIndex(bundle.frames.map((f) => f.t), pt);
-              setPlaying(false);
-              setFrameIdx(idx);
-            }}
-          />
-          {selectedNode && (
-            <NodeInspector
-              topology={bundle.topology}
-              frame={frame}
-              nodeID={selectedNode}
-              onClose={() => setSelectedNode(null)}
-            />
-          )}
-        </aside>
-      </div>
-      <div className="controls-bar">
-        <div style={{ flex: 1, height: 60 }}>
-          <GoodputLine series={bundle.goodput} events={bundle.events} playheadT={t} />
-        </div>
-        <Scrubber
-          frameIdx={frameIdx}
-          frameCount={bundle.frames.length}
-          t={t}
-          playing={playing}
-          onPlayToggle={() => {
-            if (!playing && frameIdx >= bundle.frames.length - 1) setFrameIdx(0);
-            setPlaying((p) => !p);
-          }}
-          onSeek={(i) => { setPlaying(false); setFrameIdx(i); }}
-          onReset={() => { setFrameIdx(0); setPlaying(true); }}
-          speed={speed}
-          onSpeedChange={setSpeed}
-        />
-      </div>
-    </div>
-  );
+interface Sample {
+  file: string;
+  title: string;
+  detail: string;
 }
 
-function nearestFrameIndex(ts: number[], target: number): number {
-  let best = 0;
-  let bestD = Infinity;
-  for (let i = 0; i < ts.length; i++) {
-    const d = Math.abs(ts[i] - target);
-    if (d < bestD) { bestD = d; best = i; }
-  }
-  return best;
+export function ReplayModePage() {
+  const [params, setParams] = useSearchParams();
+  const src = params.get('src');
+  const [bundle, setBundle] = useState<ReplayBundle | null>(null);
+  const [name, setName] = useState<string>('');
+  const [err, setErr] = useState<string | null>(null);
+  const [samples, setSamples] = useState<Sample[]>([]);
+
+  useEffect(() => {
+    fetch('/bundles/index.json')
+      .then((r) => (r.ok ? r.json() : { samples: [] }))
+      .then((j) => setSamples(j.samples ?? []))
+      .catch(() => setSamples([]));
+  }, []);
+
+  useEffect(() => {
+    if (!src) return;
+    setErr(null);
+    readBundleFromURL<unknown>(src)
+      .then((b) => {
+        setBundle(checkBundle(b));
+        setName(src.split('/').pop() ?? src);
+      })
+      .catch((e) => setErr((e as Error).message));
+  }, [src]);
+
+  return (
+    <div className="page">
+      <div className="inv-head">
+        <div>
+          <h1 className="h-headline">Replay</h1>
+          <p className="muted" style={{ margin: '6px 0 0', maxWidth: 680 }}>
+            Open a recorded run from a bundle file. Everything happens in this tab, so a bundle can be shown anywhere the static build is served.
+          </p>
+        </div>
+        {bundle && (
+          <button type="button" className="btn" onClick={() => { setBundle(null); setParams({}); }}>
+            Open another
+          </button>
+        )}
+      </div>
+      {err && <div className="error-box" role="alert" style={{ marginBottom: 16 }}>{err}</div>}
+      {bundle ? (
+        <>
+          <ReplayPlayer
+            bundle={bundle}
+            title={<span className="small muted"><b style={{ color: 'var(--text)' }}>{bundle.run_id}</b> · {bundle.frames.length} s recorded · {name}</span>}
+          />
+        </>
+      ) : (
+        <>
+          <DropZone onLoad={(b, n) => { setBundle(b); setName(n); }} />
+          {samples.length > 0 && (
+            <>
+              <div className="eyebrow" style={{ marginTop: 32 }}>Bundles shipped with this build</div>
+              <div className="samples">
+                {samples.map((s) => (
+                  <button key={s.file} type="button" className="sample" onClick={() => setParams({ src: `/bundles/${s.file}` })}>
+                    <div style={{ fontWeight: 600 }}>{s.title}</div>
+                    <div className="muted small" style={{ marginTop: 4 }}>{s.detail}</div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
 }

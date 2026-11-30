@@ -13,8 +13,10 @@ import (
 
 // TestServeIntegration is the W6 "Playwright-free smoke": it starts a
 // real net/http server with the embedded web/dist and asserts
-//   GET /index.html       returns 200 and HTML
-//   GET /api/replay/demo  returns 200 and a bundle that passes the schema
+//
+//	GET /index.html       returns 200 and HTML
+//	GET /api/replay/<inv>  returns 200 and a bundle that passes the schema
+//
 // A single socket is chosen on 127.0.0.1:0 so parallel test runs
 // never collide.
 func TestServeIntegration(t *testing.T) {
@@ -23,7 +25,7 @@ func TestServeIntegration(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	srv := &http.Server{
-		Handler:           NewServer(),
+		Handler:           NewServerWith(Options{RunsDir: fixtureRuns}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() { _ = srv.Serve(ln) }()
@@ -45,8 +47,8 @@ func TestServeIntegration(t *testing.T) {
 		t.Fatalf("index.html did not look like HTML: %q", string(body))
 	}
 
-	// /api/replay/demo - plain JSON for the schema check
-	req, _ := http.NewRequest("GET", base+"/api/replay/demo", nil)
+	// /api/replay/"+fixtureInv+" - plain JSON for the schema check
+	req, _ := http.NewRequest("GET", base+"/api/replay/"+fixtureInv+"", nil)
 	req.Header.Set("Accept-Encoding", "identity")
 	res2, err := http.DefaultClient.Do(req)
 	if err != nil {
