@@ -937,7 +937,7 @@ func (d *driver) readSummary(res *CellResult, ak AnswerKey) error {
 			res.CassettePath, res.CassetteSHA256 = cp, hex.EncodeToString(h[:])
 		}
 	}
-	if res.Model == "" {
+	if res.LLM != "none" && res.Model == "" {
 		res.Model = s.Model
 	}
 	return nil

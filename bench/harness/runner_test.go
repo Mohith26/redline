@@ -119,7 +119,7 @@ func TestRunBenchResumeScoreAndStatus(t *testing.T) {
 				t.Fatalf("control confirmed must be a false positive: %+v", c)
 			}
 		case c.Method == "random":
-			if c.MechanismCorrect != nil || c.LLM != "none" {
+			if c.MechanismCorrect != nil || c.LLM != "none" || c.Model != "" {
 				t.Fatalf("random has no mechanism and no model: %+v", c)
 			}
 		}
