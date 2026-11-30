@@ -181,7 +181,12 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 			if err != nil {
 				continue
 			}
-			if containsFold(text, e.Quote) || containsFold(e.Quote, text) {
+			// A blank (or near-blank) line matches nothing: otherwise any
+			// quote next to an empty line would pass.
+			if t := strings.TrimSpace(text); len(t) < 4 {
+				continue
+			}
+			if containsFold(text, e.Quote) || containsFold(e.Quote, strings.TrimSpace(text)) {
 				goto next
 			}
 		}

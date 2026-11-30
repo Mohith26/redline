@@ -15,6 +15,7 @@ import (
 	"github.com/Mohith26/redline/internal/agents"
 	"github.com/Mohith26/redline/internal/judge"
 	"github.com/Mohith26/redline/internal/levers"
+	"github.com/Mohith26/redline/internal/llm"
 	"github.com/Mohith26/redline/internal/replay"
 	"github.com/Mohith26/redline/internal/report"
 	"github.com/Mohith26/redline/internal/sandbox"
@@ -30,7 +31,11 @@ type modelCall struct {
 	OK         bool   `json:"ok"`
 	Error      string `json:"error,omitempty"`
 	Hypothesis string `json:"hypothesis_id,omitempty"`
+	Class      string `json:"class,omitempty"`
 	Dropped    string `json:"dropped,omitempty"`
+	SchemaOK   bool   `json:"schema_ok"`
+	CitationOK bool   `json:"citation_ok"`
+	Raw        string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
 }
 
 // putArtifactAt is putArtifact for documents other code reads by path.
@@ -66,20 +71,26 @@ func (rc *runCtx) stepBaseline(ctx context.Context) error {
 // config only (never from the answer key or the README).
 func (rc *runCtx) fleetFacts() string {
 	env := rc.leversEnv.env
-	var b strings.Builder
-	fmt.Fprintf(&b, "entry service: %s, running replicas: %d\n", rc.target.Entry, len(env.Fleet[rc.target.Entry]))
 	var svcs []string
 	for s := range env.Fleet {
 		svcs = append(svcs, s)
 	}
-	sort.Strings(svcs)
-	fmt.Fprintf(&b, "services: %s\n", strings.Join(svcs, ", "))
+	return factsText(rc.target, len(env.Fleet[rc.target.Entry]), svcs, env.Toxiproxy != "", env.LBControlURL != "", rc.hostCPUs(context.Background()))
+}
+
+// factsText renders the fleet facts from plain inputs (also used by the
+// offline agent-quality harness).
+func factsText(ty targetYAML, entryReplicas int, services []string, toxiproxy, lb bool, hostCPUs float64) string {
+	var b strings.Builder
+	sort.Strings(services)
+	fmt.Fprintf(&b, "entry service: %s, running replicas: %d\n", ty.Entry, entryReplicas)
+	fmt.Fprintf(&b, "services: %s\n", strings.Join(services, ", "))
 	fmt.Fprintf(&b, "baseline load: %.0f requests/s, SLO %d ms, client retry max=%d backoff=%s timeout=%dms\n",
-		rc.target.Traffic.BaselineRPS, rc.target.Traffic.SLOMS, rc.target.Traffic.ClientRetry.Max,
-		rc.target.Traffic.ClientRetry.Backoff, rc.target.Traffic.ClientRetry.TimeoutMS)
-	if len(rc.target.FlushCmds) > 0 {
+		ty.Traffic.BaselineRPS, ty.Traffic.SLOMS, ty.Traffic.ClientRetry.Max,
+		ty.Traffic.ClientRetry.Backoff, ty.Traffic.ClientRetry.TimeoutMS)
+	if len(ty.FlushCmds) > 0 {
 		var fs []string
-		for k := range rc.target.FlushCmds {
+		for k := range ty.FlushCmds {
 			fs = append(fs, k)
 		}
 		sort.Strings(fs)
@@ -87,18 +98,18 @@ func (rc *runCtx) fleetFacts() string {
 	} else {
 		b.WriteString("cache flush: not available\n")
 	}
-	if env.Toxiproxy == "" {
+	if !toxiproxy {
 		b.WriteString("network proxy: none (dep_latency_ms, dep_errors_pct, partition_edge cannot run)\n")
 	}
-	if len(env.Fleet[rc.target.Entry]) <= 1 {
+	if entryReplicas <= 1 {
 		b.WriteString("capacity_loss: not possible with one entry replica\n")
 	}
-	if env.LBControlURL != "" {
-		fmt.Fprintf(&b, "load balancer: rl-lb in front of the %d entry replicas, policy round_robin by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\n", len(env.Fleet[rc.target.Entry]))
+	if lb {
+		fmt.Fprintf(&b, "load balancer: rl-lb in front of the %d entry replicas, policy round_robin by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\n", entryReplicas)
 	} else {
 		b.WriteString("load balancer: none (env.lb_policy cannot run)\n")
 	}
-	fmt.Fprintf(&b, "host CPU cores available: %.0f\n", rc.hostCPUs(context.Background()))
+	fmt.Fprintf(&b, "host CPU cores available: %.0f\n", hostCPUs)
 	return b.String()
 }
 
@@ -144,52 +155,140 @@ func (rc *runCtx) callSuspects(ctx context.Context, roles []agents.Role, method 
 		rc.modelLog = append(rc.modelLog, modelCall{Role: "provider", Error: err.Error()})
 		return
 	}
-	runner := &agents.Runner{
-		Provider: p,
-		Budget:   agents.NewBudget(rc.tokenBudget, 0),
-		Prompts:  agents.DefaultPrompts(),
-		FileReader: func(ctx context.Context, file string, line int) (string, error) {
-			return readLine(filepath.Join(rc.targetDir, file), line)
-		},
+	in := suspectInput{TargetDir: rc.targetDir, ServiceMap: rc.serviceMap, Facts: rc.fleetFacts(), CodeAccess: codeAccess(), TokenBudget: rc.tokenBudget}
+	cands, calls, shown := runSuspects(ctx, p, rc.model, in, roles, method+"."+rc.llmMode)
+	_ = rc.putArtifact(ctx, "agent_context.json", map[string]any{"code_access": in.CodeAccess, "files_shown": shown, "fleet_facts": in.Facts, "num_ctx": llm.NumCtx()})
+	rc.modelLog = append(rc.modelLog, calls...)
+	rc.candidates = append(rc.candidates, cands...)
+}
+
+// codeAccess is the agents' view of the target (BENCH study S2): "full"
+// (numbered source excerpts, file:line citations) or "topology" (ServiceMap
+// topology and deterministic knob facts only, knob citations). Set by
+// REDLINE_CODE_ACCESS (or setCodeAccess from a --code-access flag).
+var codeAccessMode = ""
+
+func setCodeAccess(m string) { codeAccessMode = m }
+
+func codeAccess() string {
+	m := codeAccessMode
+	if m == "" {
+		m = os.Getenv("REDLINE_CODE_ACCESS")
 	}
-	smBytes, _ := json.Marshal(rc.serviceMap)
-	excerpts, files := numberedExcerpts(rc.targetDir, suspectFilesFromMap(rc.serviceMap), excerptBudget)
-	_ = rc.putArtifact(ctx, "agent_context.json", map[string]any{"files_shown": files, "excerpt_bytes": len(excerpts), "fleet_facts": rc.fleetFacts()})
-	facts := rc.fleetFacts()
+	if m == "topology" {
+		return "topology"
+	}
+	return "full"
+}
+
+// suspectInput is what every suspect agent sees.
+type suspectInput struct {
+	TargetDir   string
+	ServiceMap  types.ServiceMap
+	Facts       string
+	CodeAccess  string
+	TokenBudget int
+}
+
+// runSuspects calls each role once and returns the valid, non-null
+// hypotheses as candidates, one log record per call, and the files shown.
+func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectInput, roles []agents.Role, source string) ([]candidate, []modelCall, []string) {
+	var excerpts string
+	var shown []string
+	reader := func(ctx context.Context, file string, line int) (string, error) {
+		return readLine(filepath.Join(in.TargetDir, file), line)
+	}
+	if in.CodeAccess == "topology" {
+		excerpts, shown = knobFacts(in.ServiceMap)
+		reader = knobReader(in.ServiceMap)
+	} else {
+		excerpts, shown = numberedExcerpts(in.TargetDir, suspectFilesFromMap(in.ServiceMap), excerptBudget())
+	}
+	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader}
+	smBytes, _ := json.Marshal(in.ServiceMap)
+	var cands []candidate
+	var calls []modelCall
 	for _, role := range roles {
-		raw, err := runner.Call(withRole(ctx, string(role)), role, rc.model, map[string]any{
+		raw, err := runner.Call(withRole(ctx, string(role)), role, model, map[string]any{
 			"ServiceMap":   string(smBytes),
 			"FileExcerpts": excerpts,
-			"FleetFacts":   facts,
+			"FleetFacts":   in.Facts,
 		})
-		mc := modelCall{Role: string(role)}
+		mc := modelCall{Role: string(role), SchemaOK: true, CitationOK: true}
 		if err != nil {
 			mc.Error = err.Error()
-			if len(raw) > 0 {
-				mc.Dropped = "invalid output dropped (schema or citation check)"
+			switch {
+			case strings.Contains(mc.Error, "citation check"):
+				mc.CitationOK = false
+				mc.Dropped = "invalid output dropped (citation check)"
+			case strings.Contains(mc.Error, "schema"):
+				mc.SchemaOK, mc.CitationOK = false, false
+				mc.Dropped = "invalid output dropped (schema)"
+			default:
+				mc.SchemaOK, mc.CitationOK = false, false // no output at all
 			}
-			rc.modelLog = append(rc.modelLog, mc)
+			mc.Raw = tailStr(string(raw), 600)
+			calls = append(calls, mc)
 			continue
 		}
 		h, err := extractHypothesis(raw)
 		if err != nil {
-			mc.Error = err.Error()
-			rc.modelLog = append(rc.modelLog, mc)
+			mc.Error, mc.SchemaOK = err.Error(), false
+			calls = append(calls, mc)
 			continue
 		}
 		mc.OK = true
 		mc.Hypothesis = h.ID
+		mc.Class = h.Class
 		if h.Class == "other" || strings.EqualFold(h.PredictedVerdict, "STABLE") || h.Prior < 0.1 {
 			mc.Dropped = "null hypothesis (agent found nothing)"
-			rc.modelLog = append(rc.modelLog, mc)
+			calls = append(calls, mc)
 			continue
 		}
-		rc.modelLog = append(rc.modelLog, mc)
+		calls = append(calls, mc)
 		if h.ID == "" {
 			h.ID = "hyp_" + string(role)
 		}
 		h.ID = fmt.Sprintf("%s_%s", h.ID, shortHashCmd(string(role)))
-		rc.candidates = append(rc.candidates, candidate{Hyp: h, Source: method + "." + rc.llmMode})
+		cands = append(cands, candidate{Hyp: h, Source: source})
+	}
+	return cands, calls, shown
+}
+
+// knobFacts renders the deterministic knob facts (topology mode): one line
+// per knob, "file:line kind name value", with no source text.
+func knobFacts(sm types.ServiceMap) (string, []string) {
+	var b strings.Builder
+	b.WriteString("No source code is available in this run. Cite knobs instead: evidence.file and evidence.line are the knob's file and line below, evidence.quote is the knob name.\n")
+	var refs []string
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			v := ""
+			if k.ValueMS > 0 {
+				v = fmt.Sprintf(" value_ms=%.0f", k.ValueMS)
+			} else if k.Value != nil {
+				v = fmt.Sprintf(" value=%v", k.Value)
+			}
+			fmt.Fprintf(&b, "%s: service=%s kind=%s name=%s scope=%s%s\n", k.Evidence, s.Name, k.Kind, k.Name, k.Scope, v)
+			refs = append(refs, k.Evidence)
+		}
+	}
+	return b.String(), refs
+}
+
+// knobReader is the citation validator's line source in topology mode: the
+// "line" at a knob's file:line is the knob's name.
+func knobReader(sm types.ServiceMap) func(ctx context.Context, file string, line int) (string, error) {
+	at := map[string]string{}
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			f, l := splitEvidenceFilePath(k.Evidence)
+			key := fmt.Sprintf("%s:%d", f, l)
+			at[key] = strings.TrimSpace(at[key] + " " + k.Name + " " + k.Kind)
+		}
+	}
+	return func(ctx context.Context, file string, line int) (string, error) {
+		return at[fmt.Sprintf("%s:%d", file, line)], nil
 	}
 }
 
@@ -734,9 +833,17 @@ func (rc *runCtx) writeScenarios(path string) error {
 	return writeJSON(path, map[string]any{"scenarios": []any{e}})
 }
 
-// excerptBudget caps the source shown to a suspect agent (bytes), so the
-// prompt fits the model's context window (see llm.numCtx).
-const excerptBudget = 14000
+// excerptBudget caps the source shown to a suspect agent (bytes) so the
+// whole prompt fits the model's context window (llm.NumCtx): about 3.3 bytes
+// of numbered source per token, minus room for the system prompt (about 1,600
+// tokens), the facts, and the answer (about 600 tokens).
+func excerptBudget() int {
+	b := (llm.NumCtx() - 2600) * 3
+	if b < 3000 {
+		b = 3000
+	}
+	return b
+}
 
 // numberedExcerpts returns the target's source files with line numbers
 // ("  45| text"), so agents can cite file:line exactly (Section 11.2). Files

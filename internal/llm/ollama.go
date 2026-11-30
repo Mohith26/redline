@@ -71,7 +71,10 @@ func (o *OllamaProvider) Generate(ctx context.Context, req Request) (Response, e
 	}
 	body := ollamaGenReq{
 		Model: model, Prompt: req.User, System: req.System, Stream: false,
-		Options: map[string]any{"temperature": req.Temperature, "num_ctx": numCtx()},
+		Options: map[string]any{"temperature": req.Temperature},
+	}
+	if n := NumCtx(); n != DefaultOllamaCtx {
+		body.Options["num_ctx"] = n
 	}
 	if req.Seed != 0 {
 		body.Options["seed"] = req.Seed
@@ -119,13 +122,16 @@ func (o *OllamaProvider) Generate(ctx context.Context, req Request) (Response, e
 	}, nil
 }
 
-// numCtx is the context window requested from Ollama. Ollama's default (4096)
-// silently drops the start of a long prompt, which is where the system
-// instructions live; 8192 fits a suspect prompt plus a few source files.
-// REDLINE_LLM_NUM_CTX overrides it.
-func numCtx() int {
+// DefaultOllamaCtx is Ollama's default context window.
+const DefaultOllamaCtx = 4096
+
+// NumCtx is the context window used for Ollama requests. The default is
+// Ollama's own (4096) and is NOT sent as an option: a different num_ctx makes
+// Ollama reload a model that another process may be using with the default.
+// REDLINE_LLM_NUM_CTX raises it (then prompts may carry more source).
+func NumCtx() int {
 	if v, err := strconv.Atoi(os.Getenv("REDLINE_LLM_NUM_CTX")); err == nil && v >= 2048 {
 		return v
 	}
-	return 8192
+	return DefaultOllamaCtx
 }

@@ -43,3 +43,16 @@ func TestFixerRedactsAndRejectsSecrets(t *testing.T) {
 		t.Fatalf("secret source sent to model: %v", err)
 	}
 }
+
+func TestCitationBlankLineDoesNotMatch(t *testing.T) {
+	lines := map[int]string{1: "package main", 2: "", 3: "func main() {}"}
+	read := func(ctx context.Context, file string, line int) (string, error) { return lines[line], nil }
+	raw := []byte(`{"evidence":[{"file":"a.go","line":2,"quote":"mu.Lock() held across the call"}]}`)
+	if err := validateCitations(context.Background(), raw, read); err == nil {
+		t.Fatal("quote matched a blank line")
+	}
+	ok := []byte(`{"evidence":[{"file":"a.go","line":2,"quote":"func main()"}]}`)
+	if err := validateCitations(context.Background(), ok, read); err != nil {
+		t.Fatalf("real quote within 3 lines rejected: %v", err)
+	}
+}
