@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -183,17 +184,23 @@ type runCtx struct {
 	triggerLoadMultiplier  float64
 
 	// TRACE output.
-	edgeMinLoad float64
+	edgeMinLoad     float64
+	edgeMapPath     string
+	edgeMapGridRows int
+	edgeMapGridCols int
 
 	// FIX output.
-	fixApplied bool
+	fixApplied   bool
+	fixSource    string // "target_fix_patch" | "llm" | "none"
 	fixPatchPath string
 
 	// VERIFY output.
-	verifyAccepted bool
-	verifyReason   string
+	verifyAccepted     bool
+	verifyReason       string
 	verifyAfterGoodput float64
 	verifyAfterP99MS   float64
+	verifyEdgeMoved    float64
+	verifyAfterEdge    float64
 
 	// REPORT output.
 	findingID   string
@@ -332,6 +339,16 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	}
 	rc.worktree = wt
 	rc.composeFile = filepath.Join(wt, "compose.yaml")
+	// Rewrite hard-coded host port bindings so multiple investigations (one
+	// per worktree) can run concurrently without conflicting on host 8080.
+	// Container ports stay the same; only the host side becomes ephemeral.
+	// We walk the compose.yaml and replace lines like `ports: ["8080:8080"]`
+	// with `ports: ["8080"]`. discoverEntryPort already reads the actual
+	// bound port via `docker compose port`, so the rest of the pipeline is
+	// insensitive to the change.
+	if err := ephemeralizeHostPorts(rc.composeFile); err != nil {
+		return fmt.Errorf("ephemeralize host ports: %w", err)
+	}
 	// Generate a compose override file so every service picks up our investigation label.
 	override, err := rc.writeComposeOverride()
 	if err != nil {
@@ -823,26 +840,64 @@ func (rc *runCtx) stepTrace(ctx context.Context) error {
 	edge, runs := search.EdgeTrace(base, 1.0, 2.0, 0.1, setLoad, probe)
 	rc.edgeMinLoad = edge
 	fmt.Printf("[TRACE] edge minimum load=%.2fx after %d runs\n", edge, len(runs))
-	return rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+	if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
 		"min_load": edge, "runs": len(runs),
-	})
+	}); err != nil {
+		return err
+	}
+	// Edge map: spec Section 12.2 step 4. 5x5 by default, 3x3 if the per-run
+	// Docker budget would blow past the 45-minute cap.
+	deadline, ok := ctx.Deadline()
+	remaining := 25 * time.Minute
+	if ok {
+		remaining = time.Until(deadline)
+	}
+	rows, cols, downgraded := chooseGridSize(remaining)
+	axes := [2]search.AxisSpec{
+		loadAxis(rows),
+		secondaryAxis(rc.hypothesis),
+	}
+	axes[1].Steps = cols
+	fmt.Printf("[TRACE] edge map %dx%d axes=[%s, %s]\n", rows, cols, axes[0].Lever, axes[1].Lever)
+	cellSeed := int64(300)
+	cellProbe := func(a, b float64) string {
+		verdict, err := rc.runProbeAtPoint(ctx, a, b, cellSeed)
+		cellSeed++
+		if err != nil {
+			fmt.Printf("[TRACE] edge map cell (%.2f, %.2f) failed: %v\n", a, b, err)
+			return "ERROR"
+		}
+		return verdict
+	}
+	grid := search.EdgeMap2D(axes, cellProbe)
+	rc.edgeMapGridRows = rows
+	rc.edgeMapGridCols = cols
+	emFile := buildEdgeMapFile(axes, grid, edge, rc.targetName, downgraded)
+	rc.edgeMapPath = filepath.Join(rc.runsDir, "edge_map.json")
+	if err := writeJSON(rc.edgeMapPath, emFile); err != nil {
+		return err
+	}
+	// Also store a copy in the artifact store for the web viewer.
+	if b, err := json.MarshalIndent(emFile, "", "  "); err == nil {
+		_ = rc.store.PutArtifact(ctx, rc.invID, "edge_map.json", "application/json", b)
+	}
+	return nil
 }
 
 // -------- FIX --------
 
 func (rc *runCtx) stepFix(ctx context.Context) error {
-	fmt.Println("[FIX] applying canned patch")
-	patchPath := filepath.Join(rc.targetDir, "fix.patch")
-	patch, err := os.ReadFile(patchPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			fmt.Println("[FIX] no fix.patch present; skipping FIX and marking unverified")
-			rc.fixApplied = false
-			return nil
-		}
-		return fmt.Errorf("read fix.patch: %w", err)
+	fmt.Println("[FIX] selecting fix source")
+	src := rc.loadFixSource(ctx)
+	rc.fixSource = src.Source
+	if src.Source == "none" {
+		fmt.Println("[FIX] no fix generator available; skipping FIX and marking unverified")
+		rc.fixApplied = false
+		return nil
 	}
-	rc.fixPatchPath = patchPath
+	patch := src.Patch
+	rc.fixPatchPath = src.Path
+	fmt.Printf("[FIX] applying patch (source=%s, %d bytes)\n", src.Source, len(patch))
 	// Patch target: the per-investigation worktree populated in stepBuild.
 	// This keeps bench/targets/<name> immutable across runs.
 	if rc.worktree == "" {
@@ -861,7 +916,13 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 	}
 	if !patchLandedOnDisk(rc.worktree) {
 		fmt.Println("[FIX] git apply left files unchanged; using patch -p1 fallback")
-		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", patchPath)
+		// The loaded patch may have come from memory (LLM) rather than disk;
+		// write it to the worktree so `patch -p1` has a file to read.
+		tmpPatch := filepath.Join(rc.runsDir, "applied.patch")
+		if err := os.WriteFile(tmpPatch, patch, 0o644); err != nil {
+			return fmt.Errorf("write applied.patch: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", tmpPatch)
 		cmd.Dir = rc.worktree
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -893,16 +954,29 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 
 func (rc *runCtx) stepVerify(ctx context.Context) error {
 	if !rc.fixApplied {
-		fmt.Println("[VERIFY] no fix applied; recording unverified finding and continuing to REPORT")
+		reason := "no fix generator available, finding is unverified"
+		if rc.fixSource == "none" {
+			reason = "no fix generator available, finding is unverified (no fix.patch and no LLM fix generator wired)"
+		}
+		fmt.Printf("[VERIFY] %s\n", reason)
 		rc.verifyAccepted = false
-		rc.verifyReason = "no fix.patch available for target"
+		rc.verifyReason = reason
 		return rc.putArtifact(ctx, "verify.json", map[string]any{
-			"accepted":     false,
-			"reason":       rc.verifyReason,
-			"fix_applied":  false,
+			"accepted":    false,
+			"reason":      reason,
+			"fix_applied": false,
+			"fix_source":  rc.fixSource,
+			"before": map[string]any{
+				"load_edge":        rc.edgeMinLoad,
+				"p99_baseline":     rc.confirmBaselineP99MS,
+				"goodput_baseline": rc.confirmBaselineGoodput,
+			},
+			// edge_moved is still emitted so downstream readers have a stable
+			// schema. Zero means "no measurement taken".
+			"edge_moved": 0.0,
 		})
 	}
-	fmt.Println("[VERIFY] rerunning confirming experiment + baseline after fix")
+	fmt.Println("[VERIFY] rerunning baseline after fix")
 	baseline, err := rc.runExperimentSeeded(ctx, 1.0, 0, false, rc.target.Traffic.BaselineRPS, 200)
 	if err != nil {
 		return err
@@ -920,6 +994,14 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 		}
 		fmt.Printf("[VERIFY] trigger repeat %d verdict=%s\n", i+1, v.Class)
 	}
+	// Real re-trace on load against the FIXED fleet. The spec (Section 13
+	// step 5) accepts the fix only if the edge moved toward harsher by at
+	// least one bisection step (0.1 given our tol=0.1 search).
+	newEdge, retraceRuns := rc.retraceLoadEdge(ctx, 500)
+	rc.verifyAfterEdge = newEdge
+	rc.verifyEdgeMoved = newEdge - rc.edgeMinLoad
+	fmt.Printf("[VERIFY] edge_moved=%.3f (before=%.3f after=%.3f, %d bisection runs)\n",
+		rc.verifyEdgeMoved, rc.edgeMinLoad, newEdge, retraceRuns)
 	before := fixer.Verify{
 		BaselineGoodput: rc.confirmBaselineGoodput,
 		BaselineP99MS:   rc.confirmBaselineP99MS,
@@ -930,7 +1012,7 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 		TestsOK:         true,
 		BaselineGoodput: rc.verifyAfterGoodput,
 		BaselineP99MS:   rc.verifyAfterP99MS,
-		EdgePoint:       rc.edgeMinLoad + 0.5, // optimistic; harness would re-trace for real accuracy
+		EdgePoint:       newEdge,
 	}
 	out, err := fixer.Accept(before, after, badCount, 3)
 	if err != nil {
@@ -939,7 +1021,26 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 	rc.verifyAccepted = out.Accepted
 	rc.verifyReason = out.RejectReason
 	fmt.Printf("[VERIFY] accepted=%v reason=%q\n", out.Accepted, out.RejectReason)
-	return rc.putArtifact(ctx, "verify.json", out)
+	payload := map[string]any{
+		"accepted":    out.Accepted,
+		"reason":      out.RejectReason,
+		"fix_applied": true,
+		"fix_source":  rc.fixSource,
+		"before": map[string]any{
+			"load_edge":        rc.edgeMinLoad,
+			"p99_baseline":     rc.confirmBaselineP99MS,
+			"goodput_baseline": rc.confirmBaselineGoodput,
+		},
+		"after": map[string]any{
+			"load_edge":        newEdge,
+			"p99_baseline":     rc.verifyAfterP99MS,
+			"goodput_baseline": rc.verifyAfterGoodput,
+			"bad_repeats":      badCount,
+			"bisection_runs":   retraceRuns,
+		},
+		"edge_moved": rc.verifyEdgeMoved,
+	}
+	return rc.putArtifact(ctx, "verify.json", payload)
 }
 
 // -------- REPORT --------
@@ -1001,6 +1102,8 @@ func (rc *runCtx) stepReportInner(ctx context.Context) error {
 			"target":     rc.targetName,
 		},
 		"repro_scenario":      reproPath,
+		"edge_map":            rc.edgeMapPath,
+		"verify":              filepath.Join(rc.runsDir, "verify.json"),
 		"mechanism_paragraph": rc.hypothesis.Mechanism + " (source=" + rc.hypothesisSource + ")",
 	}
 	rc.findingPath = filepath.Join(rc.runsDir, "finding-"+findingID+".json")
@@ -1395,6 +1498,41 @@ func readLine(path string, n int) (string, error) {
 		return "", fmt.Errorf("line %d out of range", n)
 	}
 	return lines[n-1], nil
+}
+
+// portMappingRE matches a double-quoted port mapping entry in compose.yaml,
+// e.g. "8080:8080" or "8080:8080/tcp". It only matches entries that have a
+// host:container colon; container-only entries like "8080" are left alone.
+var portMappingRE = regexp.MustCompile(`"\d+:\d+(/[a-z]+)?"`)
+
+// ephemeralizeHostPorts rewrites `ports: ["H:C"]` to `ports: ["C"]` in the
+// given compose.yaml. Only quoted "H:C" entries are rewritten; other syntaxes
+// (long form, env expansion) are left alone. The rewrite is idempotent.
+//
+// Rationale: targets in bench/targets/* hard-code host port 8080, which
+// prevents two investigations from sharing the Docker daemon. Making the
+// host side ephemeral lets concurrent runs coexist; discoverEntryPort reads
+// the real port back from `docker compose port`.
+func ephemeralizeHostPorts(composePath string) error {
+	b, err := os.ReadFile(composePath)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	out := portMappingRE.ReplaceAllStringFunc(src, func(match string) string {
+		// match looks like `"8080:8080"` - split on first colon.
+		inner := match[1 : len(match)-1]
+		i := strings.Index(inner, ":")
+		if i < 0 {
+			return match
+		}
+		container := inner[i+1:]
+		return `"` + container + `"`
+	})
+	if out == src {
+		return nil
+	}
+	return os.WriteFile(composePath, []byte(out), 0o644)
 }
 
 // fileExcerpts reads the files at absolute paths joined with root and returns
