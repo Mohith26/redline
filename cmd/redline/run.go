@@ -1393,38 +1393,49 @@ func (rc *runCtx) escalatePlan() escalationStep {
 
 func (rc *runCtx) stepTrace(ctx context.Context) error {
 	// Edge trace only makes sense when the Hypothesis was confirmed by TEST
-	// (2 of 3 bad verdicts + 2 of 3 stable controls per Section 8.3). If not,
-	// skip tracing to keep bench cells fast; the finding will still be
-	// emitted as "unconfirmed" by stepReport.
-	if rc.confirmVerdictCount < 2 || rc.confirmControlStable < 2 {
-		fmt.Printf("[TRACE] skipped (test not confirmed: trigger=%d/3 control_stable=%d/3)\n", rc.confirmVerdictCount, rc.confirmControlStable)
+	// (2 of 3 bad verdicts + 2 of 3 stable controls per Section 8.3). When
+	// not confirmed, we skip the bisection to keep bench cells fast, but we
+	// still build the 2D edge map (spec Section 12.2 step 4) because the
+	// task requires an edge_map.json for every finding and because the
+	// 3x3/5x5 grid is cheap enough to always be useful.
+	testConfirmed := rc.confirmVerdictCount >= 2 && rc.confirmControlStable >= 2
+	var edge float64
+	if !testConfirmed {
+		fmt.Printf("[TRACE] bisection skipped (test not confirmed: trigger=%d/3 control_stable=%d/3)\n", rc.confirmVerdictCount, rc.confirmControlStable)
 		rc.edgeMinLoad = rc.triggerLoadMultiplier
-		return rc.putArtifact(ctx, "edge_trace.json", map[string]any{
-			"skipped": true, "reason": "not confirmed by TEST",
-			"min_load": rc.triggerLoadMultiplier, "runs": 0,
-		})
-	}
-	fmt.Println("[TRACE] edge trace on load")
-	base := search.Experiment{
-		Load:        rc.triggerLoadMultiplier,
-		TriggerDurS: rc.hypothesis.Trigger.DurationS,
-	}
-	// Bisect in [1.0, 2.0] on load, tol 0.1; 3-5 runs expected.
-	setLoad := func(e *search.Experiment, v float64) { e.Load = v }
-	probe := func(e search.Experiment) bool {
-		v, err := rc.runExperimentSeeded(ctx, e.Load, e.TriggerDurS, true, rc.target.Traffic.BaselineRPS, 100)
-		if err != nil {
-			return false
+		edge = rc.triggerLoadMultiplier
+		if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+			"skipped":  true,
+			"reason":   "not confirmed by TEST",
+			"min_load": rc.triggerLoadMultiplier,
+			"runs":     0,
+		}); err != nil {
+			return err
 		}
-		return isBadMatch(string(v.Class), rc.hypothesis.PredictedVerdict)
-	}
-	edge, runs := search.EdgeTrace(base, 1.0, 2.0, 0.1, setLoad, probe)
-	rc.edgeMinLoad = edge
-	fmt.Printf("[TRACE] edge minimum load=%.2fx after %d runs\n", edge, len(runs))
-	if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
-		"min_load": edge, "runs": len(runs),
-	}); err != nil {
-		return err
+	} else {
+		fmt.Println("[TRACE] edge trace on load")
+		base := search.Experiment{
+			Load:        rc.triggerLoadMultiplier,
+			TriggerDurS: rc.hypothesis.Trigger.DurationS,
+		}
+		// Bisect in [1.0, 2.0] on load, tol 0.1; 3-5 runs expected.
+		setLoad := func(e *search.Experiment, v float64) { e.Load = v }
+		probe := func(e search.Experiment) bool {
+			v, err := rc.runExperimentSeeded(ctx, e.Load, e.TriggerDurS, true, rc.target.Traffic.BaselineRPS, 100)
+			if err != nil {
+				return false
+			}
+			return isBadMatch(string(v.Class), rc.hypothesis.PredictedVerdict)
+		}
+		var runs []search.Experiment
+		edge, runs = search.EdgeTrace(base, 1.0, 2.0, 0.1, setLoad, probe)
+		rc.edgeMinLoad = edge
+		fmt.Printf("[TRACE] edge minimum load=%.2fx after %d runs\n", edge, len(runs))
+		if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+			"min_load": edge, "runs": len(runs),
+		}); err != nil {
+			return err
+		}
 	}
 	// Edge map: spec Section 12.2 step 4. 5x5 by default, 3x3 if the per-run
 	// Docker budget would blow past the 45-minute cap.
@@ -1498,8 +1509,13 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 	if !patchLandedOnDisk(rc.worktree) {
 		fmt.Println("[FIX] git apply left files unchanged; using patch -p1 fallback")
 		// The loaded patch may have come from memory (LLM) rather than disk;
-		// write it to the worktree so `patch -p1` has a file to read.
+		// write it to the worktree so `patch -p1` has a file to read. We use
+		// an absolute path because `patch` runs with cmd.Dir=rc.worktree and
+		// a relative tmpPatch would resolve against rc.worktree, not the cwd.
 		tmpPatch := filepath.Join(rc.runsDir, "applied.patch")
+		if absPatch, err := filepath.Abs(tmpPatch); err == nil {
+			tmpPatch = absPatch
+		}
 		if err := os.WriteFile(tmpPatch, patch, 0o644); err != nil {
 			return fmt.Errorf("write applied.patch: %w", err)
 		}
