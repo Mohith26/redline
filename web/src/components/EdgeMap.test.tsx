@@ -1,46 +1,35 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
-
-import { EdgeMap, buildDemoCells } from './EdgeMap';
-import type { Finding } from '../lib/api';
-
-const finding: Finding = {
-  id: 'f1',
-  investigation_id: 'i1',
-  headline: 'h',
-  class: 'lock_contention',
-  mechanism: 'm',
-  evidence: [],
-  repro: { path: 'p' },
-  fix: { diff: '', accepted: true, before: {}, after: {} },
-  edge: { load: 1.4, capacity_loss: 2 },
-  replay_id: 'r1',
-  provenance: {},
-};
+import { EdgeMap, cellKind } from './EdgeMap';
 
 describe('EdgeMap', () => {
-  it('renders a region plot with axis labels', () => {
-    const cells = buildDemoCells(finding);
+  it('maps recorded verdicts to cell kinds and never invents one', () => {
+    expect(cellKind('STABLE')).toBe('stable');
+    expect(cellKind('METASTABLE_STUCK')).toBe('collapsed');
+    expect(cellKind('COLLAPSE_RECOVERED')).toBe('recovering');
+    expect(cellKind('INCONCLUSIVE')).toBe('inconclusive');
+    expect(cellKind('')).toBe('unmeasured');
+    expect(cellKind(null)).toBe('unmeasured');
+  });
+  it('renders exactly the recorded grid, with missing cells as unmeasured', () => {
     const { container } = render(
-      <EdgeMap cells={cells} highlight={{ load: 1.4, capacity_loss: 2 }} />,
+      <EdgeMap
+        data={{
+          axes: [
+            { lever: 'load', values: [1, 1.5, 2] },
+            { lever: 'capacity_loss', values: [0, 2] },
+          ],
+          grid: [
+            ['STABLE', 'INCONCLUSIVE'],
+            ['METASTABLE', null],
+          ],
+          frontier_load: 1.25,
+        }}
+      />,
     );
-    const svg = container.querySelector('svg');
-    expect(svg).toBeInTheDocument();
-    // Axis titles are rendered.
-    expect(screen.getByText(/load multiplier/i)).toBeInTheDocument();
-    expect(screen.getByText(/capacity loss/i)).toBeInTheDocument();
-  });
-
-  it('buildDemoCells marks the anchor cell as collapsed', () => {
-    const cells = buildDemoCells(finding);
-    const anchor = cells.find((c) => Math.abs(c.load - 1.4) < 0.01 && c.capacity_loss === 2);
-    expect(anchor?.verdict).toBe('collapsed');
-  });
-
-  it('buildDemoCells spans the default 5x5 grid', () => {
-    const cells = buildDemoCells(finding);
-    expect(cells.length).toBe(25);
-    const loads = new Set(cells.map((c) => c.load));
-    expect(loads.size).toBe(5);
+    const kinds = Array.from(container.querySelectorAll('g[data-kind]')).map((g) => g.getAttribute('data-kind'));
+    expect(kinds).toEqual(['stable', 'inconclusive', 'collapsed', 'unmeasured', 'unmeasured', 'unmeasured']);
+    expect(screen.getByText(/unmeasured 3/)).toBeInTheDocument();
+    expect(screen.getByText(/traced frontier 1.25x/)).toBeInTheDocument();
   });
 });

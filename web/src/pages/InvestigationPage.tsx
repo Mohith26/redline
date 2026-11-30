@@ -1,168 +1,227 @@
-// InvestigationPage is the live view. It composes:
-//   - PhaseRail across the top
-//   - TopologyCanvas (left-main) + GoodputLine stacked under it
-//   - CaseBoard (right-aside)
-//   - NodeInspector as a floating pane when a node is clicked
-//
-// Data arrives over SSE at /api/events?inv=<id>. Event handlers push
-// into local state; refs are used only inside the canvas components.
-//
-// If the SSE stream is unavailable we still fetch the replay bundle so
-// the goodput line + topology show something. The orchestrator for a
-// freshly-created investigation isn't wired yet; it falls through to
-// the demo bundle server-side. That matches the StartPage expectation.
+// Investigation: the live view over SSE. Left: topology and the goodput
+// line of the run currently streaming. Right: the Case Board. Top: the
+// phase rail with recorded elapsed time and runs used of budget.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-
+import { Link, useParams } from 'react-router-dom';
+import { api, openLive, type CaseCard, type FrameMsg, type Investigation, type PhaseSpan, type RunInfo } from '../lib/api';
+import type { Topology, ReplayEvent } from '../types/replay';
+import { PhaseRail } from '../components/PhaseRail';
 import { TopologyCanvas } from '../components/TopologyCanvas';
-import { GoodputLine } from '../components/GoodputLine';
-import { PhaseRail, PHASES } from '../components/PhaseRail';
-import type { PhaseEvent } from '../lib/sse';
-import { CaseBoard } from '../components/CaseBoard';
-import { NodeInspector } from '../components/NodeInspector';
-import { EventTimeline } from '../components/EventTimeline';
-import { subscribeLive } from '../lib/sse';
-import {
-  buildEventsURL,
-  getHypotheses,
-  getInvestigation,
-  getReplay,
-} from '../lib/api';
-import type { Hypothesis, InvestigationSummary } from '../lib/api';
-import type { Frame, ReplayEvent, Topology } from '../types/replay';
+import { GoodputChart } from '../components/GoodputChart';
+import { CaseCardView } from '../components/CaseCard';
+import { fmtDuration, fmtLoad, fmtNum, fmtPct, goodputColor, shortRun } from '../lib/format';
+
+// Mirrors replay.InferWindows in Go.
+export function windowsFor(rows: number): ReplayEvent[] {
+  const s = rows > 0 && rows < 45 ? 0.4 : 1;
+  const r = (x: number) => Math.round(x * s);
+  return [
+    { t: r(5), kind: 'baseline_window', band_end_t: r(20), label: 'baseline window' },
+    { t: r(20), kind: 'trigger_on', band_end_t: r(40), label: 'trigger window' },
+    { t: r(40), kind: 'trigger_off', band_end_t: r(60), label: 'recovery window' },
+  ];
+}
 
 export function InvestigationPage() {
-  const { id = 'demo' } = useParams();
-  const [search] = useSearchParams();
-  const targetFromQuery = search.get('target');
+  const { id = '' } = useParams();
+  const [inv, setInv] = useState<Investigation | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [mode, setMode] = useState<{ mode: 'live' | 'recorded'; speed?: number } | null>(null);
+  const [topo, setTopo] = useState<Topology | null>(null);
+  const [cards, setCards] = useState<CaseCard[]>([]);
+  const [phases, setPhases] = useState<PhaseSpan[]>([]);
+  const [runs, setRuns] = useState<RunInfo[]>([]);
+  const [frames, setFrames] = useState<Record<string, FrameMsg[]>>({});
+  const [streamRun, setStreamRun] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [clock, setClock] = useState(0);
+  const [done, setDone] = useState(false);
+  const [streamErr, setStreamErr] = useState<string | null>(null);
+  const createdRef = useRef<number>(0);
 
-  const [summary, setSummary] = useState<InvestigationSummary | null>(null);
-  const [topology, setTopology] = useState<Topology | null>(null);
-  const [frame, setFrame] = useState<Frame | null>(null);
-  const [goodput, setGoodput] = useState<[number, number][]>([]);
-  const [events, setEvents] = useState<ReplayEvent[]>([]);
-  const [hypotheses, setHypotheses] = useState<Hypothesis[]>([]);
-  const [phase, setPhase] = useState<PhaseEvent | null>(null);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
-  const [streamState, setStreamState] = useState<'connecting' | 'live' | 'done' | 'error'>('connecting');
-  const didFetchReplayRef = useRef(false);
-
-  // Fetch summary so the title and budget cap are known.
   useEffect(() => {
-    let cancelled = false;
-    getInvestigation(id)
-      .then((s) => !cancelled && setSummary(s))
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [id]);
-
-  // Fetch the full replay bundle up front so the goodput line has its
-  // span even before SSE frames arrive. Also pre-populates the topology.
-  useEffect(() => {
-    if (didFetchReplayRef.current) return;
-    didFetchReplayRef.current = true;
-    let cancelled = false;
-    getReplay(id)
-      .then((b) => {
-        if (cancelled) return;
-        setTopology(b.topology);
-        setGoodput(b.goodput);
-        setEvents(b.events);
+    setErr(null);
+    api
+      .investigation(id)
+      .then((r) => {
+        setInv(r.investigation);
+        createdRef.current = r.investigation.created_at ? Date.parse(r.investigation.created_at) : 0;
       })
-      .catch(() => {});
-    getHypotheses(id)
-      .then((hs) => !cancelled && setHypotheses(hs))
-      .catch(() => {});
-    return () => { cancelled = true; };
+      .catch((e) => setErr((e as Error).message));
   }, [id]);
 
-  // Subscribe to live events.
   useEffect(() => {
-    setStreamState('connecting');
-    const url = buildEventsURL(id);
-    const stream = subscribeLive(url, {
-      topology: (t) => {
-        setTopology(t);
-        setStreamState('live');
+    if (!inv) return;
+    setPhases([]);
+    setRuns([]);
+    setFrames({});
+    setDone(false);
+    const close = openLive(
+      id,
+      {
+        mode: setMode,
+        topology: setTopo,
+        cards: setCards,
+        phase: (p) => {
+          setClock((c) => Math.max(c, p.t));
+          setPhases((prev) => {
+            const next = prev.slice();
+            let s = next.find((x) => x.name === p.name);
+            if (!s) {
+              s = { name: p.name, start: '', start_s: 0 };
+              next.push(s);
+            }
+            if (p.kind === 'start') {
+              s.start = p.at;
+              s.start_s = p.t;
+            } else {
+              s.end = p.at;
+              s.end_s = p.t;
+            }
+            return next.map((x) => ({ ...x }));
+          });
+        },
+        run: (r) => {
+          setRuns((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]));
+          setStreamRun(r.id);
+        },
+        frame: (f) => {
+          setClock((c) => Math.max(c, f.t));
+          setFrames((prev) => ({ ...prev, [f.run]: [...(prev[f.run] ?? []), f] }));
+        },
+        done: () => setDone(true),
+        error: (m) => setStreamErr(m),
       },
-      frame: (f) => {
-        setFrame(f);
-        setStreamState('live');
-      },
-      phase: (p) => setPhase(p),
-      hypotheses: (h) => setHypotheses(h),
-      done: () => setStreamState('done'),
-      error: () => setStreamState('error'),
-    });
-    return () => stream.close();
-  }, [id]);
+      undefined,
+    );
+    return close;
+  }, [id, inv?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const t = frame?.t ?? 0;
-  const activeIdx = phase ? PHASES.indexOf(phase.name as (typeof PHASES)[number]) : 0;
-  const title = useMemo(() => {
-    if (summary?.target?.ref) return summary.target.ref;
-    if (targetFromQuery) return targetFromQuery;
-    return 'investigation';
-  }, [summary, targetFromQuery]);
+  // In live mode the clock also advances between events.
+  useEffect(() => {
+    if (mode?.mode !== 'live' || done || !createdRef.current) return;
+    const iv = setInterval(() => setClock((c) => Math.max(c, (Date.now() - createdRef.current) / 1000)), 1000);
+    return () => clearInterval(iv);
+  }, [mode?.mode, done]);
 
-  const budget = summary?.budget ?? { runs: 30, llm_tokens: 400000, llm_usd: 0 };
+  const shown = pinned ?? streamRun;
+  const fr = shown ? frames[shown] ?? [] : [];
+  const last = fr[fr.length - 1];
+  const runInfo = runs.find((r) => r.id === shown);
+  // Recorded runs know their final length; a live run uses the length its
+  // profile implies in the current engine (fast 24 s, standard 60 s).
+  const recordedRows = mode?.mode === 'recorded' ? inv?.runs.find((r) => r.id === shown)?.stats.rows : undefined;
+  const finalRows = recordedRows ?? (inv?.profile === 'standard' ? 60 : 24);
+  const series = useMemo(() => fr.map((f) => [f.i, f.goodput] as [number, number]), [fr]);
+  const tailOf = (rid: string) => {
+    const f = frames[rid] ?? [];
+    const t = f.slice(-10);
+    return t.length ? t.reduce((a, b) => a + b.goodput, 0) / t.length : null;
+  };
 
+  if (err) {
+    return (
+      <div className="page">
+        <div className="error-box" role="alert">{err}</div>
+      </div>
+    );
+  }
+  if (!inv) return <div className="page"><div className="empty">Loading investigation</div></div>;
+
+  const budgetRuns = inv.budget?.runs;
   return (
-    <div className="wide investigation-page">
-      <header className="investigation-head">
+    <div className="page wide">
+      <div className="inv-head">
         <div>
-          <div className="inv-target dim">target</div>
-          <div className="inv-title">{title}</div>
+          <div className="eyebrow">{inv.target_ref || inv.id}</div>
+          <h1 className="h-headline" style={{ marginTop: 4 }}>{inv.target}</h1>
         </div>
-        <div className="inv-state">
-          <span className={`stream-pill stream-${streamState}`}>{streamStateLabel(streamState)}</span>
-          {summary?.state && <span className="chip-small">{summary.state}</span>}
-          {activeIdx >= 0 && PHASES[activeIdx] && (
-            <span className={`chip-small phase-tag phase-${PHASES[activeIdx].toLowerCase()}`}>{PHASES[activeIdx]}</span>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {mode?.mode === 'live' && !done && <span className="chip red live"><span className="dot" />Live</span>}
+          {mode?.mode === 'recorded' && (
+            <span className="chip" title="Replaying the recorded event log and per-second rows of a finished investigation">
+              <span className="dot" style={{ color: 'var(--blue)' }} />Recorded investigation, {mode.speed}x
+            </span>
           )}
+          {done && inv.finding_id && <Link className="btn" to={`/finding/${inv.id}`}>Open finding</Link>}
         </div>
-      </header>
+      </div>
 
-      <PhaseRail current={phase} budget={budget} />
+      <PhaseRail phases={phases} now={clock} />
+      <div className="rail-meta" style={{ marginTop: 12 }}>
+        <span>elapsed <b className="num">{fmtDuration(clock)}</b></span>
+        <span>runs <b className="num">{runs.length}{budgetRuns ? ` of ${budgetRuns}` : ''}</b></span>
+        <span>tokens <b>not recorded</b></span>
+        <span>LLM spend <b>not recorded</b>{inv.budget?.llm_usd != null && <span className="faint"> (budget ${inv.budget.llm_usd})</span>}</span>
+        {inv.profile && <span>profile <b>{inv.profile}</b></span>}
+      </div>
+      {streamErr && !done && <div className="error-box" style={{ marginTop: 12 }}>{streamErr}</div>}
 
-      <div className="investigation-grid">
-        <section className="canvas-wrap">
-          <h3>topology</h3>
-          <div className="canvas-stack">
-            {topology ? (
-              <TopologyCanvas
-                topology={topology}
-                frame={frame}
-                onNodeClick={(id) => setSelectedNode(id)}
-                selectedNode={selectedNode}
-              />
-            ) : (
-              <div className="muted">loading topology</div>
-            )}
-            <GoodputLine series={goodput} events={events} playheadT={t} />
+      <div className="inv-grid">
+        <div className="stage">
+          <div className="stage-overlay">
+            <div className="small muted">
+              {shown ? (
+                <>
+                  <b style={{ color: 'var(--text)' }}>{shortRun(shown, runInfo?.started_at)}</b>
+                  {runInfo?.phase && <> in {runInfo.phase.toLowerCase()}</>}
+                  {runInfo?.load_x != null && <>, {fmtLoad(runInfo.load_x)} of baseline</>}
+                </>
+              ) : (
+                'Waiting for the first run'
+              )}
+            </div>
+            <div className="stage-readout num">
+              <span>goodput<b>{last ? fmtPct(last.goodput) : 'n/a'}</b></span>
+              <span>offered<b>{last ? `${fmtNum(last.offered_rps)} rps` : 'n/a'}</b></span>
+              <span>p99<b>{last ? `${fmtNum(last.p99_ms)} ms` : 'n/a'}</b></span>
+            </div>
           </div>
-          <EventTimeline events={events} currentT={t} onPick={() => { /* InvestigationPage does not scrub */ }} />
-          {selectedNode && topology && (
-            <NodeInspector
-              topology={topology}
-              frame={frame}
-              nodeID={selectedNode}
-              onClose={() => setSelectedNode(null)}
+          <TopologyCanvas topology={topo} frame={last?.frame ?? null} height={320} />
+          <div className="chart-wrap">
+            <GoodputChart series={series} events={windowsFor(finalRows)} duration={Math.max(finalRows, fr.length)} time={last ? last.i : null} height={140} />
+          </div>
+          <div className="runs-strip" aria-label="runs">
+            {runs.map((r) => {
+              const tail = tailOf(r.id);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`run-pip ${r.id === shown ? 'on' : ''}`}
+                  onClick={() => setPinned(r.id === pinned ? null : r.id)}
+                  title={`${shortRun(r.id, r.started_at)}${r.phase ? `, ${r.phase.toLowerCase()}` : ''}`}
+                >
+                  <span className="sw" style={{ background: tail == null ? 'var(--text-3)' : goodputColor(tail) }} />
+                  <span className="num">{r.load_x != null ? fmtLoad(r.load_x) : shortRun(r.id).replace(/ at .*/, '')}</span>
+                </button>
+              );
+            })}
+            {pinned && (
+              <button type="button" className="run-pip" onClick={() => setPinned(null)}>
+                Follow live
+              </button>
+            )}
+          </div>
+        </div>
+        <aside className="board">
+          <div className="board-head">
+            <h2 className="h-section">Case Board</h2>
+            <span className="faint small">{cards.length} {cards.length === 1 ? 'hypothesis' : 'hypotheses'}</span>
+          </div>
+          {cards.length === 0 && <div className="case empty">No hypotheses recorded yet.</div>}
+          {cards.map((c) => (
+            <CaseCardView
+              key={c.id}
+              card={c}
+              maxEvidence={1}
+              onRun={(r) => setPinned(r)}
+              runsMeta={Object.fromEntries(runs.map((r) => [r.id, r.started_at]))}
             />
-          )}
-        </section>
-        <CaseBoard hypotheses={hypotheses} />
+          ))}
+        </aside>
       </div>
     </div>
   );
-}
-
-function streamStateLabel(s: 'connecting' | 'live' | 'done' | 'error'): string {
-  switch (s) {
-    case 'connecting': return 'connecting';
-    case 'live': return 'live';
-    case 'done': return 'complete';
-    case 'error': return 'offline';
-  }
 }

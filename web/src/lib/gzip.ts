@@ -26,8 +26,9 @@ export async function decompressGzip(bytes: Uint8Array): Promise<string> {
   // File.arrayBuffer() is not directly assignable to BlobPart in TS 5.9).
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const blob = new Blob([copy]);
-  const stream = blob.stream().pipeThrough(new DS('gzip'));
+  const body = new Response(copy).body;
+  if (!body) throw new Error('could not read the file bytes');
+  const stream = body.pipeThrough(new DS('gzip'));
   const text = await new Response(stream).text();
   return text;
 }

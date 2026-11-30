@@ -352,6 +352,16 @@ func (s *Server) handleFeatured(w http.ResponseWriter, r *http.Request) {
 		}
 		base /= float64(n)
 		drop := base - kr.Stats.GoodputTail
+		// Ties (many runs drop all the way to zero) go to the investigation
+		// with the most complete record: a recorded fix and verify runs.
+		if fv, err := buildFindingView(inv); err == nil {
+			if fv.Fix != nil {
+				drop += 0.01
+			}
+			if fv.FixRun != "" {
+				drop += 0.01
+			}
+		}
 		if drop > bestDrop {
 			best, bestDrop = inv, drop
 			reason = fmt.Sprintf("baseline goodput %.2f; run %s at %.2fx ends at %.2f", base, kr.ID, kr.LoadX, kr.Stats.GoodputTail)

@@ -16,3 +16,4 @@ internal/api/dist/assets/
 .env
 .env.*
 bench/external/osdi22-src/
+internal/api/dist/bundles/

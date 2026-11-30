@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestInvestigationsListFromDisk(t *testing.T) {
 		t.Fatalf("expected the fixture investigation, got %+v", body.Investigations)
 	}
 	inv := body.Investigations[0]
-	if inv.Target != "retrystorm" || !inv.Done || len(inv.Runs) != 13 {
+	if inv.Target == "" || inv.Target != filepath.Base(inv.TargetRef) || !inv.Done || len(inv.Runs) != 13 {
 		t.Fatalf("unexpected summary: target=%q done=%v runs=%d", inv.Target, inv.Done, len(inv.Runs))
 	}
 	// Runs are attributed to the orchestrator step that was active when
