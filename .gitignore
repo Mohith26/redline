@@ -22,3 +22,4 @@ bench/external/osdi22-src/
 internal/api/dist/bundles/
 bench/external/sregym/src/
 bench/external/sregym/out/
+bench/external/sregym/__pycache__/

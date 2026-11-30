@@ -1,0 +1,8 @@
+C1-drill-ctl-200 200 1 21 50ms 30
+T1-drill-surge6-200 200 6 21 50ms 30
+F1-fixed-surge6-200 200 6 21 1s 1
+T2-drill-surge6-200 200 6 22 50ms 30
+C2-drill-ctl-200 200 1 22 50ms 30
+T3-drill-surge6-200 200 6 23 50ms 30
+C3-drill-ctl-200 200 1 23 50ms 30
+F2-fixed-surge6-200 200 6 22 1s 1
