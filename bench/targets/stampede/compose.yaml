@@ -1,0 +1,21 @@
+services:
+  catalog:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      PG_DSN: "postgres://app:app@db:5432/app"
+      REDIS_URL: "redis://cache:6379/0"
+      CACHE_TTL: "300"
+      PORT: "8080"
+    ports: ["8080:8080"]
+    depends_on: [db, cache]
+  db:
+    image: postgres:16-alpine
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+  cache:
+    image: redis:7-alpine
+    labels: {redline.managed: "true"}
