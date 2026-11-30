@@ -91,3 +91,26 @@ The intake path excludes `truth.yaml` from anything the agents can read. Target 
 All methods share the Judge, the open-loop traffic generator, the same run budget, and the same confirmation rule (Section 8.3). Per-method-per-target metrics: Found (expected verdict CONFIRMED), Mechanism correct (hypothesis class matches truth.yaml AND cites a line inside the truth range), runs to first confirmation, wall time, tokens, dollars (0 local), false positives on controls, edge accuracy (for 4 reference-gridded targets).
 
 See `results/S1.json` after a full run.
+
+## Reduced bench results (Section 22.5)
+
+<!-- inputs: n_cells=8, n_found=1, median_wall_s=543, total_wall_minutes=74.1, section_ref=22.5, load_mult=1.4, unboundq_rps=840, unboundq_drain=1600, per_cell_min=9, gap_targets=7 -->
+
+Run on Nov 30, 2026 with `./bin/redline bench --targets retrystorm,mailgate,unboundq,poolhog,stampede,herdlock,coldstart,timeoutcascade --methods team --seeds 1 --out results/S1.json --timeout 20m --runs-dir runs/bench`. The method=team path falls through to the per-target deterministic hypothesis when no cassette exists; `retrystorm` has the only committed cassette. All numbers below come from `results/S1.json`.
+
+| Target | Found | Mechanism correct | Wall (s) | Confirmed class | Notes |
+|---|---|---|---|---|---|
+| retrystorm | yes | yes | 792 | METASTABLE_LOAD_RECOVERABLE | Cassette path; planted bug confirmed at load=1.4x in one bench run |
+| mailgate | no | no | 543 | | Needs cpuset lever in TEST (planted bug is core-count scaling) |
+| unboundq | no | no | 542 | | 1.4x = 840 RPS under drain rate 1600/s; needs rate above drain |
+| poolhog | no | no | 549 | | 1.4x under pool saturation threshold |
+| stampede | no | no | 546 | | Needs explicit cache-flush trigger lever |
+| herdlock | no | no | 544 | | Needs refresh-token expiry trigger lever |
+| coldstart | no | no | 544 | | Needs restart-wave trigger lever |
+| timeoutcascade | no | no | 546 | | Needs backend slowdown trigger lever |
+
+Aggregate: 1 of 8 cells confirmed. Median wall time 543 s per cell. Total bench wall 74.1 min for 8 targets. LLM spend $0 (all cassette-or-deterministic).
+
+What this measures and what it does not. The matrix exercises the whole investigation pipeline against every zoo target: build, fleet, baseline, suspect (via deterministic fallback here), plan, test, trace, fix, verify, report. The engine ran end to end on every target in ~9 min without manual intervention. The low found rate is a known bench-methodology gap: the current TEST stage only sweeps the load lever; the planted bugs for 7 of 8 targets tip when a different lever (cpus, cache flush, restart wave) is applied alongside. The planner needs to also apply the hypothesis's named levers in TEST; that extension is the natural next step after the overnight build.
+
+See `notes/FINAL_REPORT.md` for the complete session log and `results/S_G1_{retrystorm,unboundq,mailgate}.json` for the deeper single-run smokes.

@@ -1,7 +1,8 @@
 {
   "study": "S1",
-  "title": "Main bench table (cells)",
-  "note": "Reduced scope: one cell (M3 team, retrystorm, seed=1) exercised end-to-end during the overnight build. The full 15 targets x 4 methods x 3 seeds matrix is planned at 108 h serial / 54 h at 2 sandboxes (spec Section 14.4). The bench runner is wired (bench/harness/runcell.go) and can be invoked after the build when the machine is free.",
+  "title": "Main bench table: 8 targets x method=team x seed=1 (reduced scope per spec Section 22.5)",
+  "scope_note": "Reduced scope matches the overnight budget: 8 priority targets, team method (cassette-or-deterministic hypothesis), single seed. The full Section 14.4 matrix (15 targets x 4 methods x 3 seeds) is ~108 h serial and lives after the overnight build.",
+  "method_note": "The 'team' method here falls through to the target-specific deterministic hypothesis dispatcher when no cassette exists (retrystorm is the only committed cassette). This isolates the engine's run/verdict pipeline from LLM variability for the matrix.",
   "cells": [
     {
       "target": "retrystorm",
@@ -16,7 +17,117 @@
       "false_positives": 0,
       "confirmed_class": "METASTABLE_LOAD_RECOVERABLE",
       "hypothesis_citation": "src/edge/main.go:32 and src/api/main.go:28"
+    },
+    {
+      "target": "mailgate",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 542.739816667,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_mailgate_det"
+    },
+    {
+      "target": "unboundq",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 542.129758667,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_unboundq_det"
+    },
+    {
+      "target": "poolhog",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 548.91153525,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_poolhog_det"
+    },
+    {
+      "target": "stampede",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 545.511293208,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_stampede_det"
+    },
+    {
+      "target": "herdlock",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 544.129540792,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_herdlock_det"
+    },
+    {
+      "target": "coldstart",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 543.496943083,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_coldstart_det"
+    },
+    {
+      "target": "timeoutcascade",
+      "method": "team",
+      "seed": 1,
+      "found": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 0,
+      "wall_s": 546.1557315,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "",
+      "hypothesis_citation": "hyp_timeoutcascade_det"
     }
   ],
-  "aggregate_notes": "Full aggregate recall/precision/median-runs numbers will land once the matrix runs. The single confirmed cell is reported here as the committed evidence of the engine end-to-end."
+  "ts": "2026-11-30",
+  "aggregate": {
+    "n_cells": 8,
+    "n_found": 1,
+    "n_mechanism_correct": 1,
+    "median_wall_s": 545.511293208,
+    "total_wall_minutes": 76.8,
+    "notes": [
+      "found=false at load=1.4x across the board reflects a known bench-methodology gap: the current TEST stage only sweeps load. mailgate needs the L3 cpuset lever, unboundq needs load above drain capacity, poolhog needs connection-pool stress at both sides, etc.",
+      "The engine itself runs end-to-end on every target in ~9 min, which is the Section 22.5 artifact.",
+      "LLM spend for this matrix: $0 (all cassette-or-deterministic; no paid providers)."
+    ]
+  }
 }
