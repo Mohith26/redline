@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,30 @@ type lbServer struct {
 	bal  *balancer
 	data *http.Server
 	ctrl *http.Server
+
+	// transport is shared by every proxied request so upstream connections
+	// are pooled and reused. A Transport per request leaks a connection pool
+	// per request and exhausts sockets within a minute at 100 RPS.
+	transport *http.Transport
+	proxy     *httputil.ReverseProxy
+}
+
+// newUpstreamTransport returns the shared upstream transport. Per-request
+// deadlines come from the request context (cfg.UpstreamTimeout), so the
+// transport itself only bounds dialing and idle connections and can stay the
+// same across config reloads.
+func newUpstreamTransport() *http.Transport {
+	return &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:        2048,
+		MaxIdleConnsPerHost: 512,
+		IdleConnTimeout:     60 * time.Second,
+		DisableCompression:  true,
+		ForceAttemptHTTP2:   false,
+	}
 }
 
 func newServer(cfg *Config) (*lbServer, error) {
@@ -28,7 +53,19 @@ func newServer(cfg *Config) (*lbServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &lbServer{cfg: cfg, bal: bal}
+	s := &lbServer{cfg: cfg, bal: bal, transport: newUpstreamTransport()}
+	s.proxy = &httputil.ReverseProxy{
+		// Requests arrive fully rewritten by proxyOnce.
+		Director:  func(*http.Request) {},
+		Transport: s.transport,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// Record the transport error and leave the response unwritten so
+			// handleProxy can retry on the next upstream or answer 502.
+			if cw, ok := w.(*captureWriter); ok {
+				cw.err = err
+			}
+		},
+	}
 	s.data = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           http.HandlerFunc(s.handleProxy),
@@ -68,6 +105,7 @@ func (s *lbServer) shutdown(ctx context.Context) {
 	s.bal.stop()
 	_ = s.data.Shutdown(ctx)
 	_ = s.ctrl.Shutdown(ctx)
+	s.transport.CloseIdleConnections()
 }
 
 // handleProxy is the main reverse proxy handler. Tries up to 1+Retry.MaxRetries
@@ -97,25 +135,23 @@ func (s *lbServer) handleProxy(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no upstream available", http.StatusServiceUnavailable)
 			return
 		}
-		ok := s.proxyOnce(w, r, body, u, cfg)
+		ok, wrote := s.proxyOnce(w, r, body, u, cfg)
 		s.bal.recordResult(u, ok)
-		if ok {
+		if ok || wrote {
+			// Success, or an upstream 5xx already relayed to the client: a
+			// response has been written and cannot be retried.
 			return
 		}
 		skip[u] = true
-		// If we have already written to the client we cannot retry.
-		if headersSent(w) {
-			return
-		}
 	}
 	http.Error(w, "all upstreams failed", http.StatusBadGateway)
 }
 
-// proxyOnce forwards one request to u and returns whether the response was
-// successful (status < 500 and no transport error). We use httputil.ReverseProxy
-// with our own Director so it respects the resolved upstream URL and a per-
-// request timeout.
-func (s *lbServer) proxyOnce(w http.ResponseWriter, r *http.Request, body []byte, u *upstream, cfg *Config) bool {
+// proxyOnce forwards one request to u through the shared reverse proxy with
+// a per-request upstream timeout. It returns ok (a response with status < 500
+// was relayed) and wrote (any response was written to the client). A
+// transport error or timeout writes nothing, so the caller may retry.
+func (s *lbServer) proxyOnce(w http.ResponseWriter, r *http.Request, body []byte, u *upstream, cfg *Config) (ok, wrote bool) {
 	u.inFlight.Add(1)
 	defer u.inFlight.Add(-1)
 
@@ -123,40 +159,22 @@ func (s *lbServer) proxyOnce(w http.ResponseWriter, r *http.Request, body []byte
 	defer cancel()
 	outReq := r.Clone(ctx)
 	if body != nil {
-		outReq.Body = io.NopCloser(strings.NewReader(string(body)))
+		outReq.Body = io.NopCloser(bytes.NewReader(body))
 		outReq.ContentLength = int64(len(body))
 	}
-	// Rewrite target.
 	outReq.URL.Scheme = u.url.Scheme
 	outReq.URL.Host = u.url.Host
 	outReq.URL.Path = singleJoiningSlash(u.url.Path, r.URL.Path)
 	outReq.Host = u.url.Host
 	outReq.RequestURI = ""
 
-	// Capture whether we wrote to the client, so a retry loop can tell.
 	rw := &captureWriter{ResponseWriter: w}
-
-	rp := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {},
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{Timeout: cfg.UpstreamTimeout}).DialContext,
-			// Keep this short; LB should move on quickly.
-			ResponseHeaderTimeout: cfg.UpstreamTimeout,
-			MaxIdleConnsPerHost:   32,
-			IdleConnTimeout:       60 * time.Second,
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			// Only mark error on transport failures; keep response unwritten so
-			// the outer loop can retry.
-			rw.err = err
-		},
-	}
-	rp.ServeHTTP(rw, outReq)
+	s.proxy.ServeHTTP(rw, outReq)
 	if rw.err != nil {
-		return false
+		return false, rw.wrote
 	}
 	// A 5xx counts as a failure for outlier tracking.
-	return rw.status < 500
+	return rw.status < 500, rw.wrote
 }
 
 // captureWriter remembers status and whether any header was written.
@@ -182,14 +200,6 @@ func (c *captureWriter) Write(p []byte) (int, error) {
 		c.status = 200
 	}
 	return c.ResponseWriter.Write(p)
-}
-
-func headersSent(w http.ResponseWriter) bool {
-	cw, ok := w.(*captureWriter)
-	if !ok {
-		return true
-	}
-	return cw.wrote
 }
 
 func singleJoiningSlash(a, b string) string {
@@ -265,4 +275,3 @@ func (s *lbServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
-
