@@ -35,7 +35,12 @@ type modelCall struct {
 	Dropped    string `json:"dropped,omitempty"`
 	SchemaOK   bool   `json:"schema_ok"`
 	CitationOK bool   `json:"citation_ok"`
-	Raw        string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
+	// CitationExact: every quote was within 3 lines of its cited line as
+	// emitted; CitationRepaired: how many line numbers were corrected to the
+	// unique line holding the quote (CitationOK then means valid after repair).
+	CitationExact    bool   `json:"citation_exact"`
+	CitationRepaired int    `json:"citation_repaired,omitempty"`
+	Raw              string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
 }
 
 // putArtifactAt is putArtifact for documents other code reads by path.
@@ -205,7 +210,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 	} else {
 		excerpts, shown = numberedExcerpts(in.TargetDir, suspectFilesFromMap(in.ServiceMap), excerptBudget())
 	}
-	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader}
+	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true}
 	smBytes, _ := json.Marshal(in.ServiceMap)
 	var cands []candidate
 	var calls []modelCall
@@ -215,7 +220,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 			"FileExcerpts": excerpts,
 			"FleetFacts":   in.Facts,
 		})
-		mc := modelCall{Role: string(role), SchemaOK: true, CitationOK: true}
+		mc := modelCall{Role: string(role), SchemaOK: true, CitationOK: true, CitationExact: runner.LastExact, CitationRepaired: runner.LastRepaired}
 		if err != nil {
 			mc.Error = err.Error()
 			switch {

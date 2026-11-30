@@ -77,3 +77,29 @@ func TestCitationMultilineAndElided(t *testing.T) {
 		t.Fatal("elided wrong line accepted")
 	}
 }
+
+func TestCitationRepair(t *testing.T) {
+	lines := map[int]string{1: "package main", 2: "", 3: "var jobs = make(chan struct{}, 1024)", 4: "func main() {}", 5: "var jobs2 = 1"}
+	read := func(ctx context.Context, file string, line int) (string, error) {
+		if l, ok := lines[line]; ok {
+			return l, nil
+		}
+		return "", errOutOfRange
+	}
+	raw := []byte(`{"evidence":[{"file":"a.go","line":40,"quote":"38| var jobs = make(chan struct{}, 1024)"}]}`)
+	raw = stripLinePrefixes(raw)
+	fixed, n := repairCitations(context.Background(), raw, read)
+	if n != 1 || validateCitations(context.Background(), fixed, read) != nil {
+		t.Fatalf("repair failed: n=%d %s", n, fixed)
+	}
+	fake := []byte(`{"evidence":[{"file":"a.go","line":40,"quote":"var jobs = make(chan int, 99999)"}]}`)
+	if _, n := repairCitations(context.Background(), fake, read); n != 0 {
+		t.Fatal("invented quote repaired")
+	}
+}
+
+var errOutOfRange = &rangeErr{}
+
+type rangeErr struct{}
+
+func (*rangeErr) Error() string { return "out of range" }

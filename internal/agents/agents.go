@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -100,6 +101,14 @@ type Runner struct {
 	// FileReader returns the quoted text at file:line for citation validation.
 	// If nil, Call still returns the JSON but Hypothesis citation checks skip.
 	FileReader func(ctx context.Context, file string, line int) (string, error)
+	// RepairCitations relocates a citation whose quote is a real line of the
+	// cited file but whose line number is wrong (small models miscount): if
+	// the quote (at least 12 characters) matches exactly one line of that
+	// file, the line number is corrected. Repairs are counted in
+	// LastRepaired; the exact-citation outcome is in LastExact.
+	RepairCitations bool
+	LastRepaired    int
+	LastExact       bool
 }
 
 // Call executes one agent role end to end: build prompt, call model, validate
@@ -149,12 +158,118 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	}
 
 	// Citation validation for Hypothesis outputs.
+	r.LastRepaired, r.LastExact = 0, false
 	if schemaKind == schemas.KindHypothesis && r.FileReader != nil {
-		if err := validateCitations(ctx, raw, r.FileReader); err != nil {
+		raw = stripLinePrefixes(raw)
+		err := validateCitations(ctx, raw, r.FileReader)
+		r.LastExact = err == nil
+		if err != nil && r.RepairCitations {
+			if fixed, n := repairCitations(ctx, raw, r.FileReader); n > 0 {
+				if err2 := validateCitations(ctx, fixed, r.FileReader); err2 == nil {
+					r.LastRepaired = n
+					return fixed, nil
+				}
+			}
+		}
+		if err != nil {
 			return raw, fmt.Errorf("agents: citation check: %w", err)
 		}
 	}
 	return raw, nil
+}
+
+var linePrefixRE = regexp.MustCompile(`(?m)^\s*\d+\|\s?`)
+
+// stripLinePrefixes removes the "  45| " numbering a model copied from the
+// numbered excerpts into a quote.
+func stripLinePrefixes(raw []byte) []byte {
+	var h map[string]any
+	if json.Unmarshal(raw, &h) != nil {
+		return raw
+	}
+	ev, ok := h["evidence"].([]any)
+	if !ok {
+		return raw
+	}
+	changed := false
+	for _, e := range ev {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		if q, ok := m["quote"].(string); ok {
+			if nq := linePrefixRE.ReplaceAllString(q, ""); nq != q {
+				m["quote"], changed = nq, true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+// repairCitations corrects line numbers of quotes that match exactly one
+// line of the cited file (first non-blank quoted line, >= 12 characters).
+func repairCitations(ctx context.Context, raw []byte, read func(ctx context.Context, file string, line int) (string, error)) ([]byte, int) {
+	var h map[string]any
+	if json.Unmarshal(raw, &h) != nil {
+		return raw, 0
+	}
+	ev, _ := h["evidence"].([]any)
+	n := 0
+	for _, e := range ev {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		file, _ := m["file"].(string)
+		q, _ := m["quote"].(string)
+		line, _ := m["line"].(float64)
+		if file == "" {
+			continue
+		}
+		one, _ := json.Marshal(map[string]any{"evidence": []any{m}})
+		if validateCitations(ctx, one, read) == nil {
+			continue
+		}
+		first := ""
+		for _, l := range strings.Split(q, "\n") {
+			if strings.TrimSpace(l) != "" {
+				first = strings.TrimSpace(l)
+				break
+			}
+		}
+		if len(first) < 12 {
+			continue
+		}
+		hit, hits := 0, 0
+		for i := 1; i <= 5000; i++ {
+			t, err := read(ctx, file, i)
+			if err != nil {
+				break
+			}
+			if strings.TrimSpace(t) != "" && containsFold(t, first) {
+				hit, hits = i, hits+1
+			}
+		}
+		if hits == 1 && float64(hit) != line {
+			m["line"] = hit
+			n++
+		}
+	}
+	if n == 0 {
+		return raw, 0
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return raw, 0
+	}
+	return b, n
 }
 
 // validateCitations checks that every evidence item's quote appears near the

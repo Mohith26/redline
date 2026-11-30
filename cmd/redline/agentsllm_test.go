@@ -79,6 +79,8 @@ func TestAgentsLLMReport(t *testing.T) {
 		Role       string   `json:"role"`
 		SchemaOK   bool     `json:"schema_ok"`
 		CitationOK bool     `json:"citation_ok"`
+		Exact      bool     `json:"citation_exact"`
+		Repaired   int      `json:"citation_repaired"`
 		Null       bool     `json:"null_hypothesis"`
 		Class      string   `json:"class,omitempty"`
 		Error      string   `json:"error,omitempty"`
@@ -111,6 +113,7 @@ func TestAgentsLLMReport(t *testing.T) {
 			if len(calls) > 0 {
 				c := calls[0]
 				r.SchemaOK, r.CitationOK, r.Error, r.Class = c.SchemaOK, c.CitationOK, c.Error, c.Class
+				r.Exact, r.Repaired = c.CitationExact, c.CitationRepaired
 				r.Null = c.OK && len(cands) == 0
 			}
 			if len(cands) > 0 {
@@ -120,8 +123,15 @@ func TestAgentsLLMReport(t *testing.T) {
 			t.Logf("%s %s schema=%v cite=%v null=%v class=%s err=%s (%d+%d tok, %d ms)", d, role, r.SchemaOK, r.CitationOK, r.Null, r.Class, r.Error, r.Prompt, r.Completion, r.WallMS)
 		}
 	}
-	n, sOK, cOK, nulls := len(recs), 0, 0, 0
+	n, sOK, cOK, nulls, exact := len(recs), 0, 0, 0, 0
+	classes := map[string]int{}
 	for _, r := range recs {
+		if r.Exact {
+			exact++
+		}
+		if r.Class != "" && !r.Null {
+			classes[r.Role+" "+r.Class]++
+		}
 		if r.SchemaOK {
 			sOK++
 		}
@@ -136,7 +146,8 @@ func TestAgentsLLMReport(t *testing.T) {
 		"id": "agents_llm_report", "model": model, "roles": mode, "code_access": codeAccess(), "num_ctx": llm.NumCtx(),
 		"calls": n, "schema_valid": sOK, "citation_valid": cOK, "null_hypotheses": nulls,
 		"schema_validity": frac(sOK, n), "citation_accuracy": frac(cOK, n),
-		"definition": "schema_valid: output parsed and matched schemas/hypothesis.schema.json; citation_valid: schema-valid AND every evidence quote appears within 3 non-blank lines of the cited file:line (the null hypothesis counts as valid when it passes both); no answer key is read",
+		"citation_exact": exact, "citation_accuracy_exact": frac(exact, n), "classes_by_role": classes,
+		"definition": "schema_valid: output parsed and matched schemas/hypothesis.schema.json; citation_exact: every evidence quote appears within 3 non-blank lines of the cited file:line as emitted; citation_valid: the same after the engine's repair (a quote of >= 12 chars that matches exactly one line of the cited file gets that line number); no answer key is read",
 		"command":    "REDLINE_AGENTS_MODEL=" + model + " REDLINE_AGENTS_ROLES=" + mode + " go test -tags agentsllm -run TestAgentsLLMReport -timeout 120m ./cmd/redline/",
 		"cassette":   strings.TrimPrefix(cas, "../../"),
 		"updated_at": time.Now().Format(time.RFC3339),
