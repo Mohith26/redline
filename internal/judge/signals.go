@@ -14,6 +14,7 @@ const (
 	SignalDepQPSSpikeAfterFlush    = "dep_qps_spike_after_flush"
 	SignalQueueUnbounded           = "queue_unbounded"
 	SignalPoolExhausted            = "pool_exhausted"
+	SignalLockWait                 = "lock_wait"
 	SignalLBSinkhole               = "lb_sinkhole"
 	SignalBacklogAfterRestart      = "backlog_after_restart"
 	SignalGCThrash                 = "gc_thrash"
@@ -29,6 +30,7 @@ var KnownSignals = []string{
 	SignalDepQPSSpikeAfterFlush,
 	SignalQueueUnbounded,
 	SignalPoolExhausted,
+	SignalLockWait,
 	SignalLBSinkhole,
 	SignalBacklogAfterRestart,
 	SignalGCThrash,

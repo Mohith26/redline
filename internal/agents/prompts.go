@@ -42,8 +42,9 @@ func (p Prompts) Get(r Role) (Prompt, bool) {
 
 // SuspectPromptVersion identifies the suspect prompt and decoding setup
 // (v2: class listed before evidence; v3: evidence-first field order, class
-// definitions, explicit null). Results record it.
-const SuspectPromptVersion = "v3"
+// definitions, explicit null; v4: v3 plus the lock_wait signal). Results
+// record it.
+const SuspectPromptVersion = "v4"
 
 // DefaultPrompts returns the v1 prompt set. Prompts are pragmatic, short, and
 // heavy on schema-strict instructions, since local models can wander.
@@ -211,7 +212,8 @@ signals (mechanism evidence Redline can measure; pick the ones your mechanism pr
 - cpu_saturated: a container runs at its CPU limit.
 - dep_qps_spike_after_flush: a dependency's load spikes right after the trigger.
 - queue_unbounded: entry memory or latency keeps growing (work piles up in a queue).
-- pool_exhausted: latency explodes while the entry's CPU stays mostly idle (requests wait for a resource).
+- pool_exhausted: latency explodes while the entry's CPU stays mostly idle (requests wait for a pool or connection).
+- lock_wait: the service hits a throughput ceiling with idle CPU and rising latency (requests queue on a lock or semaphore held while waiting on I/O).
 - backlog_after_restart: goodput falls after replicas restart.
 - lb_sinkhole: the load balancer sends most requests to one replica that answers them with errors.
 - gc_thrash: entry near its memory limit while CPU-bound.

@@ -229,3 +229,29 @@ func TestLBSinkholeSignal(t *testing.T) {
 		t.Fatalf("healthy hot upstream reported as sinkhole: %+v", r)
 	}
 }
+
+func TestLockWaitSignal(t *testing.T) {
+	n := 40
+	ticks := make([]Tick, n)
+	for i := range ticks {
+		ticks[i] = Tick{T: float64(i), OfferedRPS: 100, CompletedRPS: 100, P99MS: 20}
+		if i >= 20 {
+			ticks[i].CompletedRPS, ticks[i].P99MS = 60, 900
+		}
+	}
+	cpu := make([]float64, n)
+	for i := range cpu {
+		cpu[i] = 30 // 30% of one core
+	}
+	in := SignalInput{TS: &Timeseries{Ticks: ticks}, P: Protocol{WarmupEnd: 5, BaselineEnd: 15, VulnerableEnd: 20, TriggerEnd: 30, RecoveryEnd: 40},
+		Containers: []ContainerSeries{{Service: "api", Entry: true, CPUPct: cpu, CPULimitCores: 1}}}
+	if r := EvaluateSignals(in, []string{SignalLockWait}); !r[0].Seen {
+		t.Fatalf("lock wait not seen: %+v", r)
+	}
+	for i := range cpu {
+		cpu[i] = 98 // CPU-bound: not a wait
+	}
+	if r := EvaluateSignals(in, []string{SignalLockWait}); r[0].Seen {
+		t.Fatalf("CPU-bound ceiling reported as lock wait: %+v", r)
+	}
+}
