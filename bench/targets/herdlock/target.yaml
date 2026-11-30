@@ -1,0 +1,12 @@
+name: herdlock
+entry: proxy
+port: 8080
+replicas: 6
+dependencies: [idp]
+traffic:
+  baseline_rps: 200
+  mix:
+    - {method: GET, path: "/", weight: 1.0}
+  slo_ms: 400
+  client_retry: {max: 2, backoff: none, timeout_ms: 1500}
+flush_commands: []
