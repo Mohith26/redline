@@ -91,6 +91,7 @@ type TriggerSet struct {
 	From     string      `json:"from"`
 	Known    ZooKnown    `json:"known_trigger"`
 	Verdicts []string    `json:"verdicts"`
+	Attempts []string    `json:"attempts"`
 	Stable   int         `json:"stable_count"`
 	Runs     []RunRecord `json:"runs"`
 }
@@ -106,9 +107,11 @@ type ZooResult struct {
 	BaselineRPS      float64      `json:"baseline_rps"`
 	LB               LBDefaults   `json:"lb"`
 	Known            *ZooKnown    `json:"known_trigger,omitempty"`
-	BaselineVerdicts []string     `json:"baseline_verdicts"`
+	BaselineVerdicts []string     `json:"baseline_verdicts"` // conclusive verdicts, in order
+	BaselineAttempts []string     `json:"baseline_attempts"` // every attempt incl. INCONCLUSIVE
 	BaselineStable   int          `json:"baseline_stable_count"`
 	TriggerVerdicts  []string     `json:"trigger_verdicts,omitempty"`
+	TriggerAttempts  []string     `json:"trigger_attempts,omitempty"`
 	TriggerMatched   int          `json:"trigger_matched_count"`
 	ControlTriggers  []TriggerSet `json:"control_triggers,omitempty"`
 	Pass             bool         `json:"pass"`
@@ -124,6 +127,7 @@ type ValidateOptions struct {
 	RepoRoot     string
 	BinaryRLLoad string
 	Repeats      int
+	MaxExtra     int // extra attempts per arm to replace INCONCLUSIVE / ERROR runs
 	Profile      Profile
 	WorkRoot     string // scratch dir for overrides and agg files
 	ControlKnown []ZooKnown
@@ -189,58 +193,79 @@ func ValidateTarget(ctx context.Context, dir string, opts ValidateOptions) ZooRe
 		}
 	}
 
+	// arm runs one arm until it has opts.Repeats conclusive runs (any
+	// verdict other than INCONCLUSIVE or ERROR) or runs out of attempts.
+	// Every attempt is recorded; INCONCLUSIVE means the judge could not
+	// measure the run (generator lag or noisy baseline) and never counts
+	// as a verdict either way, so it is re-run with the next seed.
+	arm := func(k ZooKnown, triggerOn bool, seed0 int64, add func(RunRecord)) (conclusive []string) {
+		for a := 0; a < opts.Repeats+opts.MaxExtra && len(conclusive) < opts.Repeats; a++ {
+			r := runRepeat(ctx, fl, k, triggerOn, seed0+int64(a), opts)
+			add(r)
+			if r.Verdict != string(judge.Inconclusive) && r.Verdict != "ERROR" {
+				conclusive = append(conclusive, r.Verdict)
+			}
+			notify()
+			if opts.Stopped() || ctx.Err() != nil {
+				break
+			}
+		}
+		return conclusive
+	}
 	if res.Kind == "bug" {
-		for i := 0; i < opts.Repeats; i++ {
-			r := runRepeat(ctx, fl, truth.Known, false, int64(1+i), opts)
+		res.BaselineVerdicts = arm(truth.Known, false, 1, func(r RunRecord) {
 			res.BaselineRuns = append(res.BaselineRuns, r)
-			res.BaselineVerdicts = append(res.BaselineVerdicts, r.Verdict)
-			if r.Verdict == string(judge.Stable) {
+			res.BaselineAttempts = append(res.BaselineAttempts, r.Verdict)
+		})
+		for _, v := range res.BaselineVerdicts {
+			if v == string(judge.Stable) {
 				res.BaselineStable++
 			}
-			notify()
 		}
-		for i := 0; i < opts.Repeats; i++ {
-			r := runRepeat(ctx, fl, truth.Known, true, int64(11+i), opts)
+		res.TriggerVerdicts = arm(truth.Known, true, 11, func(r RunRecord) {
 			res.TriggerRuns = append(res.TriggerRuns, r)
-			res.TriggerVerdicts = append(res.TriggerVerdicts, r.Verdict)
-			if verdictIn(r.Verdict, res.AcceptedVerdicts) {
+			res.TriggerAttempts = append(res.TriggerAttempts, r.Verdict)
+		})
+		for _, v := range res.TriggerVerdicts {
+			if verdictIn(v, res.AcceptedVerdicts) {
 				res.TriggerMatched++
 			}
-			notify()
 		}
-		res.Pass = res.BaselineStable == opts.Repeats && res.TriggerMatched == opts.Repeats
+		res.Pass = len(res.BaselineVerdicts) == opts.Repeats && res.BaselineStable == opts.Repeats &&
+			len(res.TriggerVerdicts) == opts.Repeats && res.TriggerMatched == opts.Repeats
 	} else {
 		plain := ZooKnown{From: "baseline", Trigger: ZooTrigger{Load: 1, DurationS: 20}}
 		if tgt.ClientRetry != nil {
 			plain.Env.ClientRetry = tgt.ClientRetry
 		}
-		for i := 0; i < opts.Repeats; i++ {
-			r := runRepeat(ctx, fl, plain, false, int64(1+i), opts)
+		res.BaselineVerdicts = arm(plain, false, 1, func(r RunRecord) {
 			res.BaselineRuns = append(res.BaselineRuns, r)
-			res.BaselineVerdicts = append(res.BaselineVerdicts, r.Verdict)
-			if r.Verdict == string(judge.Stable) {
+			res.BaselineAttempts = append(res.BaselineAttempts, r.Verdict)
+		})
+		for _, v := range res.BaselineVerdicts {
+			if v == string(judge.Stable) {
 				res.BaselineStable++
 			}
-			notify()
 		}
-		pass := res.BaselineStable == opts.Repeats
+		pass := len(res.BaselineVerdicts) == opts.Repeats && res.BaselineStable == opts.Repeats
 		for _, k := range opts.ControlKnown {
 			if why := applicable(k, fl); why != "" {
 				res.ControlTriggers = append(res.ControlTriggers, TriggerSet{From: k.From, Known: k, Verdicts: []string{"N/A: " + why}})
 				continue
 			}
 			ts := TriggerSet{From: k.From, Known: k}
-			for i := 0; i < opts.Repeats; i++ {
-				r := runRepeat(ctx, fl, k, true, int64(11+i), opts)
+			ts.Verdicts = arm(k, true, 11, func(r RunRecord) {
 				ts.Runs = append(ts.Runs, r)
-				ts.Verdicts = append(ts.Verdicts, r.Verdict)
-				if r.Verdict == string(judge.Stable) {
+				ts.Attempts = append(ts.Attempts, r.Verdict)
+				res.ControlTriggers = upsertTS(res.ControlTriggers, ts)
+			})
+			for _, v := range ts.Verdicts {
+				if v == string(judge.Stable) {
 					ts.Stable++
 				}
-				res.ControlTriggers = upsertTS(res.ControlTriggers, ts)
-				notify()
 			}
-			if ts.Stable < opts.Repeats {
+			res.ControlTriggers = upsertTS(res.ControlTriggers, ts)
+			if len(ts.Verdicts) < opts.Repeats || ts.Stable < opts.Repeats {
 				pass = false
 			}
 		}
@@ -425,7 +450,7 @@ func runExperiment(ctx context.Context, fl *Fleet, k ZooKnown, triggerOn bool, s
 	args := []string{"run", "--rm", "--name", loadName,
 		"--network", fl.Project + "_default",
 		"--label", "redline.managed=true", "--label", "redline.investigation=" + fl.Project,
-		"--cpus", "2", "--memory", "256m",
+		"--cpus", "4", "-e", "GOMAXPROCS=4", "--memory", "512m",
 		"-v", opts.LinuxRLLoad + ":/rl-load:ro",
 		"-v", runDir + ":/work",
 		"-p", "127.0.0.1::7070",

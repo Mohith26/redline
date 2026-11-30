@@ -35,6 +35,7 @@ var (
 	flagBudget   = flag.Int("budget-min", 240, "overall deadline in minutes")
 	flagCtlTrigs = flag.String("control-triggers", "dominant", "dominant | all")
 	flagRebuild  = flag.Bool("rebuild-lb", false, "rebuild the rl-lb image")
+	flagMaxExtra = flag.Int("max-extra", 4, "extra attempts per arm to replace INCONCLUSIVE runs")
 	flagRunID    = flag.String("run-id", "", "id for the STOP-<id> stop file (default: unix time)")
 )
 
@@ -103,14 +104,14 @@ func TestZooValidate(t *testing.T) {
 	if !filepath.IsAbs(outPath) {
 		outPath = filepath.Join(root, outPath)
 	}
-	command := fmt.Sprintf("go test -tags=zoovalidate -run TestZooValidate -timeout 300m -v ./bench/harness/ -args --targets=%s --repeats=%d --control-triggers=%s --out=%s",
-		strings.Join(names, ","), *flagRepeats, *flagCtlTrigs, *flagOut)
+	command := fmt.Sprintf("go test -tags=zoovalidate -run TestZooValidate -timeout 300m -v ./bench/harness/ -args --targets=%s --repeats=%d --max-extra=%d --control-triggers=%s --out=%s",
+		strings.Join(names, ","), *flagRepeats, *flagMaxExtra, *flagCtlTrigs, *flagOut)
 	runID := *flagRunID
 	if runID == "" {
 		runID = fmt.Sprint(time.Now().Unix())
 	}
 	opts := ValidateOptions{
-		RepoRoot: root, BinaryRLLoad: rlLoad, Repeats: *flagRepeats,
+		RepoRoot: root, BinaryRLLoad: rlLoad, Repeats: *flagRepeats, MaxExtra: *flagMaxExtra,
 		Profile: FastProfile(), WorkRoot: work, ControlKnown: ctl, RunID: runID,
 		LinuxRLLoad: linuxLoad,
 	}
@@ -130,7 +131,7 @@ func TestZooValidate(t *testing.T) {
 				x := r.TriggerRuns[len(r.TriggerRuns)-1]
 				last = fmt.Sprintf("trig %s G0=%.3f minG=%.3f Grec=%.3f lag=%.3f cv=%.3f %v", x.Verdict, x.Metrics.G0, x.Metrics.MinGTrigger, x.Metrics.GRec, x.Metrics.GeneratorLagMax, x.Metrics.BaselineCV, x.LeverErrors)
 			}
-			fmt.Printf("[%s %s] baseline=%v trigger=%v %s\n", time.Now().Format("15:04:05"), r.Name, r.BaselineVerdicts, r.TriggerVerdicts, last)
+			fmt.Printf("[%s %s] baseline=%v trigger=%v %s\n", time.Now().Format("15:04:05"), r.Name, r.BaselineAttempts, r.TriggerAttempts, last)
 		}
 		r := ValidateTarget(ctx, dir, opts)
 		if err := upsertResult(outPath, r, root, command, all, ctl); err != nil {
@@ -192,7 +193,7 @@ type zooDoc struct {
 	Targets           []ZooResult       `json:"targets"`
 }
 
-const methodNote = "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off; rl-lb image built from cmd/rl-lb with RLLBTransportPatch), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged."
+const methodNote = "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off; rl-lb image built from cmd/rl-lb with RLLBTransportPatch), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: generator lag > 2% in some tick or baseline CV > 0.05, i.e. the run could not be measured) is recorded in *_attempts and replaced with the next seed; it never counts toward pass or fail."
 
 func upsertResult(outPath string, r ZooResult, root, command string, all, ctl []ZooKnown) error {
 	unlock, err := lockFile(outPath + ".lock")
@@ -242,7 +243,7 @@ func upsertResult(outPath string, r ZooResult, root, command string, all, ctl []
 		} else {
 			done++
 		}
-		doc.Summary[t.Name] = fmt.Sprintf("%s baseline=%v trigger=%v", state, t.BaselineVerdicts, t.TriggerVerdicts)
+		doc.Summary[t.Name] = fmt.Sprintf("%s baseline=%v trigger=%v (attempts: baseline=%v trigger=%v)", state, t.BaselineVerdicts, t.TriggerVerdicts, t.BaselineAttempts, t.TriggerAttempts)
 	}
 	doc.Status = "partial"
 	if done == len(ZooTargets) {
