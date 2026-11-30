@@ -1,334 +1,367 @@
-// TopologyCanvas draws the service graph on a <canvas>. Nodes are
-// coloured by their state, edges are drawn beneath, and particles flow
-// along each edge at a speed proportional to the edge's measured flow.
-//
-// The component keeps all mutable state in refs so the animation loop
-// runs at 60 Hz without triggering React re-renders. Everything that
-// *does* need a re-render (topology swap, frame update) comes in via
-// props and the useEffect hooks sync into refs.
-//
-// Click handling: each paint stores node positions; on click we look up
-// the nearest node within a tolerance and call onNodeClick. This keeps
-// pointer logic simple and avoids tagging each particle with hit data.
+// TopologyCanvas draws the fleet as it runs: nodes as cards, edges as
+// curves, and requests as particles. Everything visual is driven by the
+// current replay frame:
+//   - particle spawn rate follows edge.flow (requests per second),
+//   - particle speed slows with edge.latency_ms,
+//   - the share of red particles follows edge.err_pct,
+//   - a node in state "saturated" glows red, "down" or "hang" greys out.
+// Canvas 2D, one rAF loop, no allocation in the hot path beyond the
+// particle pool.
 
-import { useCallback, useEffect, useRef } from 'react';
-import type { Frame, Topology } from '../types/replay';
-import { edgeKey } from '../types/replay';
+import { useEffect, useRef } from 'react';
+import type { Frame, Topology, TopologyNode } from '../types/replay';
 
 export interface TopologyCanvasProps {
-  topology: Topology;
-  frame?: Frame | null;
-  // Total particles distributed across edges; tuned to the spec's 200
-  // ceiling at 60 fps.
-  particleCount?: number;
-  theme?: 'dark' | 'light';
-  // Fires when the user clicks a node (within 24 px of its centre).
-  onNodeClick?: (id: string) => void;
-  // Optional node id to render with a focus ring (e.g. the one the
-  // NodeInspector is open on).
-  selectedNode?: string | null;
+  topology: Topology | null;
+  frame: Frame | null;
+  height?: number;
+  /** Hold exactly this many particles alive (performance harness). */
+  particleTarget?: number;
+  /** Frames per second callback, measured from rAF timestamps every second. */
+  onFps?: (fps: number, particles: number) => void;
 }
 
 interface Particle {
-  edgeIdx: number;
-  u: number;   // 0..1 position along edge
-  speed: number;
+  e: number; // edge index
+  p: number; // 0..1 along the curve
+  v: number; // progress per second
+  bad: boolean;
 }
 
-export function TopologyCanvas({
-  topology,
-  frame,
-  particleCount = 200,
-  theme = 'dark',
-  onNodeClick,
-  selectedNode = null,
-}: TopologyCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const frameRef = useRef<Frame | null | undefined>(frame);
-  const topoRef = useRef<Topology>(topology);
-  const particlesRef = useRef<Particle[]>([]);
-  const rafRef = useRef<number | null>(null);
-  const themeRef = useRef<'dark' | 'light'>(theme);
-  const selectedRef = useRef<string | null>(selectedNode);
-  // positionsRef is written by the paint loop and read by the click
-  // handler below. Keeping it in a ref avoids re-rendering on every
-  // frame just to update a map of coordinates.
-  const positionsRef = useRef<Map<string, [number, number]>>(new Map());
+interface Colors {
+  text: string;
+  text2: string;
+  text3: string;
+  line: string;
+  lineStrong: string;
+  surface: string;
+  surface2: string;
+  red: string;
+  redGlow: string;
+  flow: string;
+  green: string;
+}
 
-  useEffect(() => { frameRef.current = frame; }, [frame]);
-  useEffect(() => {
-    topoRef.current = topology;
-    particlesRef.current = seedParticles(topology, particleCount);
-  }, [topology, particleCount]);
-  useEffect(() => { themeRef.current = theme; }, [theme]);
-  useEffect(() => { selectedRef.current = selectedNode; }, [selectedNode]);
+function readColors(el: Element): Colors {
+  const cs = getComputedStyle(el);
+  const v = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
+  return {
+    text: v('--text', '#f4f4f5'),
+    text2: v('--text-2', '#c2c2c9'),
+    text3: v('--text-3', '#93939d'),
+    line: v('--line', '#26262c'),
+    lineStrong: v('--line-strong', '#34343c'),
+    surface: v('--surface', '#131317'),
+    surface2: v('--surface-2', '#1a1a1f'),
+    red: v('--red', '#ff4b4b'),
+    redGlow: v('--red-glow', 'rgba(255,75,75,.5)'),
+    flow: v('--flow', 'rgba(236,238,245,.9)'),
+    green: v('--green', '#3ddc97'),
+  };
+}
+
+const MAX_PARTICLES = 420;
+
+const roleLabel: Record<string, string> = {
+  generator: 'load generator',
+  entry: 'entry',
+  replica: 'replica',
+  dependency: 'dependency',
+  lb: 'load balancer',
+};
+
+export function TopologyCanvas({ topology, frame, height = 360, particleTarget, onFps }: TopologyCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameRef = useRef<Frame | null>(frame);
+  const topoRef = useRef<Topology | null>(topology);
+  const targetRef = useRef<number | undefined>(particleTarget);
+  const fpsRef = useRef(onFps);
+  frameRef.current = frame;
+  topoRef.current = topology;
+  targetRef.current = particleTarget;
+  fpsRef.current = onFps;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    particlesRef.current = seedParticles(topology, particleCount);
-
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    let colors = readColors(document.documentElement);
+    const mo = new MutationObserver(() => {
+      colors = readColors(document.documentElement);
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    let w = 0;
+    let h = 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const resize = () => {
       const r = canvas.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.floor(r.width * dpr));
-      canvas.height = Math.max(1, Math.floor(r.height * dpr));
+      w = Math.max(1, r.width);
+      h = Math.max(1, r.height);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
+    const particles: Particle[] = [];
+    let spawnAcc: number[] = [];
+    let glow = new Map<string, number>(); // eased saturation per node
     let last = performance.now();
-    const loop = (now: number) => {
-      const dt = Math.min(64, now - last) / 1000; // clamp big tab-switch gaps
+    let fpsCount = 0;
+    let fpsT0 = last;
+    let raf = 0;
+
+    // Narrow screens flow top to bottom instead of left to right.
+    const vertical = () => w < 620;
+    const nodePos = (n: TopologyNode, i: number, count: number) => {
+      const along = n.x ?? (i + 1) / (count + 1);
+      const across = n.y ?? 0.5;
+      if (vertical()) {
+        const padY = 96;
+        return { x: 24 + across * (w - 48), y: padY + along * (h - padY - 40) };
+      }
+      const padX = Math.min(110, w * 0.11);
+      const padY = 56;
+      return { x: padX + along * (w - 2 * padX), y: padY + across * (h - 2 * padY) };
+    };
+
+    const cardW = () => (vertical() ? Math.min(170, w * 0.46) : Math.max(96, Math.min(150, w * 0.12)));
+    const cardH = 44;
+
+    // Bezier from the trailing side of a to the leading side of b.
+    const curve = (ax: number, ay: number, bx: number, by: number, t: number) => {
+      const u = 1 - t;
+      const bz = (p0: number, p1: number, p2: number, p3: number) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+      if (vertical()) {
+        const y0 = ay + cardH / 2;
+        const y3 = by - cardH / 2;
+        const dy = Math.max(16, (y3 - y0) * 0.5);
+        return [bz(ax, ax, bx, bx), bz(y0, y0 + dy, y3 - dy, y3)] as const;
+      }
+      const x0 = ax + cardW() / 2;
+      const x3 = bx - cardW() / 2;
+      const dx = Math.max(40, (x3 - x0) * 0.5);
+      return [bz(x0, x0 + dx, x3 - dx, x3), bz(ay, ay, by, by)] as const;
+    };
+
+    const roundRect = (x: number, y: number, ww: number, hh: number, r: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + ww - r, y);
+      ctx.quadraticCurveTo(x + ww, y, x + ww, y + r);
+      ctx.lineTo(x + ww, y + hh - r);
+      ctx.quadraticCurveTo(x + ww, y + hh, x + ww - r, y + hh);
+      ctx.lineTo(x + r, y + hh);
+      ctx.quadraticCurveTo(x, y + hh, x, y + hh - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    };
+
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const positions = draw(
-        ctx,
-        canvas,
-        topoRef.current,
-        frameRef.current,
-        particlesRef.current,
-        dt,
-        themeRef.current,
-        selectedRef.current,
-      );
-      positionsRef.current = positions;
-      rafRef.current = requestAnimationFrame(loop);
-    };
-    rafRef.current = requestAnimationFrame(loop);
-    return () => {
-      ro.disconnect();
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, [topology, particleCount]);
+      fpsCount++;
+      if (now - fpsT0 >= 1000) {
+        fpsRef.current?.((fpsCount * 1000) / (now - fpsT0), particles.length);
+        fpsCount = 0;
+        fpsT0 = now;
+      }
+      const topo = topoRef.current;
+      const fr = frameRef.current;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      if (!topo || topo.nodes.length === 0) return;
 
-  const onClick = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (!onNodeClick) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.max(1, window.devicePixelRatio || 1);
-      const x = (e.clientX - rect.left) * dpr;
-      const y = (e.clientY - rect.top) * dpr;
-      let bestID: string | null = null;
-      let bestD = Infinity;
-      positionsRef.current.forEach(([nx, ny], id) => {
-        const d = Math.hypot(nx - x, ny - y);
-        if (d < bestD) { bestD = d; bestID = id; }
+      const pos = new Map<string, { x: number; y: number }>();
+      topo.nodes.forEach((n, i) => pos.set(n.id, nodePos(n, i, topo.nodes.length)));
+      if (spawnAcc.length !== topo.edges.length) spawnAcc = topo.edges.map(() => 0);
+
+      // Normalise flow so the busiest edge spawns about 34 particles/s.
+      let maxFlow = 0;
+      topo.edges.forEach((e) => {
+        const f = fr?.edges[`${e.from}->${e.to}`]?.flow ?? 0;
+        if (f > maxFlow) maxFlow = f;
       });
-      if (bestID !== null && bestD < 24 * dpr) onNodeClick(bestID);
-    },
-    [onNodeClick],
-  );
 
-  return <canvas ref={canvasRef} data-testid="topology-canvas" onClick={onClick} />;
-}
-
-function seedParticles(topo: Topology, count: number): Particle[] {
-  const n = Math.max(1, topo.edges.length);
-  const perEdge = Math.max(1, Math.floor(count / n));
-  const out: Particle[] = [];
-  for (let i = 0; i < topo.edges.length; i++) {
-    for (let k = 0; k < perEdge; k++) {
-      out.push({
-        edgeIdx: i,
-        u: Math.random(),
-        speed: 0.12 + Math.random() * 0.12, // u per second
+      // Edges.
+      topo.edges.forEach((e) => {
+        const a = pos.get(e.from);
+        const b = pos.get(e.to);
+        if (!a || !b) return;
+        const es = fr?.edges[`${e.from}->${e.to}`];
+        const err = (es?.err_pct ?? 0) / 100;
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const [x, y] = curve(a.x, a.y, b.x, b.y, k / 24);
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = err > 0.5 ? colors.red : colors.lineStrong;
+        ctx.globalAlpha = err > 0.5 ? 0.35 + 0.25 * err : 1;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       });
-    }
-  }
-  return out;
-}
 
-function themeColors(theme: 'dark' | 'light') {
-  if (theme === 'light') {
-    return {
-      edge: '#c7cdd5',
-      node: '#ffffff',
-      nodeStroke: '#11141a',
-      label: '#11141a',
-      particle: '#c81e1e',
-      saturated: '#f0a400',
-      hang: '#8a95a5',
-      down: '#5b6572',
-      restart: '#60a5fa',
-      bg: '#fafbfc',
-      focus: '#c81e1e',
-    };
-  }
-  return {
-    edge: '#2a303c',
-    node: '#1a1f28',
-    nodeStroke: '#e6e8eb',
-    label: '#e6e8eb',
-    particle: '#ff4d4d',
-    saturated: '#fbbf24',
-    hang: '#8a95a5',
-    down: '#5b6572',
-    restart: '#60a5fa',
-    bg: '#0b0d10',
-    focus: '#ff4d4d',
-  };
-}
+      // Spawn.
+      const target = targetRef.current;
+      if (target !== undefined) {
+        let k = 0;
+        while (particles.length < Math.min(target, MAX_PARTICLES) && topo.edges.length > 0) {
+          const ei = (particles.length + k++) % topo.edges.length;
+          const es = fr?.edges[`${topo.edges[ei].from}->${topo.edges[ei].to}`];
+          particles.push({ e: ei, p: Math.random(), v: speedFor(es?.latency_ms), bad: Math.random() < (es?.err_pct ?? 0) / 100 });
+        }
+        if (particles.length > target) particles.length = target;
+      } else if (maxFlow > 0) {
+        topo.edges.forEach((e, ei) => {
+          const es = fr?.edges[`${e.from}->${e.to}`];
+          const f = es?.flow ?? 0;
+          if (f <= 0) return;
+          spawnAcc[ei] += (f / maxFlow) * 34 * dt;
+          while (spawnAcc[ei] >= 1) {
+            spawnAcc[ei] -= 1;
+            if (particles.length >= MAX_PARTICLES) break;
+            particles.push({ e: ei, p: 0, v: speedFor(es?.latency_ms) * (0.9 + Math.random() * 0.2), bad: Math.random() < (es?.err_pct ?? 0) / 100 });
+          }
+        });
+      }
 
-function nodePositions(topo: Topology, w: number, h: number): Map<string, [number, number]> {
-  const pos = new Map<string, [number, number]>();
-  // Use explicit x,y if provided (normalised 0..1); otherwise
-  // lay out in a horizontal flow with role-based lanes.
-  const roleLane: Record<string, number> = { generator: 0, lb: 1, replica: 2, entry: 2, dependency: 3 };
-  const laneCounts = new Map<number, number>();
-  const laneIdx = new Map<string, number>();
-  for (const n of topo.nodes) {
-    if (n.x == null || n.y == null) {
-      const lane = roleLane[n.role] ?? 2;
-      const c = laneCounts.get(lane) ?? 0;
-      laneIdx.set(n.id, c);
-      laneCounts.set(lane, c + 1);
-    }
-  }
-  const padX = 48, padY = 48;
-  for (const n of topo.nodes) {
-    if (n.x != null && n.y != null) {
-      pos.set(n.id, [padX + n.x * (w - 2 * padX), padY + n.y * (h - 2 * padY)]);
-      continue;
-    }
-    const lane = roleLane[n.role] ?? 2;
-    const laneTotal = Math.max(1, laneCounts.get(lane) ?? 1);
-    const idx = laneIdx.get(n.id) ?? 0;
-    const x = padX + ((lane + 0.5) / 4) * (w - 2 * padX);
-    const y = padY + ((idx + 0.5) / laneTotal) * (h - 2 * padY);
-    pos.set(n.id, [x, y]);
-  }
-  return pos;
-}
-
-function draw(
-  ctx: CanvasRenderingContext2D,
-  canvas: HTMLCanvasElement,
-  topo: Topology,
-  frame: Frame | null | undefined,
-  particles: Particle[],
-  dt: number,
-  theme: 'dark' | 'light',
-  selected: string | null,
-): Map<string, [number, number]> {
-  const w = canvas.width;
-  const h = canvas.height;
-  const c = themeColors(theme);
-
-  ctx.fillStyle = c.bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const pos = nodePositions(topo, w, h);
-
-  // Draw edges first (under nodes), with width based on flow if we have a frame.
-  for (const e of topo.edges) {
-    const a = pos.get(e.from);
-    const b = pos.get(e.to);
-    if (!a || !b) continue;
-    const flow = frame?.edges?.[edgeKey(e.from, e.to)]?.flow ?? 0.7;
-    const errPct = frame?.edges?.[edgeKey(e.from, e.to)]?.err_pct ?? 0;
-    // Edges that are dropping requests draw dashed.
-    if (errPct > 0.15) {
-      ctx.setLineDash([6, 4]);
-    } else {
-      ctx.setLineDash([]);
-    }
-    ctx.strokeStyle = c.edge;
-    ctx.lineWidth = Math.max(1, 1 + flow * 2);
-    ctx.beginPath();
-    ctx.moveTo(a[0], a[1]);
-    ctx.lineTo(b[0], b[1]);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // Advance and draw particles.
-  for (const p of particles) {
-    const e = topo.edges[p.edgeIdx];
-    if (!e) continue;
-    const a = pos.get(e.from);
-    const b = pos.get(e.to);
-    if (!a || !b) continue;
-    const flow = frame?.edges?.[edgeKey(e.from, e.to)]?.flow ?? 0.7;
-    // Particle speed proportional to flow; when flow drops, particles
-    // slow and bunch, which is the saturation visual the spec wants.
-    const v = p.speed * (0.3 + flow * 1.0);
-    p.u += v * dt;
-    while (p.u > 1) p.u -= 1;
-    const x = a[0] + (b[0] - a[0]) * p.u;
-    const y = a[1] + (b[1] - a[1]) * p.u;
-    ctx.fillStyle = c.particle;
-    ctx.globalAlpha = 0.85;
-    ctx.beginPath();
-    ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  // Draw nodes.
-  for (const n of topo.nodes) {
-    const p = pos.get(n.id);
-    if (!p) continue;
-    const s = frame?.nodes?.[n.id];
-    const state = s?.state ?? 'up';
-    const cpu = s?.cpu ?? 0;
-    const r = 18;
-    // Focus ring for the selected node.
-    if (selected === n.id) {
-      ctx.strokeStyle = c.focus;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(p[0], p[1], r + 6, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // Saturation glow
-    if (state === 'saturated') {
-      ctx.fillStyle = c.saturated;
-      ctx.globalAlpha = 0.25 + Math.min(0.5, cpu * 0.4);
-      ctx.beginPath();
-      ctx.arc(p[0], p[1], r + 10, 0, Math.PI * 2);
-      ctx.fill();
+      // Advance and draw particles.
+      let wi = 0;
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
+        pt.p += pt.v * dt;
+        if (pt.p >= 1) {
+          if (target !== undefined) {
+            pt.p -= 1;
+          } else {
+            continue;
+          }
+        }
+        particles[wi++] = pt;
+        const e = topo.edges[pt.e];
+        if (!e) continue;
+        const a = pos.get(e.from);
+        const b = pos.get(e.to);
+        if (!a || !b) continue;
+        const [x, y] = curve(a.x, a.y, b.x, b.y, pt.p);
+        ctx.beginPath();
+        ctx.arc(x, y, pt.bad ? 2.4 : 2, 0, Math.PI * 2);
+        ctx.fillStyle = pt.bad ? colors.red : colors.flow;
+        ctx.globalAlpha = 0.25 + 0.75 * Math.sin(Math.PI * Math.min(1, pt.p * 1.05));
+        ctx.fill();
+      }
+      particles.length = wi;
       ctx.globalAlpha = 1;
-    }
-    // Body
-    let fill = c.node;
-    if (state === 'hang') fill = c.hang;
-    else if (state === 'down') fill = c.down;
-    else if (state === 'restart') fill = c.restart;
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = c.nodeStroke;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
 
-    // Role mark
-    ctx.fillStyle = c.label;
-    ctx.font = '600 11px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(roleGlyph(n.role), p[0], p[1]);
+      // Offered-load label on generator edges (measured rps for this second).
+      // Inner edges carry the end-to-end rate, so they are not labelled.
+      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      topo.edges.forEach((e) => {
+        const a = pos.get(e.from);
+        const b = pos.get(e.to);
+        const f = fr?.edges[`${e.from}->${e.to}`]?.flow;
+        if (!a || !b || f == null || e.from !== 'gen') return;
+        const [mx, my] = curve(a.x, a.y, b.x, b.y, 0.5);
+        const txt = `${Math.round(f)} rps offered`;
+        const tw = ctx.measureText ? ctx.measureText(txt).width : 40;
+        const lx = vertical() ? mx + tw / 2 + 16 : mx;
+        const ly = vertical() ? my : my - 22;
+        roundRect(lx - tw / 2 - 7, ly - 9, tw + 14, 18, 9);
+        ctx.fillStyle = colors.surface2;
+        ctx.globalAlpha = 0.92;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = colors.text2;
+        ctx.fillText(txt, lx, ly);
+      });
 
-    // Label
-    ctx.font = '500 11px Inter, system-ui, sans-serif';
-    ctx.fillText(n.service, p[0], p[1] + r + 12);
-  }
-  return pos;
+      // Nodes.
+      const cw = cardW();
+      topo.nodes.forEach((n) => {
+        const p = pos.get(n.id)!;
+        const st = fr?.nodes[n.id]?.state ?? 'up';
+        const sat = st === 'saturated' ? 1 : 0;
+        const g = (glow.get(n.id) ?? 0) + (sat - (glow.get(n.id) ?? 0)) * Math.min(1, dt * 4);
+        glow.set(n.id, g);
+        const dead = st === 'down' || st === 'hang';
+        const x = p.x - cw / 2;
+        const y = p.y - cardH / 2;
+        ctx.save();
+        if (g > 0.02) {
+          const pulse = 0.75 + 0.25 * Math.sin(now / 260);
+          ctx.shadowColor = colors.redGlow;
+          ctx.shadowBlur = 28 * g * pulse;
+        }
+        roundRect(x, y, cw, cardH, 11);
+        ctx.fillStyle = colors.surface;
+        ctx.globalAlpha = dead ? 0.45 : 1;
+        ctx.fill();
+        ctx.restore();
+        roundRect(x, y, cw, cardH, 11);
+        ctx.lineWidth = g > 0.05 ? 1.5 : 1;
+        ctx.strokeStyle = g > 0.05 ? colors.red : colors.lineStrong;
+        ctx.globalAlpha = dead ? 0.5 : g > 0.05 ? 0.4 + 0.6 * g : 1;
+        if (dead) ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = dead ? 0.45 : 1;
+        ctx.fillStyle = colors.text;
+        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        const label = n.role === 'generator' ? 'rl-load' : n.id;
+        ctx.fillText(clip(ctx, label, cw - 28), x + 12, y + 19);
+        ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
+        ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+        const sub = dead ? 'paused' : g > 0.05 ? 'saturated' : roleLabel[n.role] ?? n.role;
+        ctx.fillText(sub, x + 12, y + 34);
+        // status dot
+        ctx.beginPath();
+        ctx.arc(x + cw - 14, y + 15, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = dead ? colors.text3 : g > 0.05 ? colors.red : colors.green;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      });
+    };
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+      glow = new Map();
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      data-testid="topology-canvas"
+      className="stage-canvas"
+      style={{ height }}
+      role="img"
+      aria-label={topology ? `Topology with ${topology.nodes.length} nodes and ${topology.edges.length} edges` : 'Topology'}
+    />
+  );
 }
 
-function roleGlyph(role: string): string {
-  switch (role) {
-    case 'generator': return 'G';
-    case 'lb': return 'L';
-    case 'replica': return 'R';
-    case 'entry': return 'E';
-    case 'dependency': return 'D';
-    default: return '?';
-  }
+function speedFor(latencyMs?: number): number {
+  // Travel time grows with latency: about 0.9 s when fast, up to 3.2 s.
+  const travel = 0.9 + Math.min(2.3, (latencyMs ?? 0) / 450);
+  return 1 / travel;
+}
+
+function clip(ctx: CanvasRenderingContext2D, s: string, max: number): string {
+  if (!ctx.measureText || ctx.measureText(s).width <= max) return s;
+  let t = s;
+  while (t.length > 1 && ctx.measureText(t + '...').width > max) t = t.slice(0, -1);
+  return t + '...';
 }

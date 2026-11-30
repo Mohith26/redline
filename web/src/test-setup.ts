@@ -24,6 +24,8 @@ if (typeof HTMLCanvasElement !== 'undefined') {
     closePath: () => {},
     moveTo: () => {},
     lineTo: () => {},
+    quadraticCurveTo: () => {},
+    measureText: (t: string) => ({ width: t.length * 7 }),
     stroke: () => {},
     fill: () => {},
     arc: () => {},
@@ -40,6 +42,8 @@ if (typeof HTMLCanvasElement !== 'undefined') {
     set lineWidth(_: number) {},
     set globalAlpha(_: number) {},
     set font(_: string) {},
+    set shadowColor(_: string) {},
+    set shadowBlur(_: number) {},
     set textAlign(_: string) {},
     set textBaseline(_: string) {},
   });

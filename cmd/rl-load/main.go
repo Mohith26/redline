@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/Mohith26/redline/internal/probe"
+	"github.com/Mohith26/redline/internal/safety"
 	"github.com/Mohith26/redline/internal/traffic"
 	"github.com/Mohith26/redline/internal/version"
 )
@@ -95,6 +96,10 @@ func run(args []string) error {
 		aggJSON      = fs.String("agg-json", "", "path to per-second aggregate JSONL")
 		showVersion  = fs.Bool("version", false, "print version and exit")
 		verbose      = fs.Bool("verbose", false, "log per-second summaries to stderr")
+		urlMode      = fs.Bool("url-mode", false, "URL mode (spec 6.5): require ownership proof and enforce the hard caps")
+		ownToken     = fs.String("ownership-token", "", "URL mode: the investigation's challenge token")
+		maxRPS       = fs.Float64("max-rps", 0, "URL mode: raise the 50 RPS cap (up to 500, needs --i-own-this)")
+		iOwnThis     = fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -147,6 +152,15 @@ func run(args []string) error {
 		}
 	}
 
+	var guard *urlGuard
+	if *urlMode {
+		var err error
+		guard, err = prepareURLMode(context.Background(), s, *ownToken, *maxRPS, *iOwnThis, safety.Verifier{})
+		if err != nil {
+			return err
+		}
+	}
+
 	// Record log.
 	rl, err := OpenRecordLog(*recordLog)
 	if err != nil {
@@ -161,6 +175,13 @@ func run(args []string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if guard != nil {
+		runner.MaxRate = guard.limits.MaxRPS
+		var gcancel context.CancelFunc
+		ctx, gcancel = context.WithCancel(ctx)
+		defer gcancel()
+		go guard.watch(ctx, runner, gcancel)
+	}
 
 	// Control endpoint.
 	addr := *control
@@ -195,6 +216,14 @@ func run(args []string) error {
 
 	if err := runner.Run(ctx); err != nil {
 		return err
+	}
+	if guard != nil {
+		if err := guard.err(); err != nil {
+			ticks := runner.Agg.AllTicks()
+			_ = writeAggJSON(*aggJSON, ticks)
+			_ = writeAggCSV(*aggCSV, ticks)
+			return err
+		}
 	}
 
 	// Write aggregates.

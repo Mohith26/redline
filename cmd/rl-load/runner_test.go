@@ -265,13 +265,13 @@ func TestRunnerControlRateChange(t *testing.T) {
 	defer srv.Close()
 
 	s := &traffic.Scenario{
-		Target:       srv.URL,
-		Duration:     1500 * time.Millisecond,
-		Rate:         traffic.RateSchedule{Kind: "constant", Start: 50},
-		Mix:          traffic.Mix{Routes: []traffic.Route{{Method: "GET", Path: "/", Weight: 1}}},
-		ClientRetry:  traffic.ClientRetry{Max: 0, Backoff: "none", TimeoutMS: 1000},
-		SLOMs:        500,
-		ArrivalSeed:  1, TemplateSeed: 2, Users: 10,
+		Target:      srv.URL,
+		Duration:    1500 * time.Millisecond,
+		Rate:        traffic.RateSchedule{Kind: "constant", Start: 50},
+		Mix:         traffic.Mix{Routes: []traffic.Route{{Method: "GET", Path: "/", Weight: 1}}},
+		ClientRetry: traffic.ClientRetry{Max: 0, Backoff: "none", TimeoutMS: 1000},
+		SLOMs:       500,
+		ArrivalSeed: 1, TemplateSeed: 2, Users: 10,
 	}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)

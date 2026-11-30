@@ -17,17 +17,32 @@ import (
 // backoff sleeps. A background ticker rotates the "current second" bucket
 // and publishes a GeneratorTick for probe.
 type Aggregator struct {
-	Start    time.Time
-	SLOMs    int
-	SchedLag ScheduleLagRecorder
+	Start time.Time
+	SLOMs int
+
+	// LagThreshold returns the lateness bound for one arrival: a request
+	// whose actual send time trails its scheduled time by more than this is
+	// "behind schedule". Phase 0 (notes/phase0.md #5) fixed the practical
+	// bound at one mean inter-arrival (1/rate). When nil the aggregator has
+	// no way to measure lag and fails closed: every tick reports
+	// ScheduleLagPct = 1 and ScheduleLagMeasured = false, so the judge's
+	// INCONCLUSIVE generator-lag gate (Section 8.2) fires instead of
+	// silently passing.
+	LagThreshold func() time.Duration
+
+	// Pending reports the arrival loop's cursor: the scheduled time of the
+	// next arrival it has not dispatched yet, and whether the loop is still
+	// running. It lets a tick count arrivals that were due inside the second
+	// but never sent at all (a stalled sender), which per-sample lag alone
+	// cannot see. Optional.
+	Pending func() (cursor time.Time, active bool)
 
 	mu      sync.Mutex
 	current *secondBucket
 
-	last     atomic.Pointer[probe.GeneratorTick]
-	retries  atomic.Int64 // in-flight retries (currently sleeping between attempts)
+	last    atomic.Pointer[probe.GeneratorTick]
+	retries atomic.Int64 // in-flight retries (currently sleeping between attempts)
 
-	// published is a map of t_sec to the finished bucket; mainly for debug.
 	completed []*secondBucket
 
 	ticks []probe.GeneratorTick
@@ -46,44 +61,45 @@ type secondBucket struct {
 	// latencies in microseconds; collected only for completed requests.
 	latencies []uint32
 
-	ScheduleLagSamples int64
-	ScheduleLagHits    int64 // samples where lag > threshold
+	ScheduleLagSamples int64 // arrivals dispatched and attributed to this second
+	ScheduleLagHits    int64 // of those, sent later than LagThreshold after schedule
+	ScheduleBacklog    int64 // arrivals due in this second still unsent at rotation
 }
 
-// ScheduleLagRecorder reports per-second schedule lag as a fraction (0..1).
-type ScheduleLagRecorder interface {
-	ScheduleLagPct() float64
-	Reset()
-}
-
-// AlwaysZero is a stub ScheduleLagRecorder.
-type AlwaysZero struct{}
-
-// ScheduleLagPct returns 0.
-func (AlwaysZero) ScheduleLagPct() float64 { return 0 }
-
-// Reset is a no-op.
-func (AlwaysZero) Reset() {}
-
-// NewAggregator creates one with the given start time and SLO.
-func NewAggregator(start time.Time, sloMs int, lag ScheduleLagRecorder) *Aggregator {
-	a := &Aggregator{Start: start, SLOMs: sloMs, SchedLag: lag}
-	if a.SchedLag == nil {
-		a.SchedLag = AlwaysZero{}
-	}
+// NewAggregator creates one with the given start time and SLO. lagThreshold
+// may be nil, in which case schedule lag is reported as unavailable and
+// fails closed (see Aggregator.LagThreshold).
+func NewAggregator(start time.Time, sloMs int, lagThreshold func() time.Duration) *Aggregator {
+	a := &Aggregator{Start: start, SLOMs: sloMs, LagThreshold: lagThreshold}
 	a.current = newSecondBucket(0)
 	return a
+}
+
+// FixedLagThreshold is a convenience LagThreshold for tests and fixed-rate use.
+func FixedLagThreshold(d time.Duration) func() time.Duration {
+	return func() time.Duration { return d }
 }
 
 func newSecondBucket(tsec int) *secondBucket {
 	return &secondBucket{TSec: tsec, Errors: map[string]int64{}, latencies: make([]uint32, 0, 1024)}
 }
 
-// RecordOffered is called when a new request is scheduled.
-func (a *Aggregator) RecordOffered(at time.Time) {
+// RecordOffered is called when a scheduled arrival is actually sent.
+// sched is the arrival's scheduled send time, sent the actual send time.
+// The sample is attributed to the second of its scheduled time (or the
+// current second, if that one has already been published).
+func (a *Aggregator) RecordOffered(sched, sent time.Time) {
+	var thr time.Duration
+	if a.LagThreshold != nil {
+		thr = a.LagThreshold()
+	}
 	a.mu.Lock()
-	b := a.bucketFor(at)
+	b := a.bucketFor(sched)
 	b.Offered++
+	b.ScheduleLagSamples++
+	if a.LagThreshold != nil && sent.Sub(sched) > thr {
+		b.ScheduleLagHits++
+	}
 	a.mu.Unlock()
 }
 
@@ -137,16 +153,60 @@ func (a *Aggregator) Rotate(now time.Time) {
 
 // rotateLocked publishes the current bucket and advances to the next.
 func (a *Aggregator) rotateLocked() {
-	// publish current
+	a.countBacklogLocked(a.current)
 	tick := a.bucketToTick(a.current)
 	a.last.Store(&tick)
 	a.ticks = append(a.ticks, tick)
 	a.completed = append(a.completed, a.current)
-	// reset lag recorder for next second
-	a.SchedLag.Reset()
-	// advance
-	next := newSecondBucket(a.current.TSec + 1)
-	a.current = next
+	a.current = newSecondBucket(a.current.TSec + 1)
+}
+
+// countBacklogLocked estimates how many arrivals scheduled inside bucket b
+// were still unsent when b is published. If the arrival loop's cursor sits
+// inside or before b's second and is already more than one threshold late,
+// every arrival between the cursor and the end of the second is late.
+func (a *Aggregator) countBacklogLocked(b *secondBucket) {
+	if a.Pending == nil || a.LagThreshold == nil {
+		return
+	}
+	cursor, active := a.Pending()
+	if !active || cursor.IsZero() {
+		return
+	}
+	bStart := a.Start.Add(time.Duration(b.TSec) * time.Second)
+	bEnd := bStart.Add(time.Second)
+	if !cursor.Before(bEnd) {
+		return
+	}
+	thr := a.LagThreshold()
+	if time.Since(cursor) <= thr {
+		return
+	}
+	from := cursor
+	if from.Before(bStart) {
+		from = bStart
+	}
+	n := int64(1)
+	if thr > 0 {
+		// thr is one mean inter-arrival, so window/thr estimates the count.
+		if est := int64(bEnd.Sub(from) / thr); est > n {
+			n = est
+		}
+	}
+	b.ScheduleBacklog += n
+}
+
+// ScheduleLagFraction returns the fraction of a second's scheduled
+// arrivals that were sent late or not at all, and whether it was measurable.
+func (a *Aggregator) scheduleLag(b *secondBucket) (float64, bool) {
+	if a.LagThreshold == nil {
+		return 1, false
+	}
+	den := b.ScheduleLagSamples + b.ScheduleBacklog
+	if den == 0 {
+		return 0, true
+	}
+	return float64(b.ScheduleLagHits+b.ScheduleBacklog) / float64(den), true
 }
 
 // bucketToTick computes a probe.GeneratorTick snapshot from a bucket.
@@ -164,20 +224,24 @@ func (a *Aggregator) bucketToTick(b *secondBucket) probe.GeneratorTick {
 		p95 = float64(s[percentileIdx(len(s), 0.95)]) / 1000.0
 		p99 = float64(s[percentileIdx(len(s), 0.99)]) / 1000.0
 	}
+	lagPct, measured := a.scheduleLag(b)
 	goodput := 0.0
 	if b.Completed > 0 {
 		goodput = float64(b.Goodput) / float64(b.Completed)
 	}
 	return probe.GeneratorTick{
-		OfferedRPS:      float64(b.Offered),
-		CompletedRPS:    float64(b.Completed),
-		Goodput2xxInSLO: goodput,
-		ErrorsByClass:   errs,
-		P50MS:           p50,
-		P95MS:           p95,
-		P99MS:           p99,
-		RetriesInFlight: int(a.retries.Load()),
-		ScheduleLagPct:  a.SchedLag.ScheduleLagPct(),
+		OfferedRPS:          float64(b.Offered),
+		CompletedRPS:        float64(b.Completed),
+		Goodput2xxInSLO:     goodput,
+		ErrorsByClass:       errs,
+		P50MS:               p50,
+		P95MS:               p95,
+		P99MS:               p99,
+		RetriesInFlight:     int(a.retries.Load()),
+		ScheduleLagPct:      lagPct,
+		ScheduleLagMeasured: measured,
+		ScheduledArrivals:   b.ScheduleLagSamples + b.ScheduleBacklog,
+		LateArrivals:        b.ScheduleLagHits + b.ScheduleBacklog,
 	}
 }
 

@@ -28,12 +28,12 @@ const RecordSize = 42
 
 // Err* classes.
 const (
-	ErrOK           uint8 = 0
-	ErrTimeout      uint8 = 1
-	ErrConnRefused  uint8 = 2
-	Err5xx          uint8 = 3
-	Err4xx          uint8 = 4
-	ErrOther        uint8 = 5
+	ErrOK          uint8 = 0
+	ErrTimeout     uint8 = 1
+	ErrConnRefused uint8 = 2
+	Err5xx         uint8 = 3
+	Err4xx         uint8 = 4
+	ErrOther       uint8 = 5
 )
 
 // Record mirrors the binary layout above.
@@ -80,9 +80,9 @@ func (r *Record) Decode(buf []byte) {
 
 // RecordLog is a buffered writer for Records.
 type RecordLog struct {
-	mu   sync.Mutex
-	f    *os.File
-	buf  []byte // scratch for one record
+	mu  sync.Mutex
+	f   *os.File
+	buf []byte // scratch for one record
 }
 
 // OpenRecordLog opens path for writing; existing contents are truncated.
