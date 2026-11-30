@@ -4,15 +4,15 @@
 
 | tool | what it does |
 |---|---|
-| `redline_start(target, profile, budget)` | starts a detached `redline run <target> --profile <profile>` and returns its investigation id |
+| `redline_start(target, profile, budget)` | starts a detached `redline run <target> --profile <profile> --budget runs=N,tokens=M` and returns its investigation id |
 | `redline_status(investigation_id)` | orchestrator state, last events, finding ids, read from `<runs-dir>/<id>/state.db` |
 | `redline_findings(investigation_id)` | the finding JSON files the run wrote |
 | `redline_replay_url(finding_id)` | a `file://` URL for the finding's replay bundle |
 | `redline_check(scenarios_path)` | runs `redline check` and returns pass or fail plus the markdown summary |
 
-URL targets go through the same rules as the CLI (see SAFETY.md): `redline_start` refuses an `https://` target unless `ownership_token` matches the DNS TXT record `_redline-challenge.<host>` or `https://<host>/.well-known/redline-challenge.txt`, and `max_rps` above 50 needs `i_own_this`. `redline run` has no URL mode yet, so a proven URL target is still refused with a clear message.
+URL targets go through the same rules as the CLI (see SAFETY.md): `redline_start` refuses an `https://` target unless `ownership_token` matches the DNS TXT record `_redline-challenge.<host>` or `https://<host>/.well-known/redline-challenge.txt`, and `max_rps` above 50 needs `i_own_this`. A proven URL target starts `redline run <url> --ownership-token <token>` (plus `--max-rps` and `--i-own-this` when given), which verifies ownership again and runs traffic-only load steps through `rl-load --url-mode`, so the 50 RPS default cap, the 15 minute limit, and the abort after 30 s of more than 50% errors all apply.
 
-`budget` is accepted for the spec's signature but `redline run` has no budget flag yet, so it is not applied.
+`budget` is passed to `redline run --budget`. It accepts an integer (experiment runs), an object `{"runs": 20, "tokens": 200000}`, or the CLI string form `"runs=20,tokens=200000"`; `budget_runs` and `budget_tokens` are aliases. The run records the budget on its investigation row and writes the limits and the amount used to `<runs-dir>/<id>/budget.json`.
 
 ## Setup
 

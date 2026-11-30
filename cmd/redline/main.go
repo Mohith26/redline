@@ -16,7 +16,7 @@ Usage:
   redline run     <link>   build, fleet, investigate, report
   redline check            rerun .redline/scenarios.yaml as a CI gate
   redline bench            run the benchmark zoo
-  redline replay  <id>     load a replay bundle
+  redline replay  <path|id> load a replay bundle (file, investigation id, or finding id)
   redline serve            start the local web app
   redline mcp              run the MCP server
   redline version

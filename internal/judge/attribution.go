@@ -34,9 +34,14 @@ import (
 //   throughput_falls_with_cores / core_scaling_reverses
 //                           needs a cores comparison (CoresGoodput): goodput at
 //                           the highest core count is lower than at a lower one.
-//   lb_sinkhole, wedged_replica_healthy
-//                           need rl-lb per-upstream data; never reported seen
-//                           without it.
+//   lb_sinkhole             needs rl-lb per-upstream counters (LBUpstreams):
+//                           for >= 3 s during trigger or recovery, one
+//                           upstream draws >= 50% of the balancer's requests
+//                           and >= 2x its fair share (1/N), with >= 10
+//                           requests that second, and answers >= 50% of
+//                           them with errors (5xx or transport errors).
+//   wedged_replica_healthy  needs a per-replica health probe; never reported
+//                           seen (no rule in this version).
 
 // ContainerSeries is per-second docker stats for one container, aligned to
 // the run's tick index (index i is second i of the run).
@@ -59,6 +64,17 @@ type SignalInput struct {
 	// CoresGoodput maps a core count to the median goodput measured at the
 	// same load (optional; only filled when the experiment compared cores).
 	CoresGoodput map[int]float64
+	// LBUpstreams is per-second rl-lb traffic per upstream, aligned to tick
+	// indexes (optional; only in fleets behind rl-lb).
+	LBUpstreams []UpstreamSeries
+}
+
+// UpstreamSeries is the per-second request and error count rl-lb recorded
+// for one upstream.
+type UpstreamSeries struct {
+	Upstream string    `json:"upstream"`
+	Reqs     []float64 `json:"reqs"`
+	Errs     []float64 `json:"errs"`
 }
 
 // SignalResult is one claimed signal and whether it showed up.
@@ -224,8 +240,10 @@ func evalOne(in SignalInput, sig string) (bool, string) {
 			}
 		}
 		return false, "more cores did not lower goodput"
-	case SignalLBSinkhole, SignalWedgedReplicaHealthy:
-		return false, "needs rl-lb per-upstream data (not in this fleet)"
+	case SignalLBSinkhole:
+		return lbSinkhole(in.LBUpstreams, ti, re)
+	case SignalWedgedReplicaHealthy:
+		return false, "needs a per-replica health probe (not measured in this version)"
 	}
 	return false, "unknown signal"
 }
@@ -289,4 +307,39 @@ func maxF(a []float64) float64 {
 		}
 	}
 	return m
+}
+
+// lbSinkhole applies the lb_sinkhole rule over tick indexes [a, b).
+func lbSinkhole(ups []UpstreamSeries, a, b int) (bool, string) {
+	if len(ups) < 2 {
+		return false, "no rl-lb per-upstream data"
+	}
+	fair := 1.0 / float64(len(ups))
+	n, best := 0, ""
+	for i := a; i < b; i++ {
+		tot, top, topErr, topName := 0.0, 0.0, 0.0, ""
+		for _, u := range ups {
+			if i < 0 || i >= len(u.Reqs) || i >= len(u.Errs) {
+				continue
+			}
+			tot += u.Reqs[i]
+			if u.Reqs[i] > top {
+				top, topErr, topName = u.Reqs[i], u.Errs[i], u.Upstream
+			}
+		}
+		if tot < 10 || top <= 0 {
+			continue
+		}
+		share := top / tot
+		if share >= 0.5 && share >= 2*fair && topErr/top >= 0.5 {
+			n++
+			if best == "" {
+				best = fmt.Sprintf("%s drew %.0f%% of requests (fair share %.0f%%) with %.0f%% errors", topName, 100*share, 100*fair, 100*topErr/top)
+			}
+		}
+	}
+	if n >= 3 {
+		return true, fmt.Sprintf("%d s of sinkholing; first: %s", n, best)
+	}
+	return false, fmt.Sprintf("%d s where one upstream drew >= 50%% of requests while failing them (need 3)", n)
 }

@@ -183,3 +183,26 @@ func TestChallengeInstructions(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestVerifyOwnershipLoopbackHTTP(t *testing.T) {
+	tok := "redline-loopback-token-0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == ChallengePath {
+			w.Write([]byte(tok + "\n"))
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	p, err := VerifyOwnership(context.Background(), host, tok, Verifier{Resolver: fakeResolver{}})
+	if err != nil || p.Method != "well_known" || !strings.HasPrefix(p.Where, "http://") {
+		t.Fatalf("loopback http proof: %+v %v", p, err)
+	}
+	if _, err := VerifyOwnership(context.Background(), host, tok+"x", Verifier{Resolver: fakeResolver{}}); err == nil {
+		t.Fatal("wrong token must be refused")
+	}
+	if IsLoopbackHost("example.com:80") || !IsLoopbackHost("[::1]:9") || !IsLoopbackHost("localhost") {
+		t.Fatal("IsLoopbackHost")
+	}
+}

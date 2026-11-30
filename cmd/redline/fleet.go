@@ -3,11 +3,14 @@
 // dependencies run once each. The target's compose.yaml stays the source of
 // truth for services; the engine only writes a compose override on top.
 //
-// rl-lb defaults (Section 7.2 leaves them open; these match the zoo
-// validation harness so a target calibrated there behaves the same here):
-// round_robin, per-try upstream timeout of half the SLO (at least 100 ms),
-// one retry on the next upstream, active /healthz checks every 1 s with a
-// 300 ms timeout and 2 successes to mark healthy, no outlier ejection.
+// rl-lb defaults (Section 7.2 leaves them open). They are identical to the
+// zoo validation harness (bench/harness DefaultLB) so a target calibrated
+// there behaves the same here: least_conn, a 5 s per-try upstream timeout
+// (longer than every client timeout, so the LB adds no retry layer on slow
+// responses), one retry on the next upstream (transport errors only),
+// active /healthz checks every 1 s with a 300 ms timeout and 2 successes to
+// mark healthy, no outlier ejection. target.yaml `lb_policy:` and
+// `lb_upstream_timeout_ms:` override the first two.
 package main
 
 import (
@@ -29,10 +32,29 @@ const rlLBImage = "redline-rl-lb:engine"
 
 func (rc *runCtx) fleetMode() bool { return rc.target.Replicas > 1 }
 
+// Fleet rl-lb defaults; keep in step with bench/harness DefaultLB.
+const (
+	defaultLBPolicy            = "least_conn"
+	defaultLBUpstreamTimeoutMS = 5000
+)
+
+// lbPolicy is the fleet's default selection policy (target.yaml may override).
+func (rc *runCtx) lbPolicy() string {
+	if rc.target.LBPolicy != "" {
+		return rc.target.LBPolicy
+	}
+	return defaultLBPolicy
+}
+
+// lbConfig renders the full rl-lb config with the given policy ("" means
+// the fleet default).
 func (rc *runCtx) lbConfig(policy string) []byte {
-	to := rc.target.Traffic.SLOMS / 2
-	if to < 100 {
-		to = 100
+	if policy == "" {
+		policy = rc.lbPolicy()
+	}
+	to := rc.target.LBUpstreamTimeoutMS
+	if to <= 0 {
+		to = defaultLBUpstreamTimeoutMS
 	}
 	ups := make([]string, 0, rc.target.Replicas)
 	for i := 1; i <= rc.target.Replicas; i++ {
@@ -60,7 +82,7 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 		return "", err
 	}
 	lbPath, _ := filepath.Abs(filepath.Join(rc.runsDir, "lb.json"))
-	if err := os.WriteFile(lbPath, rc.lbConfig("round_robin"), 0o644); err != nil {
+	if err := os.WriteFile(lbPath, rc.lbConfig(""), 0o644); err != nil {
 		return "", err
 	}
 	path := filepath.Join(rc.runsDir, "compose.override.yaml")
@@ -78,8 +100,10 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 		sb.WriteString("    internal: true\n")
 	}
 	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
+	sb.WriteString(sandbox.IPAMBlock("    ", rc.subnets["default"]))
 	sb.WriteString("  " + sandbox.ComposeIngressService + ":\n")
 	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
+	sb.WriteString(sandbox.IPAMBlock("    ", rc.subnets[sandbox.ComposeIngressService]))
 	sb.WriteString("services:\n")
 	sb.WriteString("  " + rc.target.Entry + ":\n")
 	sb.WriteString("    ports: !reset []\n")
@@ -143,6 +167,7 @@ func (rc *runCtx) writeSingleOverride() (string, error) {
 	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
 		InvestigationID: rc.invID, Entry: rc.target.Entry, Port: rc.target.Port,
 		Services: svcs, AllowEgress: rc.target.AllowEgress, IngressImage: rlLBImage,
+		Subnets: rc.subnets,
 	})
 	if err != nil {
 		return "", err
@@ -278,4 +303,47 @@ func ensureLBImage(ctx context.Context) error {
 	defer cancel()
 	return runCmd(bctx, "docker", []string{"build", "-q", "-t", rlLBImage, "--label", "redline.managed=true",
 		"-f", filepath.Join(dst, "Dockerfile"), tmp}, nil, 0)
+}
+
+// networkNames lists every network the overrides define for this fleet.
+func (rc *runCtx) networkNames() []string {
+	n := []string{"default", sandbox.ComposeIngressService}
+	for _, d := range rc.target.Dependencies {
+		if d != "" {
+			n = append(n, "rl-dep-"+d)
+		}
+	}
+	return n
+}
+
+// allocSubnets gives every Redline network of this investigation an explicit
+// /24 outside Docker's default pools (sandbox.AllocSubnets). salt changes the
+// probe start after a collision.
+func (rc *runCtx) allocSubnets(ctx context.Context, salt int) error {
+	used, err := sandbox.UsedSubnets(ctx)
+	if err != nil {
+		return fmt.Errorf("list docker subnets: %w", err)
+	}
+	m, err := sandbox.AllocSubnets(fmt.Sprintf("%s#%d", rc.invID, salt), rc.networkNames(), used)
+	if err != nil {
+		return err
+	}
+	rc.subnets = m
+	return nil
+}
+
+// writeOverrides (re)writes the fleet or single override and the toxiproxy
+// override with the current subnets and host ports.
+func (rc *runCtx) writeOverrides() error {
+	var err error
+	if rc.fleetMode() {
+		rc.composeOverride, err = rc.writeFleetOverride()
+	} else {
+		rc.composeOverride, err = rc.writeSingleOverride()
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = rc.writeToxiproxyOverride()
+	return err
 }

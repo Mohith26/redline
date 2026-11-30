@@ -6,17 +6,23 @@
 //
 // Design notes
 //
-//   - Each orch.State gets a StepFn closure that mutates a shared *runCtx.
-//   - BUILD/FLEET_UP shell out to `docker compose` (verified present as
-//     "Docker Compose version v5.1.3"). Compose containers are labeled with
-//     redline.investigation=<id> via a generated compose override file so the
-//     reaper picks them up.
-//   - BASELINE launches rl-load as a child process from this binary's own
-//     cmd/rl-load; we locate it next to the redline binary or on $PATH.
-//   - SUSPECT uses the cassette provider first; if there's no cassette entry,
-//     emits a deterministic hypothesis derived from intake knobs so the demo
-//     never fails to produce a finding. The report labels which path was used.
-//   - FIX applies bench/targets/<name>/fix.patch via internal/fixer.
+//   - Each orch.State gets a StepFn closure that mutates a shared *runCtx;
+//     resume.go persists the engine state after every step so --resume can
+//     continue after a crash (Section 10).
+//   - BUILD copies the target into runs/<inv>/worktree without any private
+//     file (internal/intake private filter: answer key, calibration notes,
+//     reference fix, .redline-private), then builds it with docker compose
+//     plus a generated override: internal project network (no outbound
+//     internet unless target.yaml opts in), investigation labels, and an
+//     rl-lb ingress on 127.0.0.1 as the only published port (fleet.go).
+//   - BASELINE and TEST run rl-load (found next to this binary or on $PATH)
+//     with the Section 8.1 protocol; hypotheses come from the agents, the
+//     search methods, or the generic extractor, never from the target name.
+//   - FIX asks the Fixer agent for a patch, applies it to the worktree, and
+//     rebuilds; VERIFY re-runs and re-traces on the fixed fleet.
+//   - --budget runs=N,tokens=M is recorded on the investigation and reported
+//     in runs/<inv>/budget.json; URL targets take the traffic-only path in
+//     urlmode.go (Section 6.5).
 //   - On exit (success OR failure) we Reap every Docker resource labeled with
 //     this investigation id.
 package main
@@ -89,13 +95,19 @@ func cmdRunImpl(args []string) error {
 	// uses the full agent role split; "random" and "sweep" skip agents.
 	methodFlag := fs.String("method", "team", "search method: random | sweep | single_agent | team | extractor")
 	budgetRuns := fs.Int("budget-runs", 30, "experiment run budget for TEST (Section 14.3 default 30)")
-	budgetAlias := fs.Int("budget", 0, "alias of --budget-runs")
+	budgetFlag := fs.String("budget", "", "budget: N (runs) or runs=N,tokens=M; overrides --budget-runs/--budget-tokens for the keys it names")
 	budgetTokens := fs.Int("budget-tokens", 400000, "LLM token budget for agent roles (Section 11.2); 0 = no cap")
 	deadline := fs.Duration("deadline", 100*time.Minute, "hard wall-clock limit for the whole investigation")
 	modelFlag := fs.String("model", "qwen2.5:7b", "local model for agent roles")
 	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
 	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
 	resumeInv := fs.String("resume", "", "resume investigation <inv-id> under --runs-dir after a crash or kill")
+	ownToken := fs.String("ownership-token", "", "URL mode (Section 6.5): the challenge token published at the target")
+	maxRPS := fs.Float64("max-rps", 0, "URL mode: raise the 50 RPS cap (up to 500, needs --i-own-this)")
+	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
+	urlRate := fs.Float64("rate", 0, "URL mode: baseline RPS (default a quarter of the cap)")
+	urlSLO := fs.Int("slo-ms", 500, "URL mode: SLO for goodput")
+	codeAccessFlag := fs.String("code-access", "full", "what agents may read: full (source excerpts) or topology (ServiceMap and knob facts only; study S2)")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
@@ -103,18 +115,70 @@ func cmdRunImpl(args []string) error {
 	if targetRef == "" {
 		return errors.New("usage: redline run <target> [--profile fast] [--llm cassette]")
 	}
-	if strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://") {
-		// Section 6.5 URL mode (traffic only, ownership proof, hard caps) has
-		// its safety primitives in internal/safety but is not wired into the
-		// investigation pipeline. Refuse rather than half-work.
-		return errors.New("URL mode is not available in redline run yet: only local repos with compose.yaml or Dockerfile are investigated (Section 6.5 traffic-only mode is not wired)")
+	switch *codeAccessFlag {
+	case "full", "topology":
+	default:
+		return fmt.Errorf("--code-access must be full or topology, got %q", *codeAccessFlag)
 	}
+	bud, err := parseBudget(*budgetFlag, budgetSpec{Runs: *budgetRuns, Tokens: *budgetTokens})
+	if err != nil {
+		return err
+	}
+	_, isGitHub := intake.ParseGitHubURL(targetRef)
+	if !isGitHub && (strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://")) {
+		// Section 6.5 URL mode: traffic only, ownership proof, hard caps.
+		uctx, ustop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer ustop()
+		th, src := judge.DefaultThresholds(), "built-in defaults"
+		if p := judge.FindConfig("."); p != "" {
+			if th, err = judge.LoadThresholds(p); err != nil {
+				return err
+			}
+			src = p
+		}
+		fmt.Printf("redline: judge thresholds from %s\n", src)
+		budgetSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "budget" || f.Name == "budget-runs" {
+				budgetSet = true
+			}
+		})
+		runs := 0
+		if budgetSet {
+			runs = bud.Runs
+		}
+		_, err := runURLMode(uctx, targetRef, urlModeOpts{
+			RunsDir: *runsDir, OwnershipToken: *ownToken, MaxRPS: *maxRPS, IOwnThis: *iOwnThis,
+			BaselineRPS: *urlRate, SLOMS: *urlSLO, Runs: runs, Thresholds: th, RLLoadGuard: true,
+		})
+		return err
+	}
+	if *ownToken != "" || *maxRPS != 0 || *iOwnThis {
+		return errURLModeFlags
+	}
+	// Section 6.1 intake: GitHub repo URL (cloned read-only), image
+	// reference, compose file path, or local directory.
+	src, err := intake.Materialize(context.Background(), targetRef, filepath.Join(*runsDir, ".sources"))
+	if err != nil {
+		return err
+	}
+	if src.Kind != "local" {
+		fmt.Printf("redline: intake %s %s -> %s", src.Kind, src.Ref, src.Dir)
+		if src.Commit != "" {
+			fmt.Printf(" (commit %s)", src.Commit)
+		}
+		if src.Note != "" {
+			fmt.Printf("; %s", src.Note)
+		}
+		fmt.Println()
+	}
+	targetRef = src.Dir
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var rc *runCtx
-	var err error
+
 	if *resumeInv != "" {
 		rc, err = openForResume(targetRef, *runsDir, *resumeInv)
 		if err != nil {
@@ -128,11 +192,10 @@ func cmdRunImpl(args []string) error {
 		}
 		rc.seed = *seedFlag
 		rc.method = *methodFlag
-		rc.runBudget = *budgetRuns
-		if *budgetAlias > 0 {
-			rc.runBudget = *budgetAlias
-		}
-		rc.tokenBudget = *budgetTokens
+		rc.runBudget = bud.Runs
+		rc.tokenBudget = bud.Tokens
+		rc.codeAccess = *codeAccessFlag
+		setCodeAccess(rc.codeAccess)
 		rc.exportScenarios = *exportScen
 		rc.detectOnly = *detectOnly
 		if *replicasFlag > 0 {
@@ -163,6 +226,16 @@ func cmdRunImpl(args []string) error {
 		}
 	}
 	defer rc.close()
+	if *resumeInv == "" {
+		if err := rc.recordBudget(ctx); err != nil {
+			return fmt.Errorf("record budget: %w", err)
+		}
+	}
+	tokCap := "no cap"
+	if rc.tokenBudget > 0 {
+		tokCap = strconv.Itoa(rc.tokenBudget)
+	}
+	fmt.Printf("redline: budget runs=%d tokens=%s\n", rc.runBudget, tokCap)
 	if p := judge.FindConfig("."); p != "" {
 		th, err := judge.LoadThresholds(p)
 		if err != nil {
@@ -198,11 +271,18 @@ func cmdRunImpl(args []string) error {
 
 	final, err := o.RunToDone(runCtx, rc.invID, 32)
 	fmt.Printf("redline: final state=%s\n", final)
+	rc.reportBudget(string(final))
 	if err != nil {
 		return err
 	}
 	if final != orch.StateDone {
 		return fmt.Errorf("investigation ended in state %s", final)
+	}
+	if err := rc.enrichScenarios(); err != nil {
+		return fmt.Errorf("export scenarios: %w", err)
+	}
+	if rc.exportScenarios != "" && rc.finding != nil {
+		fmt.Printf("redline: scenarios for redline check at %s\n", rc.exportScenarios)
 	}
 	fmt.Printf("redline: finding at %s\n", rc.findingPath)
 	fmt.Printf("redline: replay bundle at %s\n", rc.replayPath)
@@ -284,10 +364,12 @@ type runCtx struct {
 	startedAt       time.Time
 	firstConfirmRun int
 	hostPorts       [2]int
+	subnets         map[string]string // network -> explicit /24 (sandbox.AllocSubnets)
 	exportScenarios string
 	resumes         int
 	tokenBudget     int
-	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
+	detectOnly      bool   // entry (or rl-lb data) port, rl-lb control port
+	codeAccess      string // full | topology (--code-access)
 
 	// TRACE output.
 	edgeMinLoad     float64
@@ -319,13 +401,13 @@ func newRunCtx(ctx context.Context, targetRef, profile, llmMode, cassettePath, r
 	if err != nil {
 		return nil, err
 	}
-	ty, err := readTargetYAML(filepath.Join(absTarget, "target.yaml"))
-	if err != nil {
-		return nil, fmt.Errorf("reading target.yaml: %w", err)
-	}
 	invID := newInvID()
 	invRuns := filepath.Join(runsDir, invID)
 	if err := os.MkdirAll(invRuns, 0o755); err != nil {
+		return nil, err
+	}
+	ty, err := loadTargetConfig(absTarget, invRuns)
+	if err != nil {
 		return nil, err
 	}
 	dbPath := filepath.Join(invRuns, "state.db")
@@ -373,11 +455,7 @@ func (rc *runCtx) close() { _ = rc.store.Close() }
 func (rc *runCtx) cleanup(ctx context.Context) {
 	// compose down first - gives compose a chance to remove its volumes cleanly.
 	if rc.composeFile != "" {
-		args := []string{"compose", "-f", rc.composeFile, "--project-name", rc.projectName}
-		if rc.composeOverride != "" {
-			args = []string{"compose", "-f", rc.composeFile, "-f", rc.composeOverride, "--project-name", rc.projectName}
-		}
-		args = append(args, "down", "-v", "--remove-orphans")
+		args := rc.composeArgs("down", "-v", "--remove-orphans")
 		cmd := exec.CommandContext(ctx, "docker", args...)
 		_ = cmd.Run() // best effort
 	}
@@ -445,6 +523,9 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	}
 	rc.worktree = wt
 	rc.composeFile = filepath.Join(wt, "compose.yaml")
+	if err := ensureWorktreeCompose(wt, rc.target); err != nil {
+		return err
+	}
 	// Rewrite hard-coded host port bindings so multiple investigations (one
 	// per worktree) can run concurrently without conflicting on host 8080.
 	// Container ports stay the same; only the host side becomes ephemeral.
@@ -463,6 +544,11 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	if err := ensureLBImage(ctx); err != nil {
 		return fmt.Errorf("rl-lb image: %w", err)
 	}
+	if len(rc.subnets) == 0 {
+		if err := rc.allocSubnets(ctx, 0); err != nil {
+			return fmt.Errorf("allocate subnets: %w", err)
+		}
+	}
 	if rc.fleetMode() {
 		override, err = rc.writeFleetOverride()
 	} else {
@@ -472,6 +558,17 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 		return fmt.Errorf("compose override: %w", err)
 	}
 	rc.composeOverride = override
+	// Section 7.2: toxiproxy in front of every dependency edge (L5-L7).
+	if tox, missing, err := rc.writeToxiproxyOverride(); err != nil {
+		return fmt.Errorf("toxiproxy override: %w", err)
+	} else {
+		if tox != "" {
+			fmt.Printf("[BUILD] toxiproxy fronts dependencies (%s)\n", tox)
+		}
+		for _, m := range missing {
+			fmt.Printf("[BUILD] dependency %s stays direct: no listening port found in the compose file\n", m)
+		}
+	}
 
 	args := rc.composeArgs("build")
 	if err := runCmd(ctx, "docker", args, nil, 15*time.Minute); err != nil {
@@ -480,12 +577,21 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	return nil
 }
 
-// isAnswerKey reports whether a path is a bench answer key or calibration
-// note. Such files are never copied into the worktree and never shown to
-// agents (spec 14.1: agents see the service code, never the answer key).
+// isAnswerKey reports whether a path is a bench answer key, calibration
+// note, or other default-private file (internal/intake.IsPrivateName), or
+// build junk. Such files are never copied into the worktree and never shown
+// to agents (spec 14.1: agents see the service code, never the answer key).
+// Per-target extra private paths come from .redline-private; see
+// isPrivateIn.
 func isAnswerKey(p string) bool {
 	b := strings.ToLower(filepath.Base(p))
-	return b == "truth"+".yaml" || b == "truth"+".yml" || b == "calibration.md" || b == "__pycache__" || strings.HasSuffix(b, ".pyc")
+	return intake.IsPrivateName(p) || b == "__pycache__" || strings.HasSuffix(b, ".pyc")
+}
+
+// isPrivateIn reports whether rel (relative to root) must stay out of the
+// worktree, the extractor, and every agent prompt.
+func isPrivateIn(f *intake.PrivateFilter, rel string) bool {
+	return isAnswerKey(rel) || f.IsPrivate(rel)
 }
 
 // copyDir recursively copies src to dst. Symlinks are copied as regular files
@@ -495,6 +601,7 @@ func copyDir(src, dst string) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
+	priv := intake.LoadPrivate(src)
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -506,7 +613,7 @@ func copyDir(src, dst string) error {
 		if rel == "." {
 			return nil
 		}
-		if isAnswerKey(rel) {
+		if isPrivateIn(priv, rel) {
 			// The answer key and calibration notes never enter the
 			// investigation's worktree, so nothing downstream can read them.
 			if info.IsDir() {
@@ -516,7 +623,9 @@ func copyDir(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 		if info.IsDir() {
-			return os.MkdirAll(target, info.Mode().Perm())
+			// Owner-writable even when the source is a read-only clone, so
+			// FIX can patch the worktree.
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			// Resolve and copy the underlying file instead of the link.
@@ -532,7 +641,7 @@ func copyDir(src, dst string) error {
 				return err
 			}
 			defer in.Close()
-			out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+			out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm()|0o200)
 			if err != nil {
 				return err
 			}
@@ -547,7 +656,7 @@ func copyDir(src, dst string) error {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+		out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm()|0o200)
 		if err != nil {
 			return err
 		}
@@ -559,11 +668,40 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// composeArgs builds `docker compose -f <file> [-f override] --project-name <p> <subcmd...>`.
+// composeArgs builds `docker compose -f <file> [-f overrides...] --project-name <p> <subcmd...>`.
+//
+// A plain "build" first refreshes the content-addressed image cache
+// (imagecache.go) and builds only services whose image tag is missing; when
+// every image is cached it runs `config --quiet` instead (a no-op check), so
+// BUILD and the FIX rebuild never rebuild unchanged code and never tag new
+// code with an old hash.
 func (rc *runCtx) composeArgs(subcmd ...string) []string {
+	if len(subcmd) == 1 && subcmd[0] == "build" && rc.composeOverride != "" && rc.runsDir != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		toBuild, err := rc.prepareImageCache(ctx)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "redline: image cache disabled: %v\n", err)
+			os.Remove(rc.imageOverridePath())
+		} else if fileExists(rc.imageOverridePath()) {
+			if len(toBuild) == 0 {
+				fmt.Println("[BUILD] every service image is cached by content hash; nothing to build")
+				subcmd = []string{"config", "--quiet"}
+			} else {
+				fmt.Printf("[BUILD] building %s (other images cached by content hash)\n", strings.Join(toBuild, ", "))
+				subcmd = append([]string{"build"}, toBuild...)
+			}
+		}
+	}
 	args := []string{"compose", "-f", rc.composeFile}
 	if rc.composeOverride != "" {
 		args = append(args, "-f", rc.composeOverride)
+		if rc.runsDir != "" && fileExists(rc.toxiOverridePath()) {
+			args = append(args, "-f", rc.toxiOverridePath())
+		}
+		if rc.runsDir != "" && fileExists(rc.imageOverridePath()) {
+			args = append(args, "-f", rc.imageOverridePath())
+		}
 	}
 	args = append(args, "--project-name", rc.projectName)
 	return append(args, subcmd...)
@@ -573,8 +711,25 @@ func (rc *runCtx) composeArgs(subcmd ...string) []string {
 
 func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 	fmt.Println("[FLEET_UP] docker compose up -d")
-	if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), nil, 5*time.Minute); err != nil {
-		return fmt.Errorf("docker compose up: %w", err)
+	// Every Redline network has an explicit /24 outside Docker's default
+	// pools; a concurrent investigation can still take the same /24 between
+	// allocation and creation, so reallocate and retry on a subnet error.
+	for attempt := 1; ; attempt++ {
+		out, err := runCmdCombined(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), 5*time.Minute)
+		if err == nil {
+			break
+		}
+		if !sandbox.IsSubnetError(out+err.Error()) || attempt >= 4 {
+			return fmt.Errorf("docker compose up: %w: %s", err, tailStr(out, 800))
+		}
+		fmt.Printf("[FLEET_UP] subnet collision (%s); reallocating (attempt %d)\n", strings.TrimSpace(tailStr(out, 160)), attempt+1)
+		_ = runCmd(ctx, "docker", rc.composeArgs("down", "--remove-orphans"), nil, 2*time.Minute)
+		if err := rc.allocSubnets(ctx, attempt); err != nil {
+			return err
+		}
+		if err := rc.writeOverrides(); err != nil {
+			return err
+		}
 	}
 	// Discover the entry host port.
 	port, err := rc.discoverEntryPort(ctx)
@@ -677,7 +832,13 @@ func (rc *runCtx) discoverFleet(ctx context.Context) (map[string][]*sandbox.Cont
 
 func (rc *runCtx) stepMap(ctx context.Context) error {
 	fmt.Println("[MAP] intake.Draft on target source")
-	sm, err := intake.Draft(rc.targetDir)
+	// The extractor reads the investigation's worktree when it exists: it is
+	// the copy with every private file already removed.
+	src := rc.targetDir
+	if rc.worktree != "" && fileExists(filepath.Join(rc.worktree, "compose.yaml")) {
+		src = rc.worktree
+	}
+	sm, err := intake.Draft(src)
 	if err != nil {
 		return fmt.Errorf("intake.Draft: %w", err)
 	}
@@ -716,6 +877,7 @@ func suspectFilesFromMap(sm types.ServiceMap) []string {
 // name; we scan everything we can see.
 func suspectFilesFallbackScan(targetDir string) []string {
 	var out []string
+	priv := intake.LoadPrivate(targetDir)
 	roots := []string{filepath.Join(targetDir, "src"), targetDir}
 	for _, root := range roots {
 		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
@@ -730,7 +892,7 @@ func suspectFilesFallbackScan(targetDir string) []string {
 				return nil
 			}
 			rel, err := filepath.Rel(targetDir, p)
-			if err != nil {
+			if err != nil || isPrivateIn(priv, rel) {
 				return nil
 			}
 			ext := filepath.Ext(rel)
@@ -951,7 +1113,7 @@ func isBoolFlagName(a string) bool {
 	}
 	trim := strings.TrimLeft(a, "-")
 	switch trim {
-	case "keep-containers":
+	case "keep-containers", "i-own-this":
 		return true
 	}
 	return false
@@ -1000,7 +1162,7 @@ var _ = gzip.NewWriter
 // readLine returns the contents of line `n` (1-indexed) of path. Used by the
 // Hypothesis citation validator inside agents.Runner.
 func readLine(path string, n int) (string, error) {
-	if isAnswerKey(path) {
+	if isAnswerKey(path) || intake.IsPrivatePath(path) {
 		return "", fmt.Errorf("%s is not readable by agents", filepath.Base(path))
 	}
 	data, err := os.ReadFile(path)
@@ -1053,8 +1215,9 @@ func ephemeralizeHostPorts(composePath string) error {
 // a single string with "// path\n<contents>\n" per file.
 func fileExcerpts(root string, rel []string) (string, error) {
 	var sb strings.Builder
+	priv := intake.LoadPrivate(root)
 	for _, r := range rel {
-		if isAnswerKey(r) {
+		if isPrivateIn(priv, r) || intake.IsPrivatePath(filepath.Join(root, r)) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(root, r))
@@ -1066,4 +1229,57 @@ func fileExcerpts(root string, rel []string) (string, error) {
 		sb.WriteString("\n")
 	}
 	return sb.String(), nil
+}
+
+// loadTargetConfig reads the target's config (Section 6.2 order):
+// target.yaml, then .redline/target.yaml, else a draft from the compose file
+// or Dockerfile, written to <invRuns>/target.draft.yaml and printed.
+func loadTargetConfig(absTarget, invRuns string) (targetYAML, error) {
+	for _, p := range []string{filepath.Join(absTarget, "target.yaml"), filepath.Join(absTarget, ".redline", "target.yaml")} {
+		if fileExists(p) {
+			ty, err := readTargetYAML(p)
+			if err != nil {
+				return ty, fmt.Errorf("reading %s: %w", p, err)
+			}
+			return ty, nil
+		}
+	}
+	draft, err := intake.DraftTargetYAML(absTarget)
+	if err != nil {
+		return targetYAML{}, fmt.Errorf("no target.yaml in %s: %w", absTarget, err)
+	}
+	p := filepath.Join(invRuns, "target.draft.yaml")
+	if err := os.WriteFile(p, []byte(draft), 0o644); err != nil {
+		return targetYAML{}, err
+	}
+	fmt.Printf("redline: no target.yaml; drafted %s from the compose file or Dockerfile (add .redline/target.yaml to control it)\n", p)
+	return readTargetYAML(p)
+}
+
+// ensureWorktreeCompose makes the worktree have compose.yaml: other compose
+// file names are copied to it, and a Dockerfile-only target gets a
+// one-service compose file for its entry.
+func ensureWorktreeCompose(wt string, ty targetYAML) error {
+	if fileExists(filepath.Join(wt, "compose.yaml")) {
+		return nil
+	}
+	for _, n := range []string{"compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if b, err := os.ReadFile(filepath.Join(wt, n)); err == nil {
+			return os.WriteFile(filepath.Join(wt, "compose.yaml"), b, 0o644)
+		}
+	}
+	if fileExists(filepath.Join(wt, "Dockerfile")) {
+		c := fmt.Sprintf("services:\n  %s:\n    build: .\n    ports: [\"%d\"]\n", ty.Entry, ty.Port)
+		return os.WriteFile(filepath.Join(wt, "compose.yaml"), []byte(c), 0o644)
+	}
+	return fmt.Errorf("worktree %s has no compose file or Dockerfile", wt)
+}
+
+// runCmdCombined runs a command with a timeout and returns stdout+stderr.
+func runCmdCombined(ctx context.Context, name string, args []string, timeout time.Duration) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
+	os.Stdout.Write(out)
+	return string(out), err
 }

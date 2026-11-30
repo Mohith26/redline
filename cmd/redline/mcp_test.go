@@ -171,7 +171,7 @@ func TestMCPServerStdio(t *testing.T) {
 	os.MkdirAll(tgt, 0o755)
 	os.WriteFile(filepath.Join(tgt, "target.yaml"), []byte("name: mcpbad\nentry: edge\nport: 8080\ntraffic:\n  baseline_rps: 10\n  slo_ms: 500\n"), 0o644)
 	os.WriteFile(filepath.Join(tgt, "compose.yaml"), []byte("services:\n  edge:\n    image: redline-does-not-exist-mcptest:none\n    pull_policy: never\n"), 0o644)
-	sr, isErr, text := c.tool("redline_start", map[string]any{"target": tgt, "profile": "fast"})
+	sr, isErr, text := c.tool("redline_start", map[string]any{"target": tgt, "profile": "fast", "budget": map[string]any{"runs": 3, "tokens": 5000}})
 	if isErr {
 		t.Fatalf("start: %s", text)
 	}
@@ -190,6 +190,11 @@ func TestMCPServerStdio(t *testing.T) {
 				t.Fatalf("expected the unbootable target to fail, got %s", text)
 			}
 			t.Logf("started run %s ended in %v", id, st["state"])
+			// The MCP budget reached `redline run --budget` and was recorded.
+			b, err := os.ReadFile(filepath.Join(runs, id, "budget.json"))
+			if err != nil || !strings.Contains(string(b), `"runs": 3`) || !strings.Contains(string(b), `"tokens": 5000`) {
+				t.Fatalf("budget not passed through: %s %v", b, err)
+			}
 			break
 		}
 		if time.Now().After(deadline) {

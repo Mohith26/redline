@@ -107,7 +107,12 @@ func (c *Cassette) save() error {
 	sort.Strings(keys)
 	list := make([]cassetteEntry, 0, len(keys))
 	for _, k := range keys {
-		list = append(list, c.entries[k])
+		// Constraint 5: redact secret-like text on every cassette write. The
+		// key was computed from the unredacted request, so replay still
+		// matches.
+		e := c.entries[k]
+		e.System, e.User, e.Response.Text = Redact(e.System), Redact(e.User), Redact(e.Response.Text)
+		list = append(list, e)
 	}
 	b, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
