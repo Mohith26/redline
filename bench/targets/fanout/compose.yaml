@@ -1,0 +1,11 @@
+services:
+  aggr:
+    build: {context: ., dockerfile: Dockerfile, args: {SVC: aggr}}
+    labels: {redline.managed: "true"}
+    environment: {PORT: "8080", SHARD_URL: "http://shard:8081"}
+    ports: ["8080:8080"]
+    depends_on: [shard]
+  shard:
+    build: {context: ., dockerfile: Dockerfile, args: {SVC: shard}}
+    labels: {redline.managed: "true"}
+    environment: {PORT: "8081"}
