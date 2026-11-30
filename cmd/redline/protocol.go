@@ -461,7 +461,7 @@ func skipReason(l levers.Lever, env *levers.Env) string {
 // leverEnv builds the levers.Env for the current fleet, including the rl-lb
 // control URL in fleet mode.
 func (rc *runCtx) leverEnv(ctx context.Context, fleet map[string][]*sandboxContainer) *levers.Env {
-	env := &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds}
+	env := &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds, Toxiproxy: rc.toxiproxyURL(ctx)}
 	if rc.fleetMode() {
 		if out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "rl-lb", "9090"), 15*time.Second); err == nil {
 			if line := strings.TrimSpace(strings.Split(strings.TrimSpace(out), "\n")[0]); line != "" {
@@ -472,6 +472,7 @@ func (rc *runCtx) leverEnv(ctx context.Context, fleet map[string][]*sandboxConta
 	// rl-lb and the ingress are infrastructure, not target services levers
 	// may act on.
 	delete(env.Fleet, "rl-lb")
+	delete(env.Fleet, toxiproxyService)
 	delete(env.Fleet, sandbox.ComposeIngressService)
 	return env
 }

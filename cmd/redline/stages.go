@@ -35,7 +35,12 @@ type modelCall struct {
 	Dropped    string `json:"dropped,omitempty"`
 	SchemaOK   bool   `json:"schema_ok"`
 	CitationOK bool   `json:"citation_ok"`
-	Raw        string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
+	// CitationExact: every quote was within 3 lines of its cited line as
+	// emitted; CitationRepaired: how many line numbers were corrected to the
+	// unique line holding the quote (CitationOK then means valid after repair).
+	CitationExact    bool   `json:"citation_exact"`
+	CitationRepaired int    `json:"citation_repaired,omitempty"`
+	Raw              string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
 }
 
 // putArtifactAt is putArtifact for documents other code reads by path.
@@ -126,6 +131,7 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 		// Section 12.1 M2: one call plays every suspect class at once.
 		rc.callSuspects(ctx, []agents.Role{agents.RoleSuspectAll}, "single_agent")
 	case "team":
+		rc.cartographer(ctx)
 		rc.callSuspects(ctx, agents.SuspectRoles, "team")
 	}
 	for i := range rc.candidates {
@@ -204,7 +210,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 	} else {
 		excerpts, shown = numberedExcerpts(in.TargetDir, suspectFilesFromMap(in.ServiceMap), excerptBudget())
 	}
-	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader}
+	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true}
 	smBytes, _ := json.Marshal(in.ServiceMap)
 	var cands []candidate
 	var calls []modelCall
@@ -214,7 +220,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 			"FileExcerpts": excerpts,
 			"FleetFacts":   in.Facts,
 		})
-		mc := modelCall{Role: string(role), SchemaOK: true, CitationOK: true}
+		mc := modelCall{Role: string(role), SchemaOK: true, CitationOK: true, CitationExact: runner.LastExact, CitationRepaired: runner.LastRepaired}
 		if err != nil {
 			mc.Error = err.Error()
 			switch {
@@ -368,6 +374,27 @@ func (rc *runCtx) stepPlan(ctx context.Context) error {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Hyp.Prior > out[j].Hyp.Prior })
 	rc.candidates = out
+	// LLM ranking by expected information per run (Section 11.1.3), only
+	// after the deterministic dedupe and only when there is a choice to make.
+	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode != "none" && len(out) > 1 {
+		if p, err := rc.llmProvider(); err == nil {
+			var pc []agents.PlanCandidate
+			byID := map[string]candidate{}
+			for _, c := range out {
+				pc = append(pc, agents.PlanCandidate{ID: c.Hyp.ID, Class: c.Hyp.Class, Mechanism: c.Hyp.Mechanism, Env: c.Hyp.Env, Trigger: c.Hyp.Trigger, Prior: c.Hyp.Prior})
+				byID[c.Hyp.ID] = c
+			}
+			order, _, err := agents.RankCandidates(withRole(ctx, "planner"), p, rc.model, pc, rc.budgetLeft())
+			rc.modelLog = append(rc.modelLog, modelCall{Role: "planner", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+			var ranked []candidate
+			for _, id := range order {
+				ranked = append(ranked, byID[id])
+			}
+			rc.candidates = ranked
+			fmt.Printf("[PLAN] LLM order: %s\n", strings.Join(order, ", "))
+		}
+	}
+	out = rc.candidates
 	fmt.Printf("[PLAN] %d candidates after dedupe; run budget %d\n", len(out), rc.runBudget)
 	return rc.putArtifact(ctx, "plan.json", map[string]any{"method": rc.method, "run_budget": rc.runBudget, "candidates": out})
 }
@@ -468,13 +495,17 @@ func (rc *runCtx) leverRecord() map[string]any {
 func (rc *runCtx) stepReport(ctx context.Context) error {
 	fmt.Println("[REPORT] writing summary, finding, repro and replay bundle")
 	sum := rc.summary()
-	calls, tot := rc.llmLedger()
-	_ = rc.putArtifact(ctx, "llm_calls.json", map[string]any{"investigation_id": rc.invID, "totals": tot, "calls": calls})
 	if rc.finding != nil {
 		if err := rc.writeFinding(ctx, sum); err != nil {
 			fmt.Fprintf(os.Stderr, "[REPORT] finding: %v\n", err)
 		}
 	}
+	// Ledgers after the Analyst and Reporter calls.
+	calls, tot := rc.llmLedger()
+	_ = rc.putArtifact(ctx, "llm_calls.json", map[string]any{"investigation_id": rc.invID, "totals": tot, "calls": calls})
+	sum["llm_totals"], sum["model_calls"] = tot, rc.modelLog
+	sum["llm_calls"], sum["llm_tokens"], sum["llm_errors"] = rc.llmCalls, rc.llmTokens, rc.llmErrors
+	_ = rc.putArtifact(ctx, "model_calls.json", rc.modelLog)
 	if rc.finding != nil && rc.exportScenarios != "" {
 		if err := rc.writeScenarios(rc.exportScenarios); err != nil {
 			fmt.Fprintf(os.Stderr, "[REPORT] export scenarios: %v\n", err)
@@ -607,6 +638,33 @@ func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
 		"hypothesis_source":    o.Candidate.Source,
 		"mechanism_paragraph":  h.Mechanism,
 		"method":               rc.method,
+	}
+	// Analyst and Reporter (Section 11.1.5, 11.1.7) for agent findings: the
+	// Analyst's paragraph replaces the hypothesis text only if it adds no
+	// number absent from its inputs; the Reporter writes number-free intro
+	// prose. Failures are recorded, never hidden.
+	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode != "none" {
+		if p, err := rc.llmProvider(); err == nil {
+			hb, _ := json.Marshal(h)
+			vb, _ := json.Marshal(map[string]any{"status": o.Status, "verdict": rc.confirmedClass(), "signals": o.Signals, "control_stable": o.ControlStable, "control_runs": o.ControlRuns})
+			ser := ""
+			if best != nil {
+				ser = fmt.Sprintf("baseline goodput %.3f; min goodput in trigger %.3f; goodput at end of recovery %.3f; trigger %d s", best.Verdict.Metrics.G0, best.Verdict.Metrics.MinGTrigger, best.Verdict.Metrics.GRec, best.TriggerS)
+			}
+			para, _, err := agents.AnalystParagraph(withRole(ctx, "analyst"), p, rc.model, string(hb), string(vb), ser)
+			rc.modelLog = append(rc.modelLog, modelCall{Role: "analyst", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+			if err == nil {
+				finding["mechanism_paragraph"] = para
+				finding["mechanism_paragraph_source"] = "analyst." + rc.llmMode
+			} else {
+				finding["mechanism_paragraph_source"] = "hypothesis (analyst failed: " + err.Error() + ")"
+			}
+			intro, _, err := agents.ReporterProse(withRole(ctx, "reporter"), p, rc.model, headline, fmt.Sprint(finding["mechanism_paragraph"]))
+			rc.modelLog = append(rc.modelLog, modelCall{Role: "reporter", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+			if err == nil {
+				finding["intro"] = intro
+			}
+		}
 	}
 	rc.findingPath = filepath.Join(rc.runsDir, "finding-"+findingID+".json")
 	if err := writeJSON(rc.findingPath, finding); err != nil {
@@ -933,4 +991,58 @@ func (rc *runCtx) securityNotes() []agents.SecurityNote {
 		return notes[i].Line < notes[j].Line
 	})
 	return notes
+}
+
+// cartographer runs the Cartographer (Section 11.1.1) in team mode: knobs the
+// model finds beyond the deterministic extractor are merged into the
+// ServiceMap when their name is on the cited line; nothing is removed.
+func (rc *runCtx) cartographer(ctx context.Context) {
+	if codeAccess() == "topology" {
+		return
+	}
+	p, err := rc.llmProvider()
+	if err != nil {
+		return
+	}
+	ex, _ := numberedExcerpts(rc.targetDir, suspectFilesFromMap(rc.serviceMap), excerptBudget())
+	read := func(ctx context.Context, file string, line int) (string, error) {
+		return readLine(filepath.Join(rc.targetDir, file), line)
+	}
+	ks, _, err := agents.CartographerKnobs(withRole(ctx, "cartographer"), p, rc.model, rc.serviceMap, ex, read)
+	rc.modelLog = append(rc.modelLog, modelCall{Role: "cartographer", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+	if err != nil {
+		return
+	}
+	added := 0
+	for _, k := range ks {
+		ev := fmt.Sprintf("%s:%d", k.File, k.Line)
+		idx := -1
+		for i, s := range rc.serviceMap.Services {
+			if s.Name == k.Service {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			for i, s := range rc.serviceMap.Services {
+				if s.Name == rc.target.Entry {
+					idx = i
+				}
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		dup := false
+		for _, e := range rc.serviceMap.Services[idx].Knobs {
+			if e.Evidence == ev || e.Name == k.Name {
+				dup = true
+			}
+		}
+		if !dup {
+			rc.serviceMap.Services[idx].Knobs = append(rc.serviceMap.Services[idx].Knobs, types.Knob{Kind: k.Kind, Name: k.Name, Evidence: ev, Scope: "cartographer"})
+			added++
+		}
+	}
+	fmt.Printf("[SUSPECT] cartographer added %d knob(s)\n", added)
+	_ = rc.putArtifact(ctx, "servicemap.json", rc.serviceMap)
 }

@@ -56,3 +56,50 @@ func TestCitationBlankLineDoesNotMatch(t *testing.T) {
 		t.Fatalf("real quote within 3 lines rejected: %v", err)
 	}
 }
+
+func TestCitationMultilineAndElided(t *testing.T) {
+	lines := map[int]string{10: "async def session(sid):", 11: "    hit = sid in cache", 12: "    if not hit:", 13: "    const { rows } = await c.query('SELECT 1', [id]);"}
+	read := func(ctx context.Context, file string, line int) (string, error) { return lines[line], nil }
+	multi := []byte(`{"evidence":[{"file":"a.py","line":10,"quote":"async def session(sid):\n    hit = sid in cache\n    if not hit:"}]}`)
+	if err := validateCitations(context.Background(), multi, read); err != nil {
+		t.Fatalf("real multi-line quote rejected: %v", err)
+	}
+	fake := []byte(`{"evidence":[{"file":"a.py","line":10,"quote":"async def session(sid):\n    cache.clear()"}]}`)
+	if err := validateCitations(context.Background(), fake, read); err == nil {
+		t.Fatal("invented second line accepted")
+	}
+	elided := []byte(`{"evidence":[{"file":"a.js","line":13,"quote":"const { rows } = await c.query(...)"}]}`)
+	if err := validateCitations(context.Background(), elided, read); err != nil {
+		t.Fatalf("elided real line rejected: %v", err)
+	}
+	wrong := []byte(`{"evidence":[{"file":"a.js","line":13,"quote":"const { rows } = await pool.connect(...)"}]}`)
+	if err := validateCitations(context.Background(), wrong, read); err == nil {
+		t.Fatal("elided wrong line accepted")
+	}
+}
+
+func TestCitationRepair(t *testing.T) {
+	lines := map[int]string{1: "package main", 2: "", 3: "var jobs = make(chan struct{}, 1024)", 4: "func main() {}", 5: "var jobs2 = 1"}
+	read := func(ctx context.Context, file string, line int) (string, error) {
+		if l, ok := lines[line]; ok {
+			return l, nil
+		}
+		return "", errOutOfRange
+	}
+	raw := []byte(`{"evidence":[{"file":"a.go","line":40,"quote":"38| var jobs = make(chan struct{}, 1024)"}]}`)
+	raw = stripLinePrefixes(raw)
+	fixed, n := repairCitations(context.Background(), raw, read)
+	if n != 1 || validateCitations(context.Background(), fixed, read) != nil {
+		t.Fatalf("repair failed: n=%d %s", n, fixed)
+	}
+	fake := []byte(`{"evidence":[{"file":"a.go","line":40,"quote":"var jobs = make(chan int, 99999)"}]}`)
+	if _, n := repairCitations(context.Background(), fake, read); n != 0 {
+		t.Fatal("invented quote repaired")
+	}
+}
+
+var errOutOfRange = &rangeErr{}
+
+type rangeErr struct{}
+
+func (*rangeErr) Error() string { return "out of range" }

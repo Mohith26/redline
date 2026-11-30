@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -100,6 +101,14 @@ type Runner struct {
 	// FileReader returns the quoted text at file:line for citation validation.
 	// If nil, Call still returns the JSON but Hypothesis citation checks skip.
 	FileReader func(ctx context.Context, file string, line int) (string, error)
+	// RepairCitations relocates a citation whose quote is a real line of the
+	// cited file but whose line number is wrong (small models miscount): if
+	// the quote (at least 12 characters) matches exactly one line of that
+	// file, the line number is corrected. Repairs are counted in
+	// LastRepaired; the exact-citation outcome is in LastExact.
+	RepairCitations bool
+	LastRepaired    int
+	LastExact       bool
 }
 
 // Call executes one agent role end to end: build prompt, call model, validate
@@ -126,7 +135,10 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	// constrain tokens to a valid JSON object. Providers that don't honor
 	// JSONSchema (frontier / cassette) ignore it.
 	schemaRaw, _ := schemas.Raw(schemaKind)
-	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: schemaRaw}
+	// MaxTokens bounds a runaway structured generation (a local model can
+	// loop inside a JSON string until the context fills); a hypothesis is
+	// 300-700 tokens.
+	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: schemaRaw, MaxTokens: 1200}
 	resp, err := r.Provider.Generate(ctx, req)
 	if err != nil {
 		return nil, err
@@ -146,12 +158,118 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	}
 
 	// Citation validation for Hypothesis outputs.
+	r.LastRepaired, r.LastExact = 0, false
 	if schemaKind == schemas.KindHypothesis && r.FileReader != nil {
-		if err := validateCitations(ctx, raw, r.FileReader); err != nil {
+		raw = stripLinePrefixes(raw)
+		err := validateCitations(ctx, raw, r.FileReader)
+		r.LastExact = err == nil
+		if err != nil && r.RepairCitations {
+			if fixed, n := repairCitations(ctx, raw, r.FileReader); n > 0 {
+				if err2 := validateCitations(ctx, fixed, r.FileReader); err2 == nil {
+					r.LastRepaired = n
+					return fixed, nil
+				}
+			}
+		}
+		if err != nil {
 			return raw, fmt.Errorf("agents: citation check: %w", err)
 		}
 	}
 	return raw, nil
+}
+
+var linePrefixRE = regexp.MustCompile(`(?m)^\s*\d+\|\s?`)
+
+// stripLinePrefixes removes the "  45| " numbering a model copied from the
+// numbered excerpts into a quote.
+func stripLinePrefixes(raw []byte) []byte {
+	var h map[string]any
+	if json.Unmarshal(raw, &h) != nil {
+		return raw
+	}
+	ev, ok := h["evidence"].([]any)
+	if !ok {
+		return raw
+	}
+	changed := false
+	for _, e := range ev {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		if q, ok := m["quote"].(string); ok {
+			if nq := linePrefixRE.ReplaceAllString(q, ""); nq != q {
+				m["quote"], changed = nq, true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+// repairCitations corrects line numbers of quotes that match exactly one
+// line of the cited file (first non-blank quoted line, >= 12 characters).
+func repairCitations(ctx context.Context, raw []byte, read func(ctx context.Context, file string, line int) (string, error)) ([]byte, int) {
+	var h map[string]any
+	if json.Unmarshal(raw, &h) != nil {
+		return raw, 0
+	}
+	ev, _ := h["evidence"].([]any)
+	n := 0
+	for _, e := range ev {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		file, _ := m["file"].(string)
+		q, _ := m["quote"].(string)
+		line, _ := m["line"].(float64)
+		if file == "" {
+			continue
+		}
+		one, _ := json.Marshal(map[string]any{"evidence": []any{m}})
+		if validateCitations(ctx, one, read) == nil {
+			continue
+		}
+		first := ""
+		for _, l := range strings.Split(q, "\n") {
+			if strings.TrimSpace(l) != "" {
+				first = strings.TrimSpace(l)
+				break
+			}
+		}
+		if len(first) < 12 {
+			continue
+		}
+		hit, hits := 0, 0
+		for i := 1; i <= 5000; i++ {
+			t, err := read(ctx, file, i)
+			if err != nil {
+				break
+			}
+			if strings.TrimSpace(t) != "" && containsFold(t, first) {
+				hit, hits = i, hits+1
+			}
+		}
+		if hits == 1 && float64(hit) != line {
+			m["line"] = hit
+			n++
+		}
+	}
+	if n == 0 {
+		return raw, 0
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return raw, 0
+	}
+	return b, n
 }
 
 // validateCitations checks that every evidence item's quote appears near the
@@ -168,34 +286,69 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 		return err
 	}
 	for _, e := range h.Evidence {
-		if e.Line < 1 || e.File == "" || e.Quote == "" {
+		if e.Line < 1 || e.File == "" || strings.TrimSpace(e.Quote) == "" {
 			return fmt.Errorf("citation malformed: %+v", e)
 		}
-		// Read 3 lines around; try anchor then +/-3.
-		for _, delta := range []int{0, -1, 1, -2, 2, -3, 3} {
-			line := e.Line + delta
-			if line < 1 {
-				continue
-			}
-			text, err := read(ctx, e.File, line)
-			if err != nil {
-				continue
-			}
-			// A blank (or near-blank) line matches nothing: otherwise any
-			// quote next to an empty line would pass.
-			if t := strings.TrimSpace(text); len(t) < 4 {
-				continue
-			}
-			if containsFold(text, e.Quote) || containsFold(e.Quote, strings.TrimSpace(text)) {
-				goto next
+		// A multi-line quote is checked line by line: every non-blank quoted
+		// line must be a real line within 3 lines of the cited span.
+		var qlines []string
+		for _, q := range strings.Split(e.Quote, "\n") {
+			if strings.TrimSpace(q) != "" {
+				qlines = append(qlines, strings.TrimSpace(q))
 			}
 		}
-		return fmt.Errorf("quote %q not found near %s:%d", e.Quote, e.File, e.Line)
-	next:
+		for _, q := range qlines {
+			found := false
+			for line := e.Line - 3; line <= e.Line+3+len(qlines) && !found; line++ {
+				if line < 1 {
+					continue
+				}
+				text, err := read(ctx, e.File, line)
+				if err != nil {
+					continue
+				}
+				found = quoteMatches(text, q)
+			}
+			if !found {
+				return fmt.Errorf("quote %q not found near %s:%d", q, e.File, e.Line)
+			}
+		}
 	}
 	return nil
 }
 
 func containsFold(hay, needle string) bool {
 	return strings.Contains(strings.ToLower(hay), strings.ToLower(needle))
+}
+
+// quoteMatches reports whether quoted text q is on source line text. A blank
+// (or near-blank) line matches nothing. An abbreviated quote ("a(...)")
+// matches when every elided segment of at least 4 characters is on the line,
+// in order.
+func quoteMatches(text, q string) bool {
+	t := strings.TrimSpace(text)
+	if len(t) < 4 {
+		return false
+	}
+	if containsFold(t, q) || containsFold(q, t) {
+		return true
+	}
+	if !strings.Contains(q, "...") && !strings.Contains(q, "\u2026") {
+		return false
+	}
+	lt := strings.ToLower(t)
+	pos, segs := 0, 0
+	for _, seg := range strings.FieldsFunc(q, func(r rune) bool { return r == '.' || r == '\u2026' }) {
+		seg = strings.ToLower(strings.TrimSpace(seg))
+		if len(seg) < 4 {
+			continue
+		}
+		k := strings.Index(lt[pos:], seg)
+		if k < 0 {
+			return false
+		}
+		pos += k + len(seg)
+		segs++
+	}
+	return segs > 0
 }

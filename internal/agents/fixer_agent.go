@@ -85,7 +85,7 @@ func ProposeFix(ctx context.Context, p llm.Provider, model string, h types.Hypot
 		// Constraint 5: never send secret-like text to a model (or a cassette).
 		return FixProposal{}, llm.Tokens{}, errors.New("fixer: refusing to send source with secret-like content to the model")
 	}
-	req := llm.Request{Model: model, System: fixerSystem, User: b.String(), Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: fixSchema}
+	req := llm.Request{Model: model, System: fixerSystem, User: b.String(), Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: fixSchema, MaxTokens: 2000}
 	resp, err := p.Generate(ctx, req)
 	if err != nil {
 		return FixProposal{}, llm.Tokens{}, err
