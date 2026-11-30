@@ -46,21 +46,28 @@ func main() {
 }
 
 // commaRoutes parses "GET:/inbox/{user}:0.7,POST:/send:0.2,GET:/search?q={word}:0.1".
+// METHOD and WEIGHT contain no colons; PATH may (e.g. template params like
+// {int:1:5000}). So split off METHOD at the FIRST colon and WEIGHT at the LAST,
+// keeping everything in between as PATH.
 func commaRoutes(s string) ([]traffic.Route, error) {
 	if s == "" {
 		return nil, nil
 	}
 	var out []traffic.Route
 	for _, part := range strings.Split(s, ",") {
-		fields := strings.SplitN(part, ":", 3)
-		if len(fields) != 3 {
+		first := strings.Index(part, ":")
+		last := strings.LastIndex(part, ":")
+		if first < 0 || last <= first {
 			return nil, fmt.Errorf("route %q: expected METHOD:PATH:WEIGHT", part)
 		}
-		w, err := strconv.ParseFloat(fields[2], 64)
+		method := part[:first]
+		path := part[first+1 : last]
+		weightStr := part[last+1:]
+		w, err := strconv.ParseFloat(weightStr, 64)
 		if err != nil {
 			return nil, fmt.Errorf("route %q weight: %w", part, err)
 		}
-		out = append(out, traffic.Route{Method: strings.TrimSpace(fields[0]), Path: strings.TrimSpace(fields[1]), Weight: w})
+		out = append(out, traffic.Route{Method: strings.TrimSpace(method), Path: strings.TrimSpace(path), Weight: w})
 	}
 	return out, nil
 }
