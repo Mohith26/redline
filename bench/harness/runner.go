@@ -67,8 +67,9 @@ type BenchConfig struct {
 	AgentLLM     string // ollama | cassette (M2/M3); search methods always use none
 	Model        string
 	DetectOnly   bool
-	ValidationIn string // zoo_validation.json; bug targets without pass=true are skipped. "" = no gate.
-	Binary       string // prebuilt redline binary; "" = build from RepoRoot into RunsRoot/bin/<engine tree>
+	ValidationIn string   // zoo_validation.json; bug targets without pass=true are skipped. "" = no gate.
+	Binary       string   // prebuilt redline binary; "" = build from RepoRoot into RunsRoot/bin/<engine tree>
+	ExtraArgs    []string // passed to every `redline run` (part of the resume key)
 	Study        string
 	Title        string
 	Command      string
@@ -95,6 +96,7 @@ type CellResult struct {
 	Profile          string         `json:"profile"`
 	BudgetRuns       int            `json:"budget_runs"`
 	DetectOnly       bool           `json:"detect_only"`
+	ExtraArgs        []string       `json:"extra_args,omitempty"`
 	LLM              string         `json:"llm"`
 	LLMPath          string         `json:"llm_path"`
 	Model            string         `json:"model,omitempty"`
@@ -485,7 +487,7 @@ func RunBench(ctx context.Context, cfg BenchConfig) error {
 	f.PlanKeyInfo = map[string]any{"engine_commit": d.engineHead, "engine_tree": d.engineTree, "engine_dirty": d.engineDirt,
 		"profile": cfg.Profile, "budget_runs": cfg.BudgetRuns, "agent_llm": cfg.AgentLLM, "model": cfg.Model,
 		"detect_only": cfg.DetectOnly, "parallel": cfg.Parallel, "cell_timeout_s": cfg.CellTimeout.Seconds(),
-		"validation_gate": cfg.ValidationIn}
+		"validation_gate": cfg.ValidationIn, "extra_args": cfg.ExtraArgs}
 	if !cfg.NoDocker {
 		f.Environment = Environment(cfg.Model)
 	}
@@ -530,6 +532,9 @@ func RunBench(ctx context.Context, cfg BenchConfig) error {
 			treeCache[c.Target] = tt
 		}
 		key := cellKey(c, d.engineTree, tt, cfg.Profile, cfg.BudgetRuns, LLMFor(c.Method, cfg.AgentLLM), cfg.DetectOnly)
+		if len(cfg.ExtraArgs) > 0 {
+			key += "|x=" + strings.Join(cfg.ExtraArgs, " ")
+		}
 		if d.finished(key) {
 			continue
 		}
@@ -725,6 +730,8 @@ func (d *driver) runCell(ctx context.Context, c CellSpec, key, targetTree string
 	if cfg.DetectOnly {
 		args = append(args, "--detect-only")
 	}
+	args = append(args, cfg.ExtraArgs...)
+	res.ExtraArgs = cfg.ExtraArgs
 	if cfg.CellTimeout > 10*time.Minute {
 		// Let the engine stop itself (and reap) a few minutes before the hard kill.
 		args = append(args, "--deadline", (cfg.CellTimeout - 5*time.Minute).String())

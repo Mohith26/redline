@@ -39,7 +39,8 @@ func cmdBenchImpl(args []string) error {
 		return harness.Status(*out, os.Stdout)
 	}
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
-	var groups multiFlag
+	var groups, runArgs multiFlag
+	fs.Var(&runArgs, "run-arg", "extra argument passed to every `redline run` (repeatable; part of the resume key), e.g. --run-arg=--code-access=topology")
 	fs.Var(&groups, "group", "cell group 'targets|methods|seeds' (repeatable); targets may be all, bugs, controls, or a comma list")
 	targetsFlag := fs.String("targets", "", "comma-separated targets (shorthand for one --group with --methods and --seeds)")
 	methodsFlag := fs.String("methods", "random,sweep,single_agent,team", "methods for --targets: random, sweep, single_agent, team, extractor")
@@ -90,7 +91,7 @@ func cmdBenchImpl(args []string) error {
 		Parallel: *parallel, SlotScript: *slotScript, SlotOwner: "bench", Heartbeat: *heartbeat,
 		CellTimeout: *timeoutFlag, Profile: *profile, BudgetRuns: *budget, AgentLLM: *agentLLM, Model: *model,
 		DetectOnly: *detectOnly, ValidationIn: *validation, Binary: *binaryFlag, Study: *study, Title: *title,
-		Command: "redline bench " + strings.Join(args, " "), Log: os.Stdout,
+		Command: "redline bench " + strings.Join(args, " "), Log: os.Stdout, ExtraArgs: runArgs,
 	}
 	fmt.Printf("bench: %d cells planned, parallel %d, out %s\n", len(cells), *parallel, absOut)
 	return harness.RunBench(ctx, cfg)

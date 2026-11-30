@@ -1,70 +1,29 @@
 #!/usr/bin/env bash
-# S1: redline bench S1 matrix, resumable in background.
+# S1 main bench (spec Sections 14.3, 14.4), one resumable driver run.
 #
-# Phase 1: all 15 targets x 4 methods (M0 random, M1 sweep, M2 single_agent,
-#          M3 team) x 1 seed = 60 cells. Appends to results/S1.json.
+#   Phase 1: all 15 targets x M0 random, M1 sweep, M2 single_agent, M3 team x seed 1
+#   Phase 2: M1 sweep and M3 team x seeds 2,3 on 6 targets (PHASE2_TARGETS)
 #
-# Phase 2: only M1 and M3 on 6 informative targets x 3 seeds = 36 cells.
-#          Appends to the same file.
+# Controls are planned first. Bug targets are benched only if their entry in
+# results/zoo_validation.json has pass=true (gated cells are listed by
+# `redline bench status` and picked up by the next launch once validated).
+# Every cell holds one sandbox slot (notes/run/slot.sh). Re-running this script
+# resumes: finished cells with the same engine tree and target tree are
+# skipped. Stop gracefully: touch results/S1.json.stop (running cells finish).
 #
-# Set S1_SKIP_PHASE2=1 to run phase 1 only.
-#
-# Usage:
-#   scripts/s1_bench.sh           # run both phases sequentially
-#   scripts/s1_bench.sh &         # background
-#   tail -f results/_s1.log        # progress
+# Env: S1_PARALLEL (default 2), S1_TIMEOUT (150m), S1_BUDGET (30),
+#      PHASE2_TARGETS, S1_EXTRA (extra `redline bench` flags).
 set -u
-
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-BIN="$REPO/bin/redline"
-RL_LOAD="$REPO/bin/rl-load"
-LOG="$REPO/results/_s1.log"
-OUT="$REPO/results/S1.json"
-RUNS="$REPO/runs/bench"
-
-mkdir -p "$(dirname "$LOG")" "$RUNS"
-
-[[ -x "$BIN" ]]     || (cd "$REPO" && go build -o bin/redline ./cmd/redline)
-[[ -x "$RL_LOAD" ]] || (cd "$REPO" && go build -o bin/rl-load ./cmd/rl-load)
-
-echo "=== S1 phase 1 started $(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> "$LOG"
-
-# All bug targets + 3 controls = 15.
-ALL_TARGETS=$(ls "$REPO/bench/targets" | grep -v echo | tr '\n' ',' | sed 's/,$//')
-METHODS=random,sweep,single_agent,team
-
 cd "$REPO"
-"$BIN" bench \
-  --targets "$ALL_TARGETS" \
-  --methods "$METHODS" \
-  --seeds 1 \
-  --out "$OUT" \
-  --timeout 25m \
-  --runs-dir "$RUNS" \
-  --binary "$BIN" \
-  --targets-root "$REPO/bench/targets" >> "$LOG" 2>&1
-
-echo "=== S1 phase 1 done $(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> "$LOG"
-
-if [[ "${S1_SKIP_PHASE2:-0}" = "1" ]]; then
-  echo "S1_SKIP_PHASE2=1, skipping phase 2" >> "$LOG"
-  exit 0
-fi
-
-echo "=== S1 phase 2 started $(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> "$LOG"
-# Section 14.4: 3 seeds for M1 and M3 on 6 most informative targets.
-# Pick the 6 that tipped in prior runs plus the hardest two from the untouched
-# set so phase 2 covers bug classes fairly.
-PHASE2_TARGETS=retrystorm,mailgate,unboundq,poolhog,stampede,herdlock
-"$BIN" bench \
-  --targets "$PHASE2_TARGETS" \
-  --methods sweep,team \
-  --seeds 2,3 \
-  --out "$OUT" \
-  --timeout 25m \
-  --runs-dir "$RUNS" \
-  --binary "$BIN" \
-  --targets-root "$REPO/bench/targets" >> "$LOG" 2>&1
-
-echo "=== S1 phase 2 done $(date -u +%Y-%m-%dT%H:%M:%SZ) ===" >> "$LOG"
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+PHASE2_TARGETS="${PHASE2_TARGETS:-mailgate,retrystorm,stampede,poolhog,sinkhole,timeoutcascade}"
+mkdir -p runs
+go build -o runs/s1-driver/redline ./cmd/redline || exit 1
+exec ./runs/s1-driver/redline bench \
+  --group "all|random,sweep,single_agent,team|1" \
+  --group "$PHASE2_TARGETS|sweep,team|2,3" \
+  --parallel "${S1_PARALLEL:-2}" --timeout "${S1_TIMEOUT:-150m}" --budget-runs "${S1_BUDGET:-30}" \
+  --agent-llm ollama --model qwen2.5:7b --require-validated results/zoo_validation.json \
+  --out results/S1.json --runs-dir runs/bench --max-wall 96h ${S1_EXTRA:-}
