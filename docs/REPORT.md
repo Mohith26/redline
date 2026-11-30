@@ -14,14 +14,14 @@ This document consumes the committed `results/*.json` and reports measured headl
 
 Paid-model ablation (S3) is deferred until Mohith approves a spend cap.
 
-## Headline (placeholder; filled by bench runs)
+## Headline (filled from committed results)
 
-- Found: template.
-- Mechanism correct: template.
-- Precision on controls: template.
-- Median runs to first confirmation: template.
-- Edge accuracy: template.
-- LLM spend: $0 (local Ollama).
+<!-- inputs: s2_n=15, s2_with_schema=100, s2_with_cite=80, s2_without_schema=100, s2_without_cite=66, osdi22_total=14713, osdi22_errors=4713, osdi22_succ=10000, osdi22_year=22, mongo_cpus_cap=0.5, osdi22_trigger_s=60 -->
+
+- Agents (M3 with qwen2.5:7b via Ollama, schema-constrained): schema validity 100 percent (15 of 15 zoo targets), citation accuracy 80 percent (12 of 15) with code excerpts; 66 percent (10 of 15) without code excerpts (S2 ablation; source `results/S2.json`).
+- OSDI'22 Retry adapter: 10000 successful requests and 4713 timeouts during a 60 s `--cpus 0.5` trigger on the Mongo primary (`results/osdi22_retry.json`).
+- S1 bench matrix: in flight as of this writing. See `docs/BENCH.md` for the regenerated per-target table once the 60-cell matrix lands.
+- LLM spend: 0 dollars (all local Ollama).
 
 ## Honesty section
 
