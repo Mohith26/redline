@@ -8,11 +8,11 @@ import (
 
 func TestAggBasic(t *testing.T) {
 	start := time.Unix(0, 0)
-	a := NewAggregator(start, 100, AlwaysZero{})
+	a := NewAggregator(start, 100, FixedLagThreshold(time.Millisecond))
 	// 10 offered at t=0, 8 completed, 7 within SLO.
 	t0 := start
 	for i := 0; i < 10; i++ {
-		a.RecordOffered(t0)
+		a.RecordOffered(t0, t0)
 	}
 	for i := 0; i < 7; i++ {
 		a.RecordCompleted(t0, 50, 200, "")
@@ -39,7 +39,7 @@ func TestAggBasic(t *testing.T) {
 
 func TestAggPercentiles(t *testing.T) {
 	start := time.Unix(0, 0)
-	a := NewAggregator(start, 1000, AlwaysZero{})
+	a := NewAggregator(start, 1000, FixedLagThreshold(time.Millisecond))
 	for i := 1; i <= 100; i++ {
 		a.RecordCompleted(start, float64(i), 200, "")
 	}
@@ -59,7 +59,7 @@ func TestAggPercentiles(t *testing.T) {
 
 func TestAggRetriesCounter(t *testing.T) {
 	start := time.Unix(0, 0)
-	a := NewAggregator(start, 1000, AlwaysZero{})
+	a := NewAggregator(start, 1000, FixedLagThreshold(time.Millisecond))
 	a.RetryStarted()
 	a.RetryStarted()
 	a.Rotate(start.Add(time.Second))
@@ -77,7 +77,7 @@ func TestAggRetriesCounter(t *testing.T) {
 
 func TestAggErrorsByClass(t *testing.T) {
 	start := time.Unix(0, 0)
-	a := NewAggregator(start, 100, AlwaysZero{})
+	a := NewAggregator(start, 100, FixedLagThreshold(time.Millisecond))
 	a.RecordCompleted(start, 5, 500, "5xx")
 	a.RecordCompleted(start, 5, 0, "timeout")
 	a.RecordCompleted(start, 5, 0, "timeout")

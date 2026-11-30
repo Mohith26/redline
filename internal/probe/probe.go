@@ -61,6 +61,14 @@ type GeneratorTick struct {
 	P99MS           float64        `json:"p99_ms"`
 	RetriesInFlight int            `json:"retries_in_flight"`
 	ScheduleLagPct  float64        `json:"schedule_lag_pct"`
+	// ScheduleLagMeasured is false when the generator could not measure
+	// schedule lag; ScheduleLagPct is then 1 (fail closed).
+	ScheduleLagMeasured bool `json:"schedule_lag_measured"`
+	// ScheduledArrivals and LateArrivals are the raw counts behind
+	// ScheduleLagPct (late = sent more than one inter-arrival after its
+	// scheduled time, or not sent by the end of the second).
+	ScheduledArrivals int64 `json:"scheduled_arrivals"`
+	LateArrivals      int64 `json:"late_arrivals"`
 }
 
 // DockerContainer is one row of `docker stats`.
