@@ -180,7 +180,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		if lb, ok := l.(*levers.L12LBPolicy); ok && rc.fleetMode() {
 			// rl-lb /config replaces the whole config; send it complete.
 			lb.NewConfig = rc.lbConfig(policyOf(h))
-			lb.PreviousConfig = rc.lbConfig("round_robin")
+			lb.PreviousConfig = rc.lbConfig("")
 		}
 	}
 	gen := rc.genFor(h)
@@ -402,7 +402,7 @@ func policyOf(h types.Hypothesis) string {
 	case "round_robin", "least_conn", "random":
 		return h.Env.LBPolicy
 	}
-	return "round_robin"
+	return ""
 }
 
 func errStr(err error) string {

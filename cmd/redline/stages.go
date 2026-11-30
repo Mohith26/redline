@@ -75,12 +75,12 @@ func (rc *runCtx) fleetFacts() string {
 	for s := range env.Fleet {
 		svcs = append(svcs, s)
 	}
-	return factsText(rc.target, len(env.Fleet[rc.target.Entry]), svcs, env.Toxiproxy != "", env.LBControlURL != "", rc.hostCPUs(context.Background()))
+	return factsText(rc.target, len(env.Fleet[rc.target.Entry]), svcs, env.Toxiproxy != "", env.LBControlURL != "", rc.lbPolicy(), rc.hostCPUs(context.Background()))
 }
 
 // factsText renders the fleet facts from plain inputs (also used by the
 // offline agent-quality harness).
-func factsText(ty targetYAML, entryReplicas int, services []string, toxiproxy, lb bool, hostCPUs float64) string {
+func factsText(ty targetYAML, entryReplicas int, services []string, toxiproxy, lb bool, lbPolicy string, hostCPUs float64) string {
 	var b strings.Builder
 	sort.Strings(services)
 	fmt.Fprintf(&b, "entry service: %s, running replicas: %d\n", ty.Entry, entryReplicas)
@@ -105,7 +105,7 @@ func factsText(ty targetYAML, entryReplicas int, services []string, toxiproxy, l
 		b.WriteString("capacity_loss: not possible with one entry replica\n")
 	}
 	if lb {
-		fmt.Fprintf(&b, "load balancer: rl-lb in front of the %d entry replicas, policy round_robin by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\n", entryReplicas)
+		fmt.Fprintf(&b, "load balancer: rl-lb in front of the %d entry replicas, policy %s by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\n", entryReplicas, lbPolicy)
 	} else {
 		b.WriteString("load balancer: none (env.lb_policy cannot run)\n")
 	}
@@ -539,6 +539,8 @@ func (rc *runCtx) summary() map[string]any {
 		"fix":                        rc.fixRec,
 		"verify":                     rc.verifyRec,
 		"security_notes":             rc.securityNotes(),
+		"code_access":                codeAccess(),
+		"num_ctx":                    llm.NumCtx(),
 		"thresholds":                 rc.thresholds,
 		"thresholds_source":          rc.thresholdsSrc,
 	}
