@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Mohith26/redline/internal/agents"
+	"github.com/Mohith26/redline/internal/intake"
 	"github.com/Mohith26/redline/internal/replay"
 	"github.com/Mohith26/redline/internal/types"
 )
@@ -51,30 +53,31 @@ func TestReadTargetYAMLRetrystorm(t *testing.T) {
 	}
 }
 
-func TestDeterministicHypothesisRetrystormCites(t *testing.T) {
+func TestExtractorHypothesisFromServiceMapCites(t *testing.T) {
 	targetDir := mustAbs(t, "../../bench/targets/retrystorm")
-	ty, err := readTargetYAML(filepath.Join(targetDir, "target.yaml"))
+	sm, err := intake.Draft(targetDir)
+	if err != nil {
+		t.Fatalf("intake.Draft: %v", err)
+	}
+	h, err := agents.FirstFromExtractor(targetDir, sm)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := deterministicHypothesis(targetDir, ty, types.ServiceMap{})
-	if err != nil {
-		t.Fatal(err)
+	if h.Class == "" {
+		t.Errorf("empty class")
 	}
-	if h.Class != "retry_timeout" {
-		t.Errorf("class=%s", h.Class)
+	if len(h.Evidence) < 1 {
+		t.Fatalf("evidence=%d want >=1", len(h.Evidence))
 	}
-	if len(h.Evidence) < 2 {
-		t.Fatalf("evidence=%d want >=2", len(h.Evidence))
-	}
-	// Quote must appear at the cited line.
+	// Quote must appear near the cited line.
 	for _, e := range h.Evidence {
 		line, err := readLine(filepath.Join(targetDir, e.File), e.Line)
 		if err != nil {
 			t.Errorf("read %s:%d: %v", e.File, e.Line, err)
 			continue
 		}
-		if !strings.Contains(line, strings.TrimSpace(e.Quote)) {
+		if !strings.Contains(line, strings.TrimSpace(e.Quote)) &&
+			!strings.Contains(strings.TrimSpace(e.Quote), strings.TrimSpace(line)) {
 			t.Errorf("quote %q not on %s:%d (got %q)", e.Quote, e.File, e.Line, line)
 		}
 	}

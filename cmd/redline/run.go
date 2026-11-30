@@ -546,67 +546,93 @@ func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error)
 		}
 		fmt.Printf("[SUSPECT] ollama path failed: %v (falling back to deterministic)\n", err)
 	}
-	h, err := deterministicHypothesis(rc.targetDir, rc.target, rc.serviceMap)
+	h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
 	if err != nil {
 		return types.Hypothesis{}, "", err
 	}
-	return h, "deterministic", nil
+	return h, "extractor", nil
 }
 
-// suspectRoleForTarget picks the appropriate agent role for the target. The
-// zoo targets pin one mechanism class each; the dispatcher reads target.name.
-func suspectRoleForTarget(name string) agents.Role {
-	switch name {
-	case "retrystorm", "timeoutcascade":
-		return agents.RoleSuspectRetryTimeout
-	case "mailgate":
-		return agents.RoleSuspectLockCore
-	case "stampede", "herdlock":
-		return agents.RoleSuspectCacheStampede
-	case "poolhog", "unboundq":
-		return agents.RoleSuspectPoolsQueues
-	case "gcspiral":
-		return agents.RoleSuspectMemoryGC
-	case "liarhealth", "sinkhole":
-		return agents.RoleSuspectLBFailover
-	case "coldstart":
-		return agents.RoleSuspectRecovery
-	default:
-		return agents.RoleSuspectRetryTimeout
+// suspectFilesFromMap returns the files that appear in the ServiceMap's knob
+// evidence, deduplicated. These are the only files the agent prompt gets to
+// see. Nothing switches on the target name.
+func suspectFilesFromMap(sm types.ServiceMap) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			file, _ := splitEvidenceFilePath(k.Evidence)
+			if file == "" || seen[file] {
+				continue
+			}
+			seen[file] = true
+			out = append(out, file)
+			if len(out) >= 5 {
+				return out
+			}
+		}
 	}
-}
-
-// suspectFiles returns the list of likely-interesting source paths for a target.
-// Falls back to reading everything under src/ when the target doesn't match
-// a known layout.
-func suspectFilesForTarget(targetDir, name string) []string {
-	switch name {
-	case "retrystorm":
-		return []string{"src/edge/main.go", "src/api/main.go"}
-	case "mailgate":
-		return []string{"src/gateway/main.go", "src/mailbox/main.go"}
-	case "unboundq":
-		return []string{"src/main.go"}
-	}
-	// Generic: walk src/ for Go files up to ~5 files.
-	var out []string
-	_ = filepath.Walk(filepath.Join(targetDir, "src"), func(p string, info os.FileInfo, err error) error {
-		if err != nil || info == nil {
-			return nil
-		}
-		if info.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(targetDir, p)
-		if err == nil && (strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, ".py") || strings.HasSuffix(rel, ".ts")) {
-			out = append(out, rel)
-		}
-		if len(out) >= 5 {
-			return io.EOF
-		}
-		return nil
-	})
 	return out
+}
+
+// suspectFilesFallbackScan walks a directory tree (default <targetDir>/src) and
+// returns up to 5 source files. Used when the ServiceMap has no knob evidence
+// yet (first invocation on an unfamiliar repo). Nothing switches on the target
+// name; we scan everything we can see.
+func suspectFilesFallbackScan(targetDir string) []string {
+	var out []string
+	roots := []string{filepath.Join(targetDir, "src"), targetDir}
+	for _, root := range roots {
+		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info == nil {
+				return nil
+			}
+			if info.IsDir() {
+				base := filepath.Base(p)
+				if base == "vendor" || base == "node_modules" || base == ".git" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			rel, err := filepath.Rel(targetDir, p)
+			if err != nil {
+				return nil
+			}
+			ext := filepath.Ext(rel)
+			if ext == ".go" || ext == ".py" || ext == ".ts" || ext == ".js" {
+				out = append(out, rel)
+			}
+			if len(out) >= 5 {
+				return io.EOF
+			}
+			return nil
+		})
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return out
+}
+
+// splitEvidenceFilePath mirrors agents.splitEvidence but returns an empty
+// string instead of (0). The helper is duplicated so cmd/redline does not
+// depend on the internal/agents package just for a string split.
+func splitEvidenceFilePath(ev string) (string, int) {
+	i := strings.LastIndex(ev, ":")
+	if i < 0 {
+		return "", 0
+	}
+	n := 0
+	for _, c := range ev[i+1:] {
+		if c < '0' || c > '9' {
+			return "", 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n == 0 {
+		return "", 0
+	}
+	return ev[:i], n
 }
 
 func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (types.Hypothesis, error) {
@@ -634,8 +660,14 @@ func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (type
 			return readLine(filepath.Join(rc.targetDir, file), line)
 		},
 	}
-	role := suspectRoleForTarget(rc.target.Name)
-	files := suspectFilesForTarget(rc.targetDir, rc.target.Name)
+	// Pick a role based on the dominant knob kind in the ServiceMap. No
+	// branching on the target name is allowed: the ServiceMap is the only
+	// signal.
+	role := suspectRoleFromServiceMap(rc.serviceMap)
+	files := suspectFilesFromMap(rc.serviceMap)
+	if len(files) == 0 {
+		files = suspectFilesFallbackScan(rc.targetDir)
+	}
 	smBytes, _ := json.Marshal(rc.serviceMap)
 	excerpts, _ := fileExcerpts(rc.targetDir, files)
 	raw, err := runner.Call(ctx, role, "qwen2.5:7b", map[string]any{
@@ -656,6 +688,42 @@ func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (type
 		return types.Hypothesis{}, extractErr
 	}
 	return h, nil
+}
+
+// suspectRoleFromServiceMap maps the dominant knob kind in the ServiceMap to
+// the matching suspect role. Priority order mirrors the extractor template
+// priors: lock > queue > retry > pool > cache > timeout > memory > fan_out >
+// lb_policy > health > recovery.
+func suspectRoleFromServiceMap(sm types.ServiceMap) agents.Role {
+	seen := map[string]int{}
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			seen[k.Kind]++
+		}
+	}
+	order := []string{"lock", "queue", "retry", "pool", "cache", "timeout", "memory", "fan_out", "lb_policy", "health", "recovery"}
+	for _, k := range order {
+		if seen[k] == 0 {
+			continue
+		}
+		switch k {
+		case "lock":
+			return agents.RoleSuspectLockCore
+		case "queue", "pool", "fan_out":
+			return agents.RoleSuspectPoolsQueues
+		case "retry", "timeout":
+			return agents.RoleSuspectRetryTimeout
+		case "cache":
+			return agents.RoleSuspectCacheStampede
+		case "memory":
+			return agents.RoleSuspectMemoryGC
+		case "lb_policy", "health":
+			return agents.RoleSuspectLBFailover
+		case "recovery":
+			return agents.RoleSuspectRecovery
+		}
+	}
+	return agents.RoleSuspectRetryTimeout
 }
 
 // extractHypothesis accepts either a bare Hypothesis JSON or a wrapper
@@ -1343,263 +1411,4 @@ func fileExcerpts(root string, rel []string) (string, error) {
 		sb.WriteString("\n")
 	}
 	return sb.String(), nil
-}
-
-// deterministicHypothesis emits a target-shaped hypothesis based on a static
-// scan of the target's source. Citation evidence points at actual lines in
-// the target's src/ files. Used when the LLM path is unavailable OR produces
-// invalid output. One dispatcher per known target; falls back to retry_timeout
-// shape with a weak citation if the target is unknown.
-func deterministicHypothesis(targetDir string, ty targetYAML, sm types.ServiceMap) (types.Hypothesis, error) {
-	switch ty.Name {
-	case "mailgate":
-		return detHypMailgate(targetDir), nil
-	case "unboundq":
-		return detHypUnboundq(targetDir), nil
-	case "poolhog":
-		return detHypPoolhog(targetDir), nil
-	case "stampede":
-		return detHypStampede(targetDir), nil
-	case "herdlock":
-		return detHypHerdlock(targetDir), nil
-	case "coldstart":
-		return detHypColdstart(targetDir), nil
-	case "timeoutcascade":
-		return detHypTimeoutcascade(targetDir), nil
-	case "retrystorm", "":
-		return detHypRetrystorm(targetDir, sm), nil
-	default:
-		return detHypRetrystorm(targetDir, sm), nil
-	}
-}
-
-func detHypRetrystorm(targetDir string, sm types.ServiceMap) types.Hypothesis {
-	ev := []types.EvidenceRef{}
-	for _, f := range []string{"src/edge/main.go", "src/api/main.go"} {
-		full := filepath.Join(targetDir, f)
-		b, err := os.ReadFile(full)
-		if err != nil {
-			continue
-		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "for i := 0; i < 3; i++") {
-				ev = append(ev, types.EvidenceRef{File: f, Line: i + 1, Quote: "for i := 0; i < 3; i++"})
-				break
-			}
-		}
-	}
-	if len(ev) == 0 {
-		for _, s := range sm.Services {
-			for _, k := range s.Knobs {
-				if k.Kind == "retry" || k.Kind == "timeout" {
-					parts := strings.Split(k.Evidence, ":")
-					if len(parts) == 2 {
-						line, _ := strconv.Atoi(parts[1])
-						ev = append(ev, types.EvidenceRef{File: parts[0], Line: line, Quote: "retry"})
-					}
-				}
-			}
-		}
-	}
-	if len(ev) == 0 {
-		ev = append(ev, types.EvidenceRef{File: "src/edge/main.go", Line: 1, Quote: "package main"})
-	}
-	return types.Hypothesis{
-		ID:        "hyp_retrystorm_det",
-		Author:    "deterministic.retry_timeout",
-		Class:     "retry_timeout",
-		Mechanism: "Both edge->api and api->store retry up to 3 times with no backoff. Under sustained load the downstream latency rises past the caller's timeout, each call fans out to 3 retries at two layers, and offered load to the store multiplies by up to 9x. The storm sustains itself after the generator returns to baseline because the two internal retry layers keep amplifying.",
-		Evidence:  ev,
-		Env: types.HypEnv{
-			ClientRetry: &types.ClientRetry{Max: 3, Backoff: "none", TimeoutMS: 1000},
-		},
-		Trigger:          types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
-		Signals:          []string{"retries_amplified", "cpu_saturated"},
-		Falsifier:        "If the storm clears within one recovery window at baseline load without changing retry policy, the retry-amplification part is false.",
-		Prior:            0.75,
-	}
-}
-
-func detHypMailgate(targetDir string) types.Hypothesis {
-	ev := []types.EvidenceRef{}
-	// Find sessionsMu.Lock() in gateway/main.go.
-	path := "src/gateway/main.go"
-	full := filepath.Join(targetDir, path)
-	if b, err := os.ReadFile(full); err == nil {
-		for i, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "sessionsMu.Lock()") {
-				ev = append(ev, types.EvidenceRef{File: path, Line: i + 1, Quote: "sessionsMu.Lock()"})
-				break
-			}
-		}
-	}
-	if len(ev) == 0 {
-		ev = append(ev, types.EvidenceRef{File: path, Line: 1, Quote: "package main"})
-	}
-	return types.Hypothesis{
-		ID:        "hyp_mailgate_det",
-		Author:    "deterministic.lock_core",
-		Class:     "lock_contention_core_scaling",
-		Mechanism: "The gateway takes a global sync.Mutex (sessionsMu) on every request and holds it across a 50 us sleep plus 50 atomic adds. Under sustained load the goroutines queue behind the lock; with more cores, more goroutines contend for the same lock and the queue grows. The queue sustains itself after the trigger window because new arrivals keep topping it up faster than the critical section drains.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
-		Signals:          []string{"lock_held_long", "cpu_saturated"},
-		Falsifier:        "If sharding the lock (sessionsMu [16]sync.Mutex keyed by user) restores throughput at the same load and core count, the lock contention is confirmed.",
-		Prior:            0.80,
-	}
-}
-
-func detHypPoolhog(targetDir string) types.Hypothesis {
-	ev := scanForFirstMatch(targetDir, "src/server.js", []string{"max:", "poolSize", "pg.Pool", "acquireTimeout"})
-	if len(ev) == 0 {
-		ev = []types.EvidenceRef{{File: "src/server.js", Line: 1, Quote: "pg"}}
-	}
-	return types.Hypothesis{
-		ID:        "hyp_poolhog_det",
-		Author:    "deterministic.pools_queues",
-		Class:     "pools_queues",
-		Mechanism: "A small Postgres connection pool (4 connections) with a long acquire timeout (30 s) blocks handlers waiting for a connection. Under load the acquire queue grows faster than the pool drains, p99 blows up, and client timeouts close requests before their connections are released, locking the pool.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "COLLAPSE_RECOVERED",
-		Signals:          []string{"queue_overflow", "p99_blows_up"},
-		Falsifier:        "If raising the pool to 32 connections and halving acquireTimeout restores p99 at the same load, the pool size is the bottleneck.",
-		Prior:            0.75,
-	}
-}
-
-func detHypStampede(targetDir string) types.Hypothesis {
-	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"flush", "cache.clear", "cache.flushall", "cache.set"})
-	if len(ev) == 0 {
-		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "from"}}
-	}
-	return types.Hypothesis{
-		ID:        "hyp_stampede_det",
-		Author:    "deterministic.cache_stampede",
-		Class:     "cache_stampede",
-		Mechanism: "The lookaside cache has no single-flight coalescing. When a popular key is flushed (or expires), concurrent misses all hit the database at once. The database's per-request cost explodes; cache fill completes seconds later, by which time the request queue is backed up.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
-		Signals:          []string{"db_qps_spike", "p99_blows_up"},
-		Falsifier:        "If adding request coalescing on cache miss (a single in-flight fill per key) restores throughput at the same flush rate, the stampede is confirmed.",
-		Prior:            0.75,
-	}
-}
-
-func detHypHerdlock(targetDir string) types.Hypothesis {
-	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"refresh_token", "IDP", "idp", "lock"})
-	if len(ev) == 0 {
-		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "import"}}
-	}
-	return types.Hypothesis{
-		ID:        "hyp_herdlock_det",
-		Author:    "deterministic.cache_stampede",
-		Class:     "cache_stampede",
-		Mechanism: "When the shared refresh token expires, all workers stampede the IDP at once (no coalescing on refresh). The IDP throttles, refreshes take longer, more requests pile up, and the auth queue sustains after the trigger because new arrivals keep needing the still-stale token.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "COLLAPSE_RECOVERED",
-		Signals:          []string{"idp_qps_spike", "auth_queue_grows"},
-		Falsifier:        "If one worker refreshes while others wait for the fresh token (single-flight), the herd disappears.",
-		Prior:            0.80,
-	}
-}
-
-func detHypColdstart(targetDir string) types.Hypothesis {
-	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"restart", "backlog", "replay", "buffer"})
-	if len(ev) == 0 {
-		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "import"}}
-	}
-	return types.Hypothesis{
-		ID:        "hyp_coldstart_det",
-		Author:    "deterministic.recovery",
-		Class:     "recovery",
-		Mechanism: "After a restart wave the service must replay a backlog of buffered work and simultaneously accept live traffic. Without slow-start (admission ramp), the replay saturates the service while live traffic queues, both pile onto each other, and the service never catches up: the queue is deeper after the recovery window than before.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.0, DurationS: 30},
-		PredictedVerdict: "METASTABLE_STUCK",
-		Signals:          []string{"backlog_growing", "no_slow_start"},
-		Falsifier:        "If slow-start is added (accept live traffic at 10% for 20 s after restart, ramp over 30 s), the backlog clears within the recovery window.",
-		Prior:            0.70,
-	}
-}
-
-func detHypTimeoutcascade(targetDir string) types.Hypothesis {
-	ev := scanForFirstMatch(targetDir, "src/edge/main.go", []string{"Timeout", "time.Duration", "RequestTimeout"})
-	if len(ev) == 0 {
-		ev = scanForFirstMatch(targetDir, "src/edge/index.js", []string{"timeout"})
-	}
-	if len(ev) == 0 {
-		ev = []types.EvidenceRef{{File: "src/edge/main.go", Line: 1, Quote: "package main"}}
-	}
-	return types.Hypothesis{
-		ID:        "hyp_timeoutcascade_det",
-		Author:    "deterministic.retry_timeout",
-		Class:     "retry_timeout",
-		Mechanism: "The edge's upstream timeout is shorter than the backend's p99. Under load the backend's p99 grows past the edge timeout; the edge cancels, retries, the backend keeps doing the original work (no cancellation), and offered load doubles or triples. The cascade sustains after the trigger window because the backend is still finishing cancelled requests.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "COLLAPSE_RECOVERED",
-		Signals:          []string{"retries_amplified", "p99_blows_up"},
-		Falsifier:        "If the edge's timeout is set above the backend's p99 (with a safety margin), the cascade does not fire.",
-		Prior:            0.75,
-	}
-}
-
-func scanForFirstMatch(targetDir, relPath string, needles []string) []types.EvidenceRef {
-	b, err := os.ReadFile(filepath.Join(targetDir, relPath))
-	if err != nil {
-		return nil
-	}
-	for i, line := range strings.Split(string(b), "\n") {
-		for _, n := range needles {
-			if strings.Contains(line, n) {
-				q := strings.TrimSpace(line)
-				if len(q) > 60 {
-					q = q[:60]
-				}
-				return []types.EvidenceRef{{File: relPath, Line: i + 1, Quote: q}}
-			}
-		}
-	}
-	return nil
-}
-
-func detHypUnboundq(targetDir string) types.Hypothesis {
-	ev := []types.EvidenceRef{}
-	path := "src/main.go"
-	full := filepath.Join(targetDir, path)
-	if b, err := os.ReadFile(full); err == nil {
-		for i, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "items = append(q.items, j)") || strings.Contains(line, "q.items = append") {
-				ev = append(ev, types.EvidenceRef{File: path, Line: i + 1, Quote: "q.items = append"})
-				break
-			}
-		}
-	}
-	if len(ev) == 0 {
-		ev = append(ev, types.EvidenceRef{File: path, Line: 1, Quote: "package main"})
-	}
-	return types.Hypothesis{
-		ID:        "hyp_unboundq_det",
-		Author:    "deterministic.pools_queues",
-		Class:     "pools_queues",
-		Mechanism: "The queue is an unbounded in-process slice (q.items). Arrivals append under q.mu; workers pop under the same mutex. When arrival rate exceeds the drain rate (16 workers * 100 jobs/s = 1600 jobs/s at 10 ms each), the queue grows unboundedly. Request latency climbs until clients time out; the process keeps serving stale work from the queue head even after the trigger window ends.",
-		Evidence:  ev,
-		Env:       types.HypEnv{},
-		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
-		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
-		Signals:          []string{"queue_overflow", "p99_blows_up"},
-		Falsifier:        "If bounding the queue at 10k items and shedding on push restores stable goodput at the same load, the unbounded queue is confirmed.",
-		Prior:            0.80,
-	}
 }

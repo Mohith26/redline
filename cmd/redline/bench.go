@@ -23,7 +23,7 @@ import (
 
 func cmdBenchImpl(args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
-	targetsFlag := fs.String("targets", "retrystorm,mailgate,unboundq,poolhog,stampede,herdlock,coldstart,timeoutcascade", "comma-separated target names under bench/targets/")
+	targetsFlag := fs.String("targets", "", "comma-separated target names under bench/targets/ (default: every subdir with a target.yaml)")
 	methodsFlag := fs.String("methods", "team", "comma-separated method names: random, sweep, single_agent, team")
 	seedsFlag := fs.String("seeds", "1", "comma-separated seeds")
 	outFlag := fs.String("out", "results/S1.json", "results path; cells are appended as JSON array")
@@ -49,6 +49,12 @@ func cmdBenchImpl(args []string) error {
 		return err
 	}
 	targets := splitCSV(*targetsFlag)
+	if len(targets) == 0 {
+		// Default: enumerate every subdirectory of benchRoot that has a
+		// target.yaml. This replaces a hard-coded list of names so bench.go
+		// stays target-name-agnostic (Section 0A.8 integrity rule).
+		targets = discoverTargets(*benchRoot)
+	}
 	methods := splitCSV(*methodsFlag)
 	seeds := splitInts(*seedsFlag)
 
@@ -85,6 +91,25 @@ func cmdBenchImpl(args []string) error {
 	}
 	fmt.Printf("bench: done; %d cells written to %s\n", len(cells), *outFlag)
 	return nil
+}
+
+// discoverTargets returns every subdirectory of root that has a target.yaml.
+// The list is sorted lexicographically for determinism.
+func discoverTargets(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, e.Name(), "target.yaml")); err == nil {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 func splitCSV(s string) []string {
