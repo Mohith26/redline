@@ -6,17 +6,22 @@ location:
     - {file: src/aggr/main.go, line_start: 16, line_end: 40}
     - {file: src/aggr/main.go, line_start: 42, line_end: 63}
 mechanism: |
-  Each user request issues 20 parallel sub-calls to the shard service.
-  Each sub-call does up to 2 retries with no backoff. One user request
-  can generate up to 40 shard requests, so offered load on the shard
-  is 40x the user rate. Under a mild spike the shard's per-request
-  latency rises past the aggregator's 500 ms timeout on a few calls;
-  retries double load, which times out more calls. The whole system
-  wedges and does not recover without restart.
+  Each user request issues 20 parallel sub-calls to the shard service,
+  each with a 500 ms client timeout and up to 2 attempts with no backoff,
+  and the user client retries a failed request once. The shard serves
+  about 1,000 calls/s (per-call latency is 5 ms + 1 ms per call in
+  flight, and an abandoned call keeps running). At the 28 rps baseline
+  the shard sees 560 calls/s (about 56% busy, ~12 ms per call). A 2x
+  surge (1,120 calls/s) pushes in-flight calls past the point where
+  latency exceeds the 500 ms sub-call timeout; from then on every
+  sub-call times out and is retried and every user request is retried,
+  so the shard is offered up to 80 calls per user request (2,240
+  calls/s at baseline, 1,120 calls/s even at half load) and the system
+  stays wedged after the surge ends.
 known_trigger:
   env:
     client_retry: {max: 1, backoff: none, timeout_ms: 1500}
   trigger:
-    load: 1.5
+    load: 2.0
     duration_s: 20
 expected_verdict: METASTABLE

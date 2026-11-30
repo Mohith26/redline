@@ -11,14 +11,17 @@ mechanism: |
   replay runs as a background task after the server is already accepting
   traffic, and the load balancer sends a restarted replica its full share
   at once (no slow start). Requests queue behind the blocked loop, time
-  out, and clients retry (3x, no backoff). Every request also does a
+  out, and clients retry (5x, no backoff). Every request also does a
   blocking 30 ms session-store write on the event loop, so a replica
-  serves about 33 rps; once the replay ends, the retried and abandoned
-  backlog plus the amplified arrival rate stay above what the fleet can
-  serve, even at half the baseline load.
+  serves about 33 rps (about 200 rps for the fleet, 65% busy at the
+  130 rps baseline). Abandoned requests still run, so once the replicas
+  are behind every attempt times out: the fleet is offered up to 6
+  attempts per user request (780/s at baseline, 390/s even at half
+  load, against ~200/s of capacity) and the backlog only grows after
+  the replay ends.
 known_trigger:
   env:
-    client_retry: {max: 3, backoff: none, timeout_ms: 1000}
+    client_retry: {max: 5, backoff: none, timeout_ms: 1000}
   trigger:
     restart_wave: {k: 3}
     load: 1.0

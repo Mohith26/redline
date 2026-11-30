@@ -11,8 +11,10 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 IDP_URL = os.environ.get("IDP_URL", "http://idp:8081")
+REQUEST_BUDGET_S = float(os.environ.get("REQUEST_BUDGET_S", "2.0"))
 
 state = {"token": "", "exp": 0.0, "lock": asyncio.Lock(), "http": None}
 
@@ -46,8 +48,12 @@ app = FastAPI(lifespan=lifespan)
 
 @app.get("/")
 async def root():
-    tok = await get_token()
-    r = await state["http"].get(IDP_URL + "/api", headers={"Authorization": tok})
+    try:
+        async with asyncio.timeout(REQUEST_BUDGET_S):
+            tok = await get_token()
+            r = await state["http"].get(IDP_URL + "/api", headers={"Authorization": tok})
+    except TimeoutError:
+        return JSONResponse({"error": "request budget exceeded"}, status_code=504)
     return {"status": r.status_code}
 
 
