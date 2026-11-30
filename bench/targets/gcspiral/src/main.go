@@ -53,7 +53,7 @@ func summarize(rows []Row) Summary {
 }
 
 var (
-	reportRows = envInt("REPORT_ROWS", 4096)
+	reportRows = envInt("REPORT_ROWS", 8192)
 	rowBytes   = envInt("ROW_BYTES", 2048)
 )
 
