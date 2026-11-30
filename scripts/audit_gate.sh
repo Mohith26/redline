@@ -108,6 +108,18 @@ else
   say_fail "results/zoo_validation.json missing"
 fi
 
+echo "[9b] results/S2.json code-access ablation present"
+if [[ -f results/S2.json ]]; then
+  n=$(python3 -c "import json; print(len(json.load(open('results/S2.json'))['rows']))" 2>/dev/null || echo 0)
+  if [[ "$n" -ge 10 ]]; then
+    say_pass "S2 ablation has $n rows"
+  else
+    say_fail "S2 ablation has $n rows (expected >=10)"
+  fi
+else
+  say_fail "results/S2.json missing"
+fi
+
 echo "[10] results/S4.json has new cores study (not Phase 0 feasibility only)"
 if [[ -f results/S4.json ]]; then
   # New format: rows[] with cores + load_rps + goodput_baseline + goodput_at_1_4x.

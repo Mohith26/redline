@@ -61,14 +61,14 @@ EOF
 
   # Baseline @ 1.0x, 30 s.
   BASE_LOG="$TMP/base-$CORES.jsonl"
-  "$RL_LOAD" --target "http://127.0.0.1:$PORT" --rate "$BASELINE_RPS" --duration 30s --warmup 5s --slo-ms 500 --retry-max 0 --arrival-seed $CORES --template-seed $CORES --agg-json "$BASE_LOG" --mix "GET:/inbox:1.0" >/dev/null 2>&1 || true
+  "$RL_LOAD" --target "http://127.0.0.1:$PORT" --rate "$BASELINE_RPS" --duration 30s --warmup 5s --slo-ms 500 --retry-max 0 --arrival-seed $CORES --template-seed $CORES --agg-json "$BASE_LOG" --mix "GET:/inbox?user={user}:0.7,POST:/send?user={user}:0.2,GET:/search?user={user}&q={word}:0.1" >/dev/null 2>&1 || true
   BASE_GP=$(awk '{if (match($0,/goodput_2xx_within_slo":[0-9.]+/)) {v=substr($0,RSTART+length("goodput_2xx_within_slo\":"), RLENGTH-length("goodput_2xx_within_slo\":")); sum+=v+0; n++}} END{if (n>0) printf "%.3f", sum/n; else print "0.0"}' "$BASE_LOG")
 
   # Load @ 1.4x, 30 s.
   LOAD_LOG="$TMP/load-$CORES.jsonl"
   LOAD_RATE=$(echo "$BASELINE_RPS * 1.4" | awk '{print int($1*$3)}' - <<< "")
   LOAD_RATE=$(( BASELINE_RPS * 14 / 10 ))
-  "$RL_LOAD" --target "http://127.0.0.1:$PORT" --rate "$LOAD_RATE" --duration 30s --warmup 5s --slo-ms 500 --retry-max 0 --arrival-seed $((CORES+100)) --template-seed $((CORES+100)) --agg-json "$LOAD_LOG" --mix "GET:/inbox:1.0" >/dev/null 2>&1 || true
+  "$RL_LOAD" --target "http://127.0.0.1:$PORT" --rate "$LOAD_RATE" --duration 30s --warmup 5s --slo-ms 500 --retry-max 0 --arrival-seed $((CORES+100)) --template-seed $((CORES+100)) --agg-json "$LOAD_LOG" --mix "GET:/inbox?user={user}:0.7,POST:/send?user={user}:0.2,GET:/search?user={user}&q={word}:0.1" >/dev/null 2>&1 || true
   LOAD_GP=$(awk '{if (match($0,/goodput_2xx_within_slo":[0-9.]+/)) {v=substr($0,RSTART+length("goodput_2xx_within_slo\":"), RLENGTH-length("goodput_2xx_within_slo\":")); sum+=v+0; n++}} END{if (n>0) printf "%.3f", sum/n; else print "0.0"}' "$LOAD_LOG")
 
   if [[ $first -eq 0 ]]; then echo "," >> "$RESULTS.tmp"; fi
