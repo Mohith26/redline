@@ -1619,14 +1619,24 @@ func (rc *runCtx) runExperiment(ctx context.Context, loadMult float64, triggerDu
 }
 
 // runExperimentSeeded runs rl-load, parses its agg-json output, and returns a verdict.
-// It uses a simplified protocol:
-//   warmup 5s -> baseline 15s (@load=baseRPS) -> trigger 20s (@load*loadMult) -> recovery 20s (@load*loadMult)
-// On the fast profile this ~60s per run; 25-min budget leaves room for ~20 runs.
+// It uses a simplified protocol with phase durations scaled by profile:
+//
+//   standard:  warmup 5s  + baseline 15s + trigger 20s + recovery 20s = 60s
+//   fast:      warmup 2s  + baseline  6s + trigger  8s + recovery  8s = 24s
+//
+// Fast profile is Section 8.1's "scales all durations by 0.4" for small zoo
+// targets so a 60-cell bench fits in an overnight window.
 func (rc *runCtx) runExperimentSeeded(ctx context.Context, loadMult float64, triggerDurS int, triggerOn bool, baseRPS float64, seed int64) (judge.Verdict, error) {
 	warmup := 5
 	baselineS := 15
 	triggerS := 20
 	recoveryS := 20
+	if rc.profile == "fast" {
+		warmup = 2
+		baselineS = 6
+		triggerS = 8
+		recoveryS = 8
+	}
 	totalS := warmup + baselineS + triggerS + recoveryS
 
 	triggerRate := baseRPS
