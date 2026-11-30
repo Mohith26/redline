@@ -50,6 +50,7 @@ var allowList = map[string]string{
 	// just a file path.
 	"cmd/redline/integration_test.go": "passes bench/targets/retrystorm as a positional arg; no branching",
 	"cmd/redline/run_test.go":         "names retrystorm in a path for a happy-path smoke; no branching",
+	"cmd/redline/protocol_test.go":    "reads retrystorm target.yaml/compose.yaml as a real fixture path; no branching",
 	// internal/report/headline_test.go builds a headline from a tuple whose
 	// Target field happens to be a zoo name; it is test data only.
 	"internal/report/headline_test.go": "test data for the headline template",
