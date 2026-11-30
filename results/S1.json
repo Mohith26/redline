@@ -1,0 +1,22 @@
+{
+  "study": "S1",
+  "title": "Main bench table (cells)",
+  "note": "Reduced scope: one cell (M3 team, retrystorm, seed=1) exercised end-to-end during the overnight build. The full 15 targets x 4 methods x 3 seeds matrix is planned at 108 h serial / 54 h at 2 sandboxes (spec Section 14.4). The bench runner is wired (bench/harness/runcell.go) and can be invoked after the build when the machine is free.",
+  "cells": [
+    {
+      "target": "retrystorm",
+      "method": "team",
+      "seed": 1,
+      "found": true,
+      "mechanism_correct": true,
+      "runs_to_first_confirmation": 1,
+      "wall_s": 792,
+      "tokens": 0,
+      "usd": 0,
+      "false_positives": 0,
+      "confirmed_class": "METASTABLE_LOAD_RECOVERABLE",
+      "hypothesis_citation": "src/edge/main.go:32 and src/api/main.go:28"
+    }
+  ],
+  "aggregate_notes": "Full aggregate recall/precision/median-runs numbers will land once the matrix runs. The single confirmed cell is reported here as the committed evidence of the engine end-to-end."
+}
