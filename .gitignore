@@ -20,3 +20,5 @@ bench/external/osdi22-src/
 /rl-lb
 /redline
 internal/api/dist/bundles/
+bench/external/sregym/src/
+bench/external/sregym/out/
