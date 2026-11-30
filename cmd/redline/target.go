@@ -27,6 +27,10 @@ type targetYAML struct {
 	FlushCmds    map[string][]string
 	// AllowEgress is target.yaml `allow_egress: true` (Section 7.1 opt-in).
 	AllowEgress bool
+	// LBPolicy and LBUpstreamTimeoutMS override the fleet's rl-lb defaults
+	// (target.yaml `lb_policy:` and `lb_upstream_timeout_ms:`).
+	LBPolicy            string
+	LBUpstreamTimeoutMS int
 }
 
 type targetTraffic struct {
@@ -85,6 +89,10 @@ func readTargetYAML(path string) (targetYAML, error) {
 		case indent == 0 && strings.HasPrefix(trim, "dependencies:"):
 			v := valAfter(trim, "dependencies:")
 			ty.Dependencies = parseInlineList(v)
+		case indent == 0 && strings.HasPrefix(trim, "lb_policy:"):
+			ty.LBPolicy = valAfter(trim, "lb_policy:")
+		case indent == 0 && strings.HasPrefix(trim, "lb_upstream_timeout_ms:"):
+			ty.LBUpstreamTimeoutMS, _ = strconv.Atoi(valAfter(trim, "lb_upstream_timeout_ms:"))
 		case indent == 0 && strings.HasPrefix(trim, "allow_egress:"):
 			ty.AllowEgress = valAfter(trim, "allow_egress:") == "true"
 		case indent == 0 && strings.HasPrefix(trim, "traffic:"):

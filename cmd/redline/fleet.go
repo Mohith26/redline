@@ -3,11 +3,14 @@
 // dependencies run once each. The target's compose.yaml stays the source of
 // truth for services; the engine only writes a compose override on top.
 //
-// rl-lb defaults (Section 7.2 leaves them open; these match the zoo
-// validation harness so a target calibrated there behaves the same here):
-// round_robin, per-try upstream timeout of half the SLO (at least 100 ms),
-// one retry on the next upstream, active /healthz checks every 1 s with a
-// 300 ms timeout and 2 successes to mark healthy, no outlier ejection.
+// rl-lb defaults (Section 7.2 leaves them open). They are identical to the
+// zoo validation harness (bench/harness DefaultLB) so a target calibrated
+// there behaves the same here: least_conn, a 5 s per-try upstream timeout
+// (longer than every client timeout, so the LB adds no retry layer on slow
+// responses), one retry on the next upstream (transport errors only),
+// active /healthz checks every 1 s with a 300 ms timeout and 2 successes to
+// mark healthy, no outlier ejection. target.yaml `lb_policy:` and
+// `lb_upstream_timeout_ms:` override the first two.
 package main
 
 import (
@@ -29,10 +32,29 @@ const rlLBImage = "redline-rl-lb:engine"
 
 func (rc *runCtx) fleetMode() bool { return rc.target.Replicas > 1 }
 
+// Fleet rl-lb defaults; keep in step with bench/harness DefaultLB.
+const (
+	defaultLBPolicy            = "least_conn"
+	defaultLBUpstreamTimeoutMS = 5000
+)
+
+// lbPolicy is the fleet's default selection policy (target.yaml may override).
+func (rc *runCtx) lbPolicy() string {
+	if rc.target.LBPolicy != "" {
+		return rc.target.LBPolicy
+	}
+	return defaultLBPolicy
+}
+
+// lbConfig renders the full rl-lb config with the given policy ("" means
+// the fleet default).
 func (rc *runCtx) lbConfig(policy string) []byte {
-	to := rc.target.Traffic.SLOMS / 2
-	if to < 100 {
-		to = 100
+	if policy == "" {
+		policy = rc.lbPolicy()
+	}
+	to := rc.target.LBUpstreamTimeoutMS
+	if to <= 0 {
+		to = defaultLBUpstreamTimeoutMS
 	}
 	ups := make([]string, 0, rc.target.Replicas)
 	for i := 1; i <= rc.target.Replicas; i++ {
@@ -60,7 +82,7 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 		return "", err
 	}
 	lbPath, _ := filepath.Abs(filepath.Join(rc.runsDir, "lb.json"))
-	if err := os.WriteFile(lbPath, rc.lbConfig("round_robin"), 0o644); err != nil {
+	if err := os.WriteFile(lbPath, rc.lbConfig(""), 0o644); err != nil {
 		return "", err
 	}
 	path := filepath.Join(rc.runsDir, "compose.override.yaml")
