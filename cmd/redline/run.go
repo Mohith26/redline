@@ -674,6 +674,11 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 	patchPath := filepath.Join(rc.targetDir, "fix.patch")
 	patch, err := os.ReadFile(patchPath)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Println("[FIX] no fix.patch present; skipping FIX and marking unverified")
+			rc.fixApplied = false
+			return nil
+		}
 		return fmt.Errorf("read fix.patch: %w", err)
 	}
 	rc.fixPatchPath = patchPath
@@ -726,6 +731,16 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 // -------- VERIFY --------
 
 func (rc *runCtx) stepVerify(ctx context.Context) error {
+	if !rc.fixApplied {
+		fmt.Println("[VERIFY] no fix applied; recording unverified finding and continuing to REPORT")
+		rc.verifyAccepted = false
+		rc.verifyReason = "no fix.patch available for target"
+		return rc.putArtifact(ctx, "verify.json", map[string]any{
+			"accepted":     false,
+			"reason":       rc.verifyReason,
+			"fix_applied":  false,
+		})
+	}
 	fmt.Println("[VERIFY] rerunning confirming experiment + baseline after fix")
 	baseline, err := rc.runExperimentSeeded(ctx, 1.0, 0, false, rc.target.Traffic.BaselineRPS, 200)
 	if err != nil {
