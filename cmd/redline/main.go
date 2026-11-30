@@ -61,25 +61,11 @@ func run(args []string) error {
 	}
 }
 
-// cmdRun handles `redline run <link>`.
-func cmdRun(args []string) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	profile := fs.String("profile", "standard", "run profile: standard or fast")
-	llmMode := fs.String("llm", "ollama", "llm mode: ollama, cassette, anthropic, openai")
-	_ = profile
-	_ = llmMode
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: redline run <link>")
-	}
-	return errors.New("not implemented yet (W0 scaffolding)")
-}
+// cmdRun handles `redline run <link>`. Implementation lives in run.go so
+// the surface of main.go stays small.
+func cmdRun(args []string) error { return cmdRunImpl(args) }
 
-func cmdCheck(args []string) error  { return errors.New("not implemented yet") }
-func cmdBench(args []string) error  { return errors.New("not implemented yet") }
-func cmdReplay(args []string) error { return errors.New("not implemented yet") }
+func cmdBench(args []string) error { return errors.New("not implemented yet") }
 
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -90,5 +76,3 @@ func cmdServe(args []string) error {
 	fmt.Fprintf(os.Stderr, "redline serve: listening on http://%s\n", *addr)
 	return api.Start(*addr)
 }
-
-func cmdMCP(args []string) error { return errors.New("not implemented yet") }
