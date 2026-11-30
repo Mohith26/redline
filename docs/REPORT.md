@@ -79,7 +79,7 @@ Goodput fraction at each core count and load multiplier, measured at the commit 
 | 4 <!-- src: results/S4.json#rows[2] --> | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
 | 8 <!-- src: results/S4.json#rows[3] --> | 0.906 | 0.000 | 0.000 | 0.000 | 0.000 |
 
-What it suggests: at 8 cores the service tips over at a load that 2 and 4 cores handle fine, which is the shape I built mailgate to have. Why it is not a result yet: these runs used the older single-rate protocol (no separate baseline, trigger, and recovery windows) and ran before the load balancer started returning 502 on upstream failure. The re-run on the current protocol will replace this table.
+What it suggests: at 8 cores the service tipped over at a load that 2 and 4 cores handled fine. Why it is not a result yet: these runs used the older single-rate protocol (no separate baseline, trigger, and recovery windows), ran before the load balancer started returning 502 on upstream failure, and ran on an earlier version of mailgate. The target has since been retuned for the 6-replica fleet, so the re-run may or may not show the same core-count shape. The re-run on the current protocol and target will replace this table, whatever it shows.
 
 ## S5: orchestrator self-durability (measured in-process)
 
