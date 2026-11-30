@@ -40,6 +40,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/judge"
 	"github.com/Mohith26/redline/internal/levers"
+	"github.com/Mohith26/redline/internal/sandbox"
 	"github.com/Mohith26/redline/internal/types"
 )
 
@@ -433,9 +434,11 @@ func (rc *runCtx) leverEnv(ctx context.Context, fleet map[string][]*sandboxConta
 				env.LBControlURL = "http://" + line
 			}
 		}
-		// rl-lb is infrastructure, not a target service levers may act on.
-		delete(env.Fleet, "rl-lb")
 	}
+	// rl-lb and the ingress are infrastructure, not target services levers
+	// may act on.
+	delete(env.Fleet, "rl-lb")
+	delete(env.Fleet, sandbox.ComposeIngressService)
 	return env
 }
 
@@ -574,7 +577,6 @@ func (rc *runCtx) startLoad(ctx context.Context, rate float64, durS int, g genCo
 	}
 	return &loadProc{cmd: cmd, stderr: &eb, cancel: cancel}, nil
 }
-
 
 func waitControl(ctx context.Context, addr string, d time.Duration) error {
 	cl := &http.Client{Timeout: 500 * time.Millisecond}

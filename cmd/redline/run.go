@@ -429,13 +429,13 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	// entry behind rl-lb (Section 7.2, fleet.go).
 	var override string
 	var err error
+	if err := ensureLBImage(ctx); err != nil {
+		return fmt.Errorf("rl-lb image: %w", err)
+	}
 	if rc.fleetMode() {
-		if err := ensureLBImage(ctx); err != nil {
-			return fmt.Errorf("rl-lb image: %w", err)
-		}
 		override, err = rc.writeFleetOverride()
 	} else {
-		override, err = rc.writeComposeOverride()
+		override, err = rc.writeSingleOverride()
 	}
 	if err != nil {
 		return fmt.Errorf("compose override: %w", err)
@@ -528,46 +528,6 @@ func copyDir(src, dst string) error {
 	})
 }
 
-func (rc *runCtx) writeComposeOverride() (string, error) {
-	if err := rc.pickHostPorts(); err != nil {
-		return "", err
-	}
-	// Written to runs/<inv>/compose.override.yaml so compose picks it up.
-	// For the entry service we also re-bind the port to 0 on the host so
-	// concurrent `redline run` invocations (bench harness, parallel
-	// validation fleets) do not fight over a single published port. The
-	// actual bound port is discovered after `compose up` via `compose port`.
-	path := filepath.Join(rc.runsDir, "compose.override.yaml")
-	var sb strings.Builder
-	sb.WriteString("services:\n")
-	entry := rc.target.Entry
-	if entry != "" {
-		sb.WriteString("  " + entry + ":\n")
-		sb.WriteString("    labels:\n")
-		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
-		sb.WriteString("      redline.managed: \"true\"\n")
-		// "ports: !override" REPLACES the base compose's ports stanza. The
-		// host port is picked by pickHostPort (loopback only, outside the
-		// OS ephemeral range) so a fleet restart can re-bind it even after a
-		// run that left thousands of client sockets in TIME_WAIT.
-		sb.WriteString("    ports: !override\n")
-		sb.WriteString("      - \"127.0.0.1:" + strconv.Itoa(rc.hostPorts[0]) + ":" + strconv.Itoa(rc.target.Port) + "\"\n")
-	}
-	for _, s := range rc.target.Dependencies {
-		if s == "" {
-			continue
-		}
-		sb.WriteString("  " + s + ":\n")
-		sb.WriteString("    labels:\n")
-		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
-		sb.WriteString("      redline.managed: \"true\"\n")
-	}
-	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
 // composeArgs builds `docker compose -f <file> [-f override] --project-name <p> <subcmd...>`.
 func (rc *runCtx) composeArgs(subcmd ...string) []string {
 	args := []string{"compose", "-f", rc.composeFile}
@@ -601,10 +561,7 @@ func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 }
 
 func (rc *runCtx) discoverEntryPort(ctx context.Context) (int, error) {
-	svc, port := rc.target.Entry, rc.target.Port
-	if rc.fleetMode() {
-		svc, port = "rl-lb", 8080
-	}
+	svc, port := rc.ingress()
 	out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", svc, strconv.Itoa(port)), 30*time.Second)
 	if err != nil {
 		return 0, err

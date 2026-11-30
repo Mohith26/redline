@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +89,38 @@ func TestAnswerKeyNeverCopiedOrShown(t *testing.T) {
 	}
 	if _, err := readLine(filepath.Join(src, "truth"+".yaml"), 1); err == nil {
 		t.Fatal("readLine must refuse the answer key")
+	}
+}
+
+// The generated overrides must be valid compose on top of a real target.
+func TestOverridesRenderWithDockerCompose(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker not on PATH")
+	}
+	ty, err := readTargetYAML("../../bench/targets/retrystorm/target.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reps := range []int{1, 6} {
+		ty.Replicas = reps
+		rc := &runCtx{invID: "inv_test", projectName: "rl-inv_test", runsDir: t.TempDir(), target: ty,
+			composeFile: "../../bench/targets/retrystorm/compose.yaml"}
+		var ov string
+		if reps > 1 {
+			ov, err = rc.writeFleetOverride()
+		} else {
+			ov, err = rc.writeSingleOverride()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc.composeOverride = ov
+		out, err := exec.Command("docker", rc.composeArgs("config")...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("replicas=%d compose config: %v\n%s", reps, err, out)
+		}
+		if !strings.Contains(string(out), "internal: true") {
+			t.Fatalf("replicas=%d: network is not internal:\n%s", reps, out)
+		}
 	}
 }

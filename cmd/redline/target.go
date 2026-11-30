@@ -25,6 +25,8 @@ type targetYAML struct {
 	Dependencies []string
 	Traffic      targetTraffic
 	FlushCmds    map[string][]string
+	// AllowEgress is target.yaml `allow_egress: true` (Section 7.1 opt-in).
+	AllowEgress bool
 }
 
 type targetTraffic struct {
@@ -83,6 +85,8 @@ func readTargetYAML(path string) (targetYAML, error) {
 		case indent == 0 && strings.HasPrefix(trim, "dependencies:"):
 			v := valAfter(trim, "dependencies:")
 			ty.Dependencies = parseInlineList(v)
+		case indent == 0 && strings.HasPrefix(trim, "allow_egress:"):
+			ty.AllowEgress = valAfter(trim, "allow_egress:") == "true"
 		case indent == 0 && strings.HasPrefix(trim, "traffic:"):
 			section = "traffic"
 		case indent == 0 && strings.HasPrefix(trim, "flush_commands:"):

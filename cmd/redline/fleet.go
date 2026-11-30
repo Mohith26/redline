@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Mohith26/redline/internal/sandbox"
 	"net"
 	"os"
 	"os/exec"
@@ -69,6 +70,16 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
 	}
 	var sb strings.Builder
+	// Section 7.1: the project network is internal (no route out); only
+	// rl-lb also joins a second network so its ports can be published on
+	// 127.0.0.1.
+	sb.WriteString("networks:\n  default:\n")
+	if !rc.target.AllowEgress {
+		sb.WriteString("    internal: true\n")
+	}
+	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
+	sb.WriteString("  " + sandbox.ComposeIngressService + ":\n")
+	sb.WriteString("    labels:\n      redline.managed: \"true\"\n      redline.investigation: \"" + rc.invID + "\"\n")
 	sb.WriteString("services:\n")
 	sb.WriteString("  " + rc.target.Entry + ":\n")
 	sb.WriteString("    ports: !reset []\n")
@@ -80,6 +91,7 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 			continue
 		}
 		sb.WriteString("  " + d + ":\n")
+		sb.WriteString("    ports: !reset []\n")
 		lab(&sb)
 	}
 	sb.WriteString("  rl-lb:\n")
@@ -89,6 +101,7 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 	sb.WriteString("    volumes:\n      - \"" + lbPath + ":/etc/rl-lb/config.json:ro\"\n")
 	sb.WriteString(fmt.Sprintf("    ports:\n      - \"127.0.0.1:%d:8080\"\n      - \"127.0.0.1:%d:9090\"\n", rc.hostPorts[0], rc.hostPorts[1]))
 	sb.WriteString("    mem_limit: 128m\n")
+	sb.WriteString("    networks: [default, " + sandbox.ComposeIngressService + "]\n")
 	sb.WriteString("    depends_on: [" + rc.target.Entry + "]\n")
 	return path, os.WriteFile(path, []byte(sb.String()), 0o644)
 }
@@ -118,6 +131,36 @@ func (rc *runCtx) pickHostPorts() error {
 	return nil
 }
 
+// writeSingleOverride is the replicas=1 topology: the target's compose as
+// written, sandboxed by internal/sandbox.ComposeOverride (internal network,
+// no published target ports, one rl-lb ingress). The ingress host port is
+// pinned to a loopback port picked by pickHostPorts so restarts can re-bind.
+func (rc *runCtx) writeSingleOverride() (string, error) {
+	if err := rc.pickHostPorts(); err != nil {
+		return "", err
+	}
+	svcs := append([]string{}, rc.target.Dependencies...)
+	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
+		InvestigationID: rc.invID, Entry: rc.target.Entry, Port: rc.target.Port,
+		Services: svcs, AllowEgress: rc.target.AllowEgress, IngressImage: rlLBImage,
+	})
+	if err != nil {
+		return "", err
+	}
+	p := strconv.Itoa(rc.target.Port)
+	ov = strings.Replace(ov, `"127.0.0.1::`+p+`"`, fmt.Sprintf(`"127.0.0.1:%d:%s"`, rc.hostPorts[0], p), 1)
+	path := filepath.Join(rc.runsDir, "compose.override.yaml")
+	return path, os.WriteFile(path, []byte(ov), 0o644)
+}
+
+// ingress returns the service and container port the load generator talks to.
+func (rc *runCtx) ingress() (string, int) {
+	if rc.fleetMode() {
+		return "rl-lb", 8080
+	}
+	return sandbox.ComposeIngressService, rc.target.Port
+}
+
 // rebindPorts picks new host ports and rewrites the override (used when a
 // restart could not re-bind the old port).
 func (rc *runCtx) rebindPorts() error {
@@ -125,7 +168,7 @@ func (rc *runCtx) rebindPorts() error {
 	if rc.fleetMode() {
 		rc.composeOverride, err = rc.writeFleetOverride()
 	} else {
-		rc.composeOverride, err = rc.writeComposeOverride()
+		rc.composeOverride, err = rc.writeSingleOverride()
 	}
 	return err
 }
