@@ -4,6 +4,8 @@ runs/
 CLAUDE.md
 .DS_Store
 /bin/
+# Prevent accidental commits of the built redline CLI at repo root.
+/redline
 web/node_modules/
 web/dist/
 web/*.tsbuildinfo

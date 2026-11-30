@@ -108,6 +108,21 @@ func (v *Validator) ValidateJSON(kind Kind, raw []byte) error {
 	return v.Validate(kind, doc)
 }
 
+// Raw returns the parsed JSON Schema for the kind as a generic map, suitable
+// for passing to Ollama's `format: <schema>` parameter.
+func Raw(kind Kind) (any, error) {
+	name := string(kind) + ".schema.json"
+	data, err := files.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 // Kinds returns all known kinds in alphabetical order.
 func Kinds() []Kind {
 	out := make([]Kind, 0, len(compiled))

@@ -1,29 +1,67 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+// InvestigationPage is the live view. It composes:
+//   - PhaseRail across the top
+//   - TopologyCanvas (left-main) + GoodputLine stacked under it
+//   - CaseBoard (right-aside)
+//   - NodeInspector as a floating pane when a node is clicked
+//
+// Data arrives over SSE at /api/events?inv=<id>. Event handlers push
+// into local state; refs are used only inside the canvas components.
+//
+// If the SSE stream is unavailable we still fetch the replay bundle so
+// the goodput line + topology show something. The orchestrator for a
+// freshly-created investigation isn't wired yet; it falls through to
+// the demo bundle server-side. That matches the StartPage expectation.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 
 import { TopologyCanvas } from '../components/TopologyCanvas';
 import { GoodputLine } from '../components/GoodputLine';
-import type { Frame, Topology, ReplayEvent } from '../types/replay';
-import { getReplay } from '../lib/api';
-
-// InvestigationPage shows the live view. For now the "live" SSE
-// stream is the demo bundle paced at 10 Hz by the Go server. The
-// page subscribes to /api/live/{id} and renders topology + goodput
-// as frames arrive. The case board is still fixture data.
-
-const PHASES = ['Map', 'Suspect', 'Test', 'Trace', 'Fix', 'Verify'] as const;
+import { PhaseRail, PHASES } from '../components/PhaseRail';
+import type { PhaseEvent } from '../lib/sse';
+import { CaseBoard } from '../components/CaseBoard';
+import { NodeInspector } from '../components/NodeInspector';
+import { EventTimeline } from '../components/EventTimeline';
+import { subscribeLive } from '../lib/sse';
+import {
+  buildEventsURL,
+  getHypotheses,
+  getInvestigation,
+  getReplay,
+} from '../lib/api';
+import type { Hypothesis, InvestigationSummary } from '../lib/api';
+import type { Frame, ReplayEvent, Topology } from '../types/replay';
 
 export function InvestigationPage() {
   const { id = 'demo' } = useParams();
+  const [search] = useSearchParams();
+  const targetFromQuery = search.get('target');
+
+  const [summary, setSummary] = useState<InvestigationSummary | null>(null);
   const [topology, setTopology] = useState<Topology | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [goodput, setGoodput] = useState<[number, number][]>([]);
   const [events, setEvents] = useState<ReplayEvent[]>([]);
-  const esRef = useRef<EventSource | null>(null);
+  const [hypotheses, setHypotheses] = useState<Hypothesis[]>([]);
+  const [phase, setPhase] = useState<PhaseEvent | null>(null);
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [streamState, setStreamState] = useState<'connecting' | 'live' | 'done' | 'error'>('connecting');
+  const didFetchReplayRef = useRef(false);
 
-  // Fetch the full bundle up front so the goodput line has its span,
-  // then subscribe to the SSE live stream for the moving playhead.
+  // Fetch summary so the title and budget cap are known.
   useEffect(() => {
+    let cancelled = false;
+    getInvestigation(id)
+      .then((s) => !cancelled && setSummary(s))
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]);
+
+  // Fetch the full replay bundle up front so the goodput line has its
+  // span even before SSE frames arrive. Also pre-populates the topology.
+  useEffect(() => {
+    if (didFetchReplayRef.current) return;
+    didFetchReplayRef.current = true;
     let cancelled = false;
     getReplay(id)
       .then((b) => {
@@ -33,143 +71,98 @@ export function InvestigationPage() {
         setEvents(b.events);
       })
       .catch(() => {});
-    const es = new EventSource(`/api/live/${id}`);
-    esRef.current = es;
-    es.addEventListener('topology', (e) => {
-      try {
-        setTopology(JSON.parse((e as MessageEvent).data) as Topology);
-      } catch { /* ignore */ }
+    getHypotheses(id)
+      .then((hs) => !cancelled && setHypotheses(hs))
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]);
+
+  // Subscribe to live events.
+  useEffect(() => {
+    setStreamState('connecting');
+    const url = buildEventsURL(id);
+    const stream = subscribeLive(url, {
+      topology: (t) => {
+        setTopology(t);
+        setStreamState('live');
+      },
+      frame: (f) => {
+        setFrame(f);
+        setStreamState('live');
+      },
+      phase: (p) => setPhase(p),
+      hypotheses: (h) => setHypotheses(h),
+      done: () => setStreamState('done'),
+      error: () => setStreamState('error'),
     });
-    es.addEventListener('frame', (e) => {
-      try {
-        setFrame(JSON.parse((e as MessageEvent).data) as Frame);
-      } catch { /* ignore */ }
-    });
-    es.addEventListener('done', () => {
-      es.close();
-    });
-    es.onerror = () => {
-      // Server closes after done; ignore so we do not spam reconnects.
-    };
-    return () => {
-      cancelled = true;
-      es.close();
-    };
+    return () => stream.close();
   }, [id]);
 
   const t = frame?.t ?? 0;
-  const activePhase = pickPhase(t);
+  const activeIdx = phase ? PHASES.indexOf(phase.name as (typeof PHASES)[number]) : 0;
+  const title = useMemo(() => {
+    if (summary?.target?.ref) return summary.target.ref;
+    if (targetFromQuery) return targetFromQuery;
+    return 'investigation';
+  }, [summary, targetFromQuery]);
+
+  const budget = summary?.budget ?? { runs: 30, llm_tokens: 400000, llm_usd: 0 };
 
   return (
-    <div className="wide">
-      <div className="phase-rail">
-        <div className="phases">
-          {PHASES.map((p, i) => (
-            <span
-              key={p}
-              className={`phase ${activePhase === i ? 'active' : activePhase > i ? 'done' : ''}`}
-            >
-              {p}
-            </span>
-          ))}
+    <div className="wide investigation-page">
+      <header className="investigation-head">
+        <div>
+          <div className="inv-target dim">target</div>
+          <div className="inv-title">{title}</div>
         </div>
-        <div className="budget">
-          <span>elapsed <strong>{Math.round(t)}s</strong></span>
-          <span>runs <strong>12 / 30</strong></span>
-          <span>tokens <strong>18.4k</strong></span>
-          <span>$ <strong>0.00</strong></span>
+        <div className="inv-state">
+          <span className={`stream-pill stream-${streamState}`}>{streamStateLabel(streamState)}</span>
+          {summary?.state && <span className="chip-small">{summary.state}</span>}
+          {activeIdx >= 0 && PHASES[activeIdx] && (
+            <span className={`chip-small phase-tag phase-${PHASES[activeIdx].toLowerCase()}`}>{PHASES[activeIdx]}</span>
+          )}
         </div>
-      </div>
+      </header>
+
+      <PhaseRail current={phase} budget={budget} />
 
       <div className="investigation-grid">
         <section className="canvas-wrap">
           <h3>topology</h3>
           <div className="canvas-stack">
             {topology ? (
-              <TopologyCanvas topology={topology} frame={frame} />
+              <TopologyCanvas
+                topology={topology}
+                frame={frame}
+                onNodeClick={(id) => setSelectedNode(id)}
+                selectedNode={selectedNode}
+              />
             ) : (
               <div className="muted">loading topology</div>
             )}
             <GoodputLine series={goodput} events={events} playheadT={t} />
           </div>
+          <EventTimeline events={events} currentT={t} onPick={() => { /* InvestigationPage does not scrub */ }} />
+          {selectedNode && topology && (
+            <NodeInspector
+              topology={topology}
+              frame={frame}
+              nodeID={selectedNode}
+              onClose={() => setSelectedNode(null)}
+            />
+          )}
         </section>
-        <aside className="board-wrap">
-          <h3>case board</h3>
-          <div className="cards">
-            <HypothesisCard
-              klass="lock"
-              title="Lock and core scaling"
-              claim="Package-level mutex taken on every request; throughput falls as cores rise."
-              excerpt="gateway/session.go:88  sessionsMu.Lock()"
-              state="confirmed"
-              verdict="metastable"
-              href={`/finding/demo`}
-            />
-            <HypothesisCard
-              klass="retry"
-              title="Retry amplification"
-              claim="Client retries x3 with no backoff can amplify load during recovery."
-              excerpt="gateway/client.go:21  retries=3, backoff=none"
-              state="testing"
-            />
-            <HypothesisCard
-              klass="pool"
-              title="Pool exhaustion"
-              claim="Connection pool size 4 with 30 s acquire timeout."
-              excerpt="mailbox/db.go:14  maxOpen=4"
-              state="suspected"
-            />
-          </div>
-        </aside>
+        <CaseBoard hypotheses={hypotheses} />
       </div>
     </div>
   );
 }
 
-function pickPhase(t: number): number {
-  // Toy mapping: tie the phase rail to the demo bundle's timeline
-  // so the UI animates through the phases over 30 seconds.
-  if (t < 3) return 0;
-  if (t < 8) return 1;
-  if (t < 18) return 2;
-  if (t < 24) return 3;
-  if (t < 28) return 4;
-  return 5;
-}
-
-function HypothesisCard(props: {
-  klass: string;
-  title: string;
-  claim: string;
-  excerpt: string;
-  state: 'suspected' | 'testing' | 'confirmed' | 'refuted';
-  verdict?: string;
-  href?: string;
-}) {
-  const body = (
-    <>
-      <div className="title">
-        <span className="class-icon" aria-hidden>
-          {props.klass[0].toUpperCase()}
-        </span>
-        {props.title}
-      </div>
-      <div className="claim">{props.claim}</div>
-      <div className="excerpt">{props.excerpt}</div>
-      <div className="chips-row">
-        <span className={`chip-small state-${props.state}`}>{props.state}</span>
-        {props.verdict && (
-          <span className={`chip-small verdict-${props.verdict}`}>{props.verdict}</span>
-        )}
-      </div>
-    </>
-  );
-  if (props.href) {
-    return (
-      <Link to={props.href} className="card" style={{ color: 'inherit', border: undefined }}>
-        {body}
-      </Link>
-    );
+function streamStateLabel(s: 'connecting' | 'live' | 'done' | 'error'): string {
+  switch (s) {
+    case 'connecting': return 'connecting';
+    case 'live': return 'live';
+    case 'done': return 'complete';
+    case 'error': return 'offline';
   }
-  return <div className="card">{body}</div>;
 }

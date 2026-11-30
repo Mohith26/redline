@@ -23,6 +23,9 @@ createRoot(root).render(
           <Route path="investigation/:id" element={<InvestigationPage />} />
           <Route path="finding/:id" element={<FindingPage />} />
           <Route path="bench" element={<BenchPage />} />
+          {/* /replay with no id is the drag-drop landing page. /replay/:id
+              tries the backend first and falls back to the drop zone. */}
+          <Route path="replay" element={<ReplayModePage />} />
           <Route path="replay/:id" element={<ReplayModePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

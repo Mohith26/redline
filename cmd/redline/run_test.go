@@ -8,6 +8,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/agents"
 	"github.com/Mohith26/redline/internal/intake"
+	"github.com/Mohith26/redline/internal/levers"
 	"github.com/Mohith26/redline/internal/replay"
 	"github.com/Mohith26/redline/internal/types"
 )
@@ -212,6 +213,52 @@ func TestCopyDirIsolatesTarget(t *testing.T) {
 	}
 	if string(nested) != "beta" {
 		t.Errorf("nested=%q", nested)
+	}
+}
+
+// TestLeversFromHypothesisApplyOrder asserts the acceptance contract from the
+// Item 2 task: Env.CPUCores=[8], Trigger.CapacityLoss={N:2,Mode:"hang"},
+// Trigger.DepLatencyMS=200 produces three levers in Apply order: L3, L2, L5.
+func TestLeversFromHypothesisApplyOrder(t *testing.T) {
+	h := types.Hypothesis{
+		Env: types.HypEnv{CPUCores: []int{8}},
+		Trigger: types.Trigger{
+			CapacityLoss: &types.CapacityLoss{N: 2, Mode: "hang"},
+			DepLatencyMS: 200,
+			Load:         1.4,
+			DurationS:    20,
+		},
+	}
+	ty := targetYAML{
+		Name: "demo", Entry: "edge", Port: 8080, Replicas: 6,
+		Dependencies: []string{"api"},
+	}
+	plan := leversFromHypothesis(h, ty)
+	// Combined Apply order: env first (L3), then trigger (L2 then L5).
+	got := append([]levers.Lever{}, plan.Env...)
+	got = append(got, plan.Trigger...)
+	if len(got) != 3 {
+		t.Fatalf("got %d levers, want 3: %v", len(got), got)
+	}
+	want := []string{"L3", "L2", "L5"}
+	for i, l := range got {
+		if l.ID() != want[i] {
+			t.Errorf("lever[%d] = %s, want %s", i, l.ID(), want[i])
+		}
+	}
+	// L3 must have Cores=8, L2 must have N=2 Mode=hang, L5 must have proxy=api
+	// (first dependency) and LatencyMS=200.
+	if l3, ok := plan.Env[0].(*levers.L3CPUCores); !ok || l3.Cores != 8 || l3.Service != "edge" {
+		t.Errorf("L3=%+v", plan.Env[0])
+	}
+	if l2, ok := plan.Trigger[0].(*levers.L2CapacityLoss); !ok || l2.N != 2 || l2.Mode != "hang" || l2.Service != "edge" {
+		t.Errorf("L2=%+v", plan.Trigger[0])
+	}
+	if l5, ok := plan.Trigger[1].(*levers.L5DepLatency); !ok || l5.Proxy != "api" || l5.LatencyMS != 200 {
+		t.Errorf("L5=%+v", plan.Trigger[1])
+	}
+	if plan.Generator.LoadMultiplier != 1.4 {
+		t.Errorf("gen load=%v", plan.Generator.LoadMultiplier)
 	}
 }
 
