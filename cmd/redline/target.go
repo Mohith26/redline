@@ -127,6 +127,9 @@ func readTargetYAML(path string) (targetYAML, error) {
 	if len(ty.Traffic.Mix) == 0 {
 		ty.Traffic.Mix = []targetTrafficRoute{{Method: "GET", Path: "/", Weight: 1.0}}
 	}
+	// Section 7.1 egress opt-in: `allow_egress: true` at top level, or
+	// `egress: true` (top level or under network:).
+	ty.AllowEgress = ty.AllowEgress || targetAllowsEgress(path)
 	return ty, nil
 }
 

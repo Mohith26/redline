@@ -2,9 +2,9 @@
 //
 // It wraps SQLite in WAL mode (pure Go, modernc.org/sqlite). Three tables:
 //
-//   investigations  one row per redline run
-//   events          append-only event log; (investigation_id, step_id) unique
-//   artifacts       blobs keyed by (investigation_id, name); value is JSON or binary
+//	investigations  one row per redline run
+//	events          append-only event log; (investigation_id, step_id) unique
+//	artifacts       blobs keyed by (investigation_id, name); value is JSON or binary
 //
 // Writes are small and infrequent; reads need to be cheap on resume. The
 // orchestrator uses events for idempotency and leasing (see the orch package).
@@ -103,15 +103,15 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 // Investigation row.
 type Investigation struct {
-	ID              string
-	TargetJSON      string
-	Profile         string
-	Seed            int64
-	BudgetJSON      string
-	State           string
-	CreatedAt       time.Time
-	LeaseHolder     string
-	LeaseExpiresAt  time.Time
+	ID             string
+	TargetJSON     string
+	Profile        string
+	Seed           int64
+	BudgetJSON     string
+	State          string
+	CreatedAt      time.Time
+	LeaseHolder    string
+	LeaseExpiresAt time.Time
 }
 
 // CreateInvestigation inserts or no-ops if id already exists.
@@ -149,6 +149,20 @@ FROM investigations WHERE id = ?
 // UpdateState changes the investigation's state.
 func (s *Store) UpdateState(ctx context.Context, id, state string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE investigations SET state = ? WHERE id = ?`, state, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateBudgetSeed records the investigation's effective budget (JSON of
+// types.Budget) and seed once the CLI flags are resolved.
+func (s *Store) UpdateBudgetSeed(ctx context.Context, id, budgetJSON string, seed int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE investigations SET budget_json = ?, seed = ? WHERE id = ?`, budgetJSON, seed, id)
 	if err != nil {
 		return err
 	}

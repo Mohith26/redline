@@ -337,17 +337,48 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	if err != nil {
 		return judge.Verdict{}, err
 	}
-	rlLoad := findRLLoad()
-	if rlLoad == "" {
-		return judge.Verdict{}, errors.New("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
-	}
-	warmup, baselineS, triggerS, recoveryS := 2, 6, 8, 8
-	totalS := warmup + baselineS + triggerS + recoveryS
-	rate := e.BaselineRPS
-	if rate <= 0 {
+	if e.BaselineRPS <= 0 {
 		return judge.Verdict{}, errors.New("scenario has no baseline_rps")
 	}
-	slo := e.SLOMS
+	v, _, err := runLoadExperiment(ctx, loadExperiment{
+		Base: base, BaselineRPS: e.BaselineRPS, LoadMult: loadMult, SLOMS: e.SLOMS,
+		Phases: checkPhases,
+	}, th)
+	return v, err
+}
+
+// loadPhases are the seconds of each experiment window.
+type loadPhases struct{ Warmup, Baseline, Trigger, Recovery int }
+
+func (p loadPhases) total() int { return p.Warmup + p.Baseline + p.Trigger + p.Recovery }
+
+// checkPhases is the fast profile used by `redline check`.
+var checkPhases = loadPhases{Warmup: 2, Baseline: 6, Trigger: 8, Recovery: 8}
+
+// loadExperiment is one rl-load run with an L1 surge in the trigger window.
+type loadExperiment struct {
+	Base        string
+	BaselineRPS float64
+	LoadMult    float64
+	SLOMS       int
+	Phases      loadPhases
+	// ExtraArgs are appended to the rl-load command line (URL mode passes
+	// --url-mode, --ownership-token, --max-rps, --i-own-this).
+	ExtraArgs []string
+}
+
+// runLoadExperiment drives rl-load against x.Base and classifies the result.
+// It returns the verdict and the measured per-second rows.
+func runLoadExperiment(ctx context.Context, x loadExperiment, th judge.Thresholds) (judge.Verdict, []aggTick, error) {
+	rlLoad := findRLLoad()
+	if rlLoad == "" {
+		return judge.Verdict{}, nil, errors.New("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
+	}
+	ph := x.Phases
+	warmup, baselineS, triggerS, recoveryS := ph.Warmup, ph.Baseline, ph.Trigger, ph.Recovery
+	totalS := ph.total()
+	rate := x.BaselineRPS
+	slo := x.SLOMS
 	if slo <= 0 {
 		slo = 500
 	}
@@ -355,10 +386,10 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	defer os.Remove(aggPath)
 	ctlAddr, err := freeLocalAddr()
 	if err != nil {
-		return judge.Verdict{}, err
+		return judge.Verdict{}, nil, err
 	}
 	args := []string{
-		"--target", base,
+		"--target", x.Base,
 		"--control", ctlAddr,
 		"--rate", fmt.Sprintf("%.1f", rate),
 		"--duration", fmt.Sprintf("%ds", totalS-warmup),
@@ -369,28 +400,30 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 		"--template-seed", "43",
 		"--agg-json", aggPath,
 	}
+	args = append(args, x.ExtraArgs...)
 	rlCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(rlCtx, rlLoad, args...)
 	cmd.Stdout = io.Discard
-	cmd.Stderr = os.Stderr
+	var stderr strings.Builder
+	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
 	if err := cmd.Start(); err != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load: %w", err)
 	}
 	t0 := time.Now()
-	stepErr := stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS)*time.Second), rate*loadMult)
+	stepErr := stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS)*time.Second), rate*x.LoadMult)
 	if stepErr == nil {
 		stepErr = stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS+triggerS)*time.Second), rate)
 	}
 	if err := cmd.Wait(); err != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load: %w: %s", err, tail(stderr.String(), 600))
 	}
 	if stepErr != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load rate step: %w", stepErr)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load rate step: %w", stepErr)
 	}
 	ticks, err := readAggJSON(aggPath)
 	if err != nil {
-		return judge.Verdict{}, fmt.Errorf("agg: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("agg: %w", err)
 	}
 	ts := &judge.Timeseries{}
 	for i, t := range ticks {
@@ -403,9 +436,9 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	p := judge.Protocol{
 		WarmupEnd: float64(warmup), BaselineEnd: pb, VulnerableEnd: pb,
 		TriggerEnd: pb + float64(triggerS), RecoveryEnd: pb + float64(triggerS+recoveryS),
-		LoadMultiplier: loadMult,
+		LoadMultiplier: x.LoadMult,
 	}
-	return judge.Classify(ts, p, th), nil
+	return judge.Classify(ts, p, th), ticks, nil
 }
 
 // composeServiceNames lists the top-level service names in a compose file
@@ -539,7 +572,7 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 			port = ty.Port
 		}
 		services = append(services, ty.Dependencies...)
-		allowEgress = targetAllowsEgress(filepath.Join(targetDir, "target.yaml"))
+		allowEgress = ty.AllowEgress
 	}
 	if entry == "" {
 		entry = "edge"

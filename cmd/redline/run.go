@@ -89,13 +89,18 @@ func cmdRunImpl(args []string) error {
 	// uses the full agent role split; "random" and "sweep" skip agents.
 	methodFlag := fs.String("method", "team", "search method: random | sweep | single_agent | team | extractor")
 	budgetRuns := fs.Int("budget-runs", 30, "experiment run budget for TEST (Section 14.3 default 30)")
-	budgetAlias := fs.Int("budget", 0, "alias of --budget-runs")
+	budgetFlag := fs.String("budget", "", "budget: N (runs) or runs=N,tokens=M; overrides --budget-runs/--budget-tokens for the keys it names")
 	budgetTokens := fs.Int("budget-tokens", 400000, "LLM token budget for agent roles (Section 11.2); 0 = no cap")
 	deadline := fs.Duration("deadline", 100*time.Minute, "hard wall-clock limit for the whole investigation")
 	modelFlag := fs.String("model", "qwen2.5:7b", "local model for agent roles")
 	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
 	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
 	resumeInv := fs.String("resume", "", "resume investigation <inv-id> under --runs-dir after a crash or kill")
+	ownToken := fs.String("ownership-token", "", "URL mode (Section 6.5): the challenge token published at the target")
+	maxRPS := fs.Float64("max-rps", 0, "URL mode: raise the 50 RPS cap (up to 500, needs --i-own-this)")
+	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
+	urlRate := fs.Float64("rate", 0, "URL mode: baseline RPS (default a quarter of the cap)")
+	urlSLO := fs.Int("slo-ms", 500, "URL mode: SLO for goodput")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
@@ -103,18 +108,47 @@ func cmdRunImpl(args []string) error {
 	if targetRef == "" {
 		return errors.New("usage: redline run <target> [--profile fast] [--llm cassette]")
 	}
+	bud, err := parseBudget(*budgetFlag, budgetSpec{Runs: *budgetRuns, Tokens: *budgetTokens})
+	if err != nil {
+		return err
+	}
 	if strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://") {
-		// Section 6.5 URL mode (traffic only, ownership proof, hard caps) has
-		// its safety primitives in internal/safety but is not wired into the
-		// investigation pipeline. Refuse rather than half-work.
-		return errors.New("URL mode is not available in redline run yet: only local repos with compose.yaml or Dockerfile are investigated (Section 6.5 traffic-only mode is not wired)")
+		// Section 6.5 URL mode: traffic only, ownership proof, hard caps.
+		uctx, ustop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer ustop()
+		th, src := judge.DefaultThresholds(), "built-in defaults"
+		if p := judge.FindConfig("."); p != "" {
+			if th, err = judge.LoadThresholds(p); err != nil {
+				return err
+			}
+			src = p
+		}
+		fmt.Printf("redline: judge thresholds from %s\n", src)
+		budgetSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "budget" || f.Name == "budget-runs" {
+				budgetSet = true
+			}
+		})
+		runs := 0
+		if budgetSet {
+			runs = bud.Runs
+		}
+		_, err := runURLMode(uctx, targetRef, urlModeOpts{
+			RunsDir: *runsDir, OwnershipToken: *ownToken, MaxRPS: *maxRPS, IOwnThis: *iOwnThis,
+			BaselineRPS: *urlRate, SLOMS: *urlSLO, Runs: runs, Thresholds: th, RLLoadGuard: true,
+		})
+		return err
+	}
+	if *ownToken != "" || *maxRPS != 0 || *iOwnThis {
+		return errURLModeFlags
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var rc *runCtx
-	var err error
+
 	if *resumeInv != "" {
 		rc, err = openForResume(targetRef, *runsDir, *resumeInv)
 		if err != nil {
@@ -128,11 +162,8 @@ func cmdRunImpl(args []string) error {
 		}
 		rc.seed = *seedFlag
 		rc.method = *methodFlag
-		rc.runBudget = *budgetRuns
-		if *budgetAlias > 0 {
-			rc.runBudget = *budgetAlias
-		}
-		rc.tokenBudget = *budgetTokens
+		rc.runBudget = bud.Runs
+		rc.tokenBudget = bud.Tokens
 		rc.exportScenarios = *exportScen
 		rc.detectOnly = *detectOnly
 		if *replicasFlag > 0 {
@@ -163,6 +194,16 @@ func cmdRunImpl(args []string) error {
 		}
 	}
 	defer rc.close()
+	if *resumeInv == "" {
+		if err := rc.recordBudget(ctx); err != nil {
+			return fmt.Errorf("record budget: %w", err)
+		}
+	}
+	tokCap := "no cap"
+	if rc.tokenBudget > 0 {
+		tokCap = strconv.Itoa(rc.tokenBudget)
+	}
+	fmt.Printf("redline: budget runs=%d tokens=%s\n", rc.runBudget, tokCap)
 	if p := judge.FindConfig("."); p != "" {
 		th, err := judge.LoadThresholds(p)
 		if err != nil {
@@ -198,6 +239,7 @@ func cmdRunImpl(args []string) error {
 
 	final, err := o.RunToDone(runCtx, rc.invID, 32)
 	fmt.Printf("redline: final state=%s\n", final)
+	rc.reportBudget(string(final))
 	if err != nil {
 		return err
 	}
@@ -968,7 +1010,7 @@ func isBoolFlagName(a string) bool {
 	}
 	trim := strings.TrimLeft(a, "-")
 	switch trim {
-	case "keep-containers":
+	case "keep-containers", "i-own-this":
 		return true
 	}
 	return false

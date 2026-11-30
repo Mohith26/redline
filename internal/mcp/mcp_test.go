@@ -14,10 +14,14 @@ import (
 	"github.com/Mohith26/redline/internal/safety"
 )
 
-type fakeEngine struct{ started []string }
+type fakeEngine struct {
+	started []string
+	reqs    []StartRequest
+}
 
-func (f *fakeEngine) Start(ctx context.Context, target, profile string, budget int) (string, error) {
-	f.started = append(f.started, target)
+func (f *fakeEngine) Start(ctx context.Context, req StartRequest) (string, error) {
+	f.started = append(f.started, req.Target)
+	f.reqs = append(f.reqs, req)
 	return "inv_test", nil
 }
 func (*fakeEngine) Status(ctx context.Context, invID string) (any, error) {
@@ -125,5 +129,40 @@ func TestMCPStartURLModeNeedsOwnership(t *testing.T) {
 	}
 	if r := call(`{"target":"` + srv.URL + `","ownership_token":"` + tok + `"}`); r["isError"] != false {
 		t.Fatalf("proven URL target should reach the engine: %+v", r)
+	}
+}
+
+func TestStartPassesBudget(t *testing.T) {
+	cases := []struct {
+		args string
+		want Budget
+	}{
+		{`{"target":"/x","budget":7}`, Budget{Runs: 7}},
+		{`{"target":"/x","budget":"runs=3,tokens=9000"}`, Budget{Runs: 3, Tokens: 9000}},
+		{`{"target":"/x","budget":{"runs":4,"tokens":123}}`, Budget{Runs: 4, Tokens: 123}},
+		{`{"target":"/x","budget_runs":5,"budget_tokens":6}`, Budget{Runs: 5, Tokens: 6}},
+		{`{"target":"/x"}`, Budget{}},
+	}
+	for _, c := range cases {
+		f := &fakeEngine{}
+		s := NewServer()
+		Wire(s, f)
+		rs := roundTrip(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"redline_start","arguments":`+c.args+`}}`)
+		if len(rs) != 1 || len(f.reqs) != 1 {
+			t.Fatalf("%s: responses=%d starts=%d", c.args, len(rs), len(f.reqs))
+		}
+		if f.reqs[0].Budget != c.want {
+			t.Fatalf("%s: budget=%+v want %+v", c.args, f.reqs[0].Budget, c.want)
+		}
+	}
+	if got := (Budget{Runs: 3, Tokens: 9}).String(); got != "runs=3,tokens=9" {
+		t.Fatalf("String()=%q", got)
+	}
+	f := &fakeEngine{}
+	s := NewServer()
+	Wire(s, f)
+	roundTrip(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"redline_start","arguments":{"target":"/x","budget":{"runz":1}}}}`)
+	if len(f.reqs) != 0 {
+		t.Fatal("unknown budget key must be refused before Start")
 	}
 }
