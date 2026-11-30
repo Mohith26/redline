@@ -128,7 +128,9 @@ import json, sys
 try:
   d=json.load(open('results/S4.json'))
   rows=d.get('rows', [])
-  cnt=sum(1 for r in rows if 'goodput_baseline' in r)
+  # New format has either goodput_baseline (first pass) or goodput_1_0x
+  # (load-sweep pass). Either counts as 'new cores study'.
+  cnt=sum(1 for r in rows if 'goodput_baseline' in r or 'goodput_1_0x' in r)
   print(cnt)
 except Exception:
   print(0)
