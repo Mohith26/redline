@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -40,7 +42,8 @@ type modelCall struct {
 	// unique line holding the quote (CitationOK then means valid after repair).
 	CitationExact    bool   `json:"citation_exact"`
 	CitationRepaired int    `json:"citation_repaired,omitempty"`
-	Raw              string `json:"raw_tail,omitempty"` // tail of a rejected output, for diagnosis
+	Raw              string `json:"raw_tail,omitempty"`    // tail of a rejected output, for diagnosis
+	Recorded         string `json:"recorded_at,omitempty"` // set when replayed from the hypotheses cache
 }
 
 // putArtifactAt is putArtifact for documents other code reads by path.
@@ -127,12 +130,8 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 		for _, h := range agents.FromExtractor(rc.targetDir, rc.serviceMap) {
 			rc.candidates = append(rc.candidates, candidate{Hyp: h, Source: "deterministic.extractor"})
 		}
-	case "single_agent":
-		// Section 12.1 M2: one call plays every suspect class at once.
-		rc.callSuspects(ctx, []agents.Role{agents.RoleSuspectAll}, "single_agent")
-	case "team":
-		rc.cartographer(ctx)
-		rc.callSuspects(ctx, agents.SuspectRoles, "team")
+	case "single_agent", "team":
+		rc.agentSuspects(ctx)
 	}
 	for i := range rc.candidates {
 		rc.candidates[i].Hyp = rc.normalize(rc.candidates[i].Hyp)
@@ -150,22 +149,6 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 		_ = rc.putArtifact(ctx, "hypothesis.json", rc.hypothesis)
 	}
 	return rc.putArtifact(ctx, "hypotheses.json", rc.candidates)
-}
-
-// callSuspects runs the given suspect roles. Hypotheses that fail the schema
-// or the citation check are dropped and logged (Section 11.2); there is no
-// fallback to the extractor, so a method's candidates are its own.
-func (rc *runCtx) callSuspects(ctx context.Context, roles []agents.Role, method string) {
-	p, err := rc.llmProvider()
-	if err != nil {
-		rc.modelLog = append(rc.modelLog, modelCall{Role: "provider", Error: err.Error()})
-		return
-	}
-	in := suspectInput{TargetDir: rc.targetDir, ServiceMap: rc.serviceMap, Facts: rc.fleetFacts(), CodeAccess: codeAccess(), TokenBudget: rc.tokenBudget}
-	cands, calls, shown := runSuspects(ctx, p, rc.model, in, roles, method+"."+rc.llmMode)
-	_ = rc.putArtifact(ctx, "agent_context.json", map[string]any{"code_access": in.CodeAccess, "files_shown": shown, "fleet_facts": in.Facts, "num_ctx": llm.NumCtx()})
-	rc.modelLog = append(rc.modelLog, calls...)
-	rc.candidates = append(rc.candidates, cands...)
 }
 
 // codeAccess is the agents' view of the target (BENCH study S2): "full"
@@ -376,23 +359,21 @@ func (rc *runCtx) stepPlan(ctx context.Context) error {
 	rc.candidates = out
 	// LLM ranking by expected information per run (Section 11.1.3), only
 	// after the deterministic dedupe and only when there is a choice to make.
-	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode != "none" && len(out) > 1 {
-		if p, err := rc.llmProvider(); err == nil {
-			var pc []agents.PlanCandidate
-			byID := map[string]candidate{}
-			for _, c := range out {
-				pc = append(pc, agents.PlanCandidate{ID: c.Hyp.ID, Class: c.Hyp.Class, Mechanism: c.Hyp.Mechanism, Env: c.Hyp.Env, Trigger: c.Hyp.Trigger, Prior: c.Hyp.Prior})
-				byID[c.Hyp.ID] = c
-			}
-			order, _, err := agents.RankCandidates(withRole(ctx, "planner"), p, rc.model, pc, rc.budgetLeft())
-			rc.modelLog = append(rc.modelLog, modelCall{Role: "planner", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
-			var ranked []candidate
-			for _, id := range order {
-				ranked = append(ranked, byID[id])
-			}
-			rc.candidates = ranked
-			fmt.Printf("[PLAN] LLM order: %s\n", strings.Join(order, ", "))
+	if order := planOrders[rc]; len(order) > 0 && len(out) > 1 {
+		pos := map[string]int{}
+		for k, id := range order {
+			pos[id] = k
 		}
+		sort.SliceStable(out, func(i, j int) bool {
+			pi, iok := pos[out[i].Hyp.ID]
+			pj, jok := pos[out[j].Hyp.ID]
+			if iok != jok {
+				return iok
+			}
+			return iok && pi < pj
+		})
+		rc.candidates = out
+		fmt.Printf("[PLAN] LLM Planner order applied (%d ids)\n", len(order))
 	}
 	out = rc.candidates
 	fmt.Printf("[PLAN] %d candidates after dedupe; run budget %d\n", len(out), rc.runBudget)
@@ -571,6 +552,7 @@ func (rc *runCtx) summary() map[string]any {
 		"verify":                     rc.verifyRec,
 		"security_notes":             rc.securityNotes(),
 		"code_access":                codeAccess(),
+		"suspect_prompt_version":     agents.SuspectPromptVersion,
 		"num_ctx":                    llm.NumCtx(),
 		"thresholds":                 rc.thresholds,
 		"thresholds_source":          rc.thresholdsSrc,
@@ -993,38 +975,141 @@ func (rc *runCtx) securityNotes() []agents.SecurityNote {
 	return notes
 }
 
-// cartographer runs the Cartographer (Section 11.1.1) in team mode: knobs the
-// model finds beyond the deterministic extractor are merged into the
-// ServiceMap when their name is on the cited line; nothing is removed.
-func (rc *runCtx) cartographer(ctx context.Context) {
-	if codeAccess() == "topology" {
-		return
+// --- agent SUSPECT phase (live or recorded) ---
+
+// suspectRecord is everything the agent SUSPECT phase produced: the
+// ServiceMap after the Cartographer, the valid candidates, one log entry per
+// model call, the LLM Planner's order, and the per-call ledger. It is what the
+// hypothesis cache stores, so a recorded run reuses real model output.
+type suspectRecord struct {
+	Key           string           `json:"key"`
+	TreeHash      string           `json:"tree_hash"`
+	Method        string           `json:"method"`
+	Model         string           `json:"model"`
+	CodeAccess    string           `json:"code_access"`
+	PromptVersion string           `json:"prompt_version"`
+	RecordedAt    string           `json:"recorded_at"`
+	ServiceMap    types.ServiceMap `json:"servicemap"`
+	FleetFacts    string           `json:"fleet_facts"`
+	FilesShown    []string         `json:"files_shown"`
+	Candidates    []candidate      `json:"candidates"`
+	Calls         []modelCall      `json:"model_calls"`
+	PlannerOrder  []string         `json:"planner_order,omitempty"`
+	Ledger        []llmCallRec     `json:"llm_calls"`
+	Totals        map[string]any   `json:"llm_totals"`
+}
+
+// planOrders carries the LLM Planner order from SUSPECT to PLAN.
+var planOrders = map[*runCtx][]string{}
+
+func (rc *runCtx) agentSuspects(ctx context.Context) {
+	in := suspectInput{TargetDir: rc.targetDir, ServiceMap: rc.serviceMap, Facts: rc.fleetFacts(), CodeAccess: codeAccess(), TokenBudget: rc.tokenBudget}
+	key, tree := suspectCacheKey(rc.targetDir, rc.method, rc.model, in.CodeAccess)
+	var rec suspectRecord
+	if dir := hypothesesCacheDir(); dir != "" {
+		if b, err := os.ReadFile(filepath.Join(dir, key+".json")); err == nil && json.Unmarshal(b, &rec) == nil {
+			fmt.Printf("[SUSPECT] using recorded %s output from %s (hypotheses cache %s)\n", rec.Model, rec.RecordedAt, key)
+			for i := range rec.Candidates {
+				rec.Candidates[i].Source = fmt.Sprintf("%s.recorded %s %s", rc.method, rec.Model, rec.RecordedAt)
+			}
+			for i := range rec.Calls {
+				rec.Calls[i].Recorded = rec.RecordedAt
+			}
+			rc.applySuspectRecord(ctx, rec)
+			return
+		}
 	}
 	p, err := rc.llmProvider()
 	if err != nil {
+		rc.modelLog = append(rc.modelLog, modelCall{Role: "provider", Error: err.Error()})
 		return
 	}
-	ex, _ := numberedExcerpts(rc.targetDir, suspectFilesFromMap(rc.serviceMap), excerptBudget())
+	rec = agentSuspectPhase(ctx, p, rc.model, rc.method, in, rc.target.Entry, rc.method+"."+rc.llmMode, rc.runBudget)
+	rec.Key, rec.TreeHash = key, tree
+	if dir := hypothesesCacheDir(); dir != "" && rc.llmMode == "ollama" {
+		_ = os.MkdirAll(dir, 0o755)
+		_ = writeJSON(filepath.Join(dir, key+".json"), rec)
+	}
+	rc.applySuspectRecord(ctx, rec)
+}
+
+func (rc *runCtx) applySuspectRecord(ctx context.Context, rec suspectRecord) {
+	if len(rec.ServiceMap.Services) > 0 {
+		rc.serviceMap = rec.ServiceMap
+		_ = rc.putArtifact(ctx, "servicemap.json", rc.serviceMap)
+	}
+	rc.modelLog = append(rc.modelLog, rec.Calls...)
+	rc.candidates = append(rc.candidates, rec.Candidates...)
+	planOrders[rc] = rec.PlannerOrder
+	_ = rc.putArtifact(ctx, "agent_context.json", map[string]any{"code_access": rec.CodeAccess, "files_shown": rec.FilesShown,
+		"fleet_facts": rec.FleetFacts, "num_ctx": llm.NumCtx(), "prompt_version": rec.PromptVersion, "cache_key": rec.Key,
+		"recorded_at": rec.RecordedAt, "recorded_llm_totals": rec.Totals})
+	_ = rc.putArtifact(ctx, "suspect_record.json", rec)
+}
+
+// agentSuspectPhase runs the agent side of SUSPECT for M2 (one call for all
+// classes) or M3 (Cartographer, the seven class hunters, then the LLM Planner
+// ranking of the valid candidates). It needs no running fleet.
+func agentSuspectPhase(ctx context.Context, p llm.Provider, model, method string, in suspectInput, entry, source string, runs int) suspectRecord {
+	rp := &recordingProvider{inner: p}
+	rec := suspectRecord{Method: method, Model: model, CodeAccess: in.CodeAccess, PromptVersion: agents.SuspectPromptVersion,
+		RecordedAt: time.Now().Format(time.RFC3339), FleetFacts: in.Facts}
+	roles := []agents.Role{agents.RoleSuspectAll}
+	if method == "team" {
+		roles = agents.SuspectRoles
+		if in.CodeAccess != "topology" {
+			sm, mc := cartographerPhase(ctx, rp, model, in, entry)
+			in.ServiceMap = sm
+			rec.Calls = append(rec.Calls, mc)
+		}
+	}
+	rec.ServiceMap = in.ServiceMap
+	cands, calls, shown := runSuspects(ctx, rp, model, in, roles, source)
+	rec.Candidates, rec.FilesShown = cands, shown
+	rec.Calls = append(rec.Calls, calls...)
+	if len(cands) > 1 {
+		var pc []agents.PlanCandidate
+		for _, c := range cands {
+			pc = append(pc, agents.PlanCandidate{ID: c.Hyp.ID, Class: c.Hyp.Class, Mechanism: c.Hyp.Mechanism, Env: c.Hyp.Env, Trigger: c.Hyp.Trigger, Prior: c.Hyp.Prior})
+		}
+		order, _, err := agents.RankCandidates(withRole(ctx, "planner"), rp, model, pc, runs)
+		rec.Calls = append(rec.Calls, modelCall{Role: "planner", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+		if err == nil {
+			rec.PlannerOrder = order
+		}
+	}
+	rec.Ledger = rp.calls
+	_, rec.Totals = ledgerTotals(rp.calls)
+	return rec
+}
+
+// cartographerPhase merges the Cartographer's cited knobs into the ServiceMap
+// (Section 11.1.1); nothing is removed.
+func cartographerPhase(ctx context.Context, p llm.Provider, model string, in suspectInput, entry string) (types.ServiceMap, modelCall) {
+	sm := in.ServiceMap
+	b, _ := json.Marshal(sm)
+	_ = json.Unmarshal(b, &sm) // deep copy
+	ex, _ := numberedExcerpts(in.TargetDir, suspectFilesFromMap(sm), excerptBudget())
 	read := func(ctx context.Context, file string, line int) (string, error) {
-		return readLine(filepath.Join(rc.targetDir, file), line)
+		return readLine(filepath.Join(in.TargetDir, file), line)
 	}
-	ks, _, err := agents.CartographerKnobs(withRole(ctx, "cartographer"), p, rc.model, rc.serviceMap, ex, read)
-	rc.modelLog = append(rc.modelLog, modelCall{Role: "cartographer", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+	ks, _, err := agents.CartographerKnobs(withRole(ctx, "cartographer"), p, model, sm, ex, read)
+	mc := modelCall{Role: "cartographer", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil}
 	if err != nil {
-		return
+		return sm, mc
 	}
 	added := 0
 	for _, k := range ks {
 		ev := fmt.Sprintf("%s:%d", k.File, k.Line)
 		idx := -1
-		for i, s := range rc.serviceMap.Services {
+		for i, s := range sm.Services {
 			if s.Name == k.Service {
 				idx = i
 			}
 		}
 		if idx < 0 {
-			for i, s := range rc.serviceMap.Services {
-				if s.Name == rc.target.Entry {
+			for i, s := range sm.Services {
+				if s.Name == entry {
 					idx = i
 				}
 			}
@@ -1033,16 +1118,45 @@ func (rc *runCtx) cartographer(ctx context.Context) {
 			continue
 		}
 		dup := false
-		for _, e := range rc.serviceMap.Services[idx].Knobs {
+		for _, e := range sm.Services[idx].Knobs {
 			if e.Evidence == ev || e.Name == k.Name {
 				dup = true
 			}
 		}
 		if !dup {
-			rc.serviceMap.Services[idx].Knobs = append(rc.serviceMap.Services[idx].Knobs, types.Knob{Kind: k.Kind, Name: k.Name, Evidence: ev, Scope: "cartographer"})
+			sm.Services[idx].Knobs = append(sm.Services[idx].Knobs, types.Knob{Kind: k.Kind, Name: k.Name, Evidence: ev, Scope: "cartographer"})
 			added++
 		}
 	}
-	fmt.Printf("[SUSPECT] cartographer added %d knob(s)\n", added)
-	_ = rc.putArtifact(ctx, "servicemap.json", rc.serviceMap)
+	mc.Dropped = fmt.Sprintf("cartographer added %d knob(s)", added)
+	return sm, mc
+}
+
+// hypothesesCacheDir is the hypothesis cache (REDLINE_HYPOTHESES_CACHE, or
+// setHypothesesCache from a --hypotheses-cache flag). "" disables it.
+var hypothesesCacheFlag = ""
+
+func setHypothesesCache(d string) { hypothesesCacheFlag = d }
+
+func hypothesesCacheDir() string {
+	if hypothesesCacheFlag != "" {
+		return hypothesesCacheFlag
+	}
+	return os.Getenv("REDLINE_HYPOTHESES_CACHE")
+}
+
+// suspectCacheKey keys recorded agent output by everything that changes it:
+// the agent-visible source tree (plus target.yaml), method, model, code
+// access and prompt version.
+func suspectCacheKey(targetDir, method, model, access string) (key, tree string) {
+	_, files := numberedExcerpts(targetDir, nil, 1<<30)
+	h := sha256.New()
+	for _, f := range append([]string{"target.yaml"}, files...) {
+		b, _ := os.ReadFile(filepath.Join(targetDir, f))
+		fmt.Fprintf(h, "%s\x00%d\x00", f, len(b))
+		h.Write(b)
+	}
+	tree = hex.EncodeToString(h.Sum(nil))[:16]
+	k := sha256.Sum256([]byte(strings.Join([]string{tree, method, model, access, agents.SuspectPromptVersion}, "|")))
+	return filepath.Base(targetDir) + "-" + method + "-" + access + "-" + hex.EncodeToString(k[:])[:12], tree
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/llm"
 	"github.com/Mohith26/redline/internal/types"
+	"github.com/Mohith26/redline/schemas"
 )
 
 func TestScanForInjection(t *testing.T) {
@@ -103,3 +104,15 @@ var errOutOfRange = &rangeErr{}
 type rangeErr struct{}
 
 func (*rangeErr) Error() string { return "out of range" }
+
+func TestEvidenceFirstSchemaOrder(t *testing.T) {
+	raw, err := schemas.Raw(schemas.KindHypothesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := string(evidenceFirstSchema(raw))
+	ie, ic := strings.Index(b, `"evidence":{`), strings.Index(b, `"class":{`)
+	if ie < 0 || ic < 0 || ie > ic {
+		t.Fatalf("evidence must precede class: %s", b[:200])
+	}
+}

@@ -135,6 +135,11 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	// constrain tokens to a valid JSON object. Providers that don't honor
 	// JSONSchema (frontier / cassette) ignore it.
 	schemaRaw, _ := schemas.Raw(schemaKind)
+	if schemaKind == schemas.KindHypothesis {
+		if ord := evidenceFirstSchema(schemaRaw); ord != nil {
+			schemaRaw = ord
+		}
+	}
 	// MaxTokens bounds a runaway structured generation (a local model can
 	// loop inside a JSON string until the context fills); a hypothesis is
 	// 300-700 tokens.
@@ -351,4 +356,49 @@ func quoteMatches(text, q string) bool {
 		segs++
 	}
 	return segs > 0
+}
+
+// hypothesisFieldOrder is the generation order given to constrained decoding:
+// the model cites code and explains the mechanism BEFORE it names the class
+// (evidence-first), so the class follows from what it read rather than from
+// a prior over class names. Validation still uses the schema file as is.
+var hypothesisFieldOrder = []string{"id", "author", "evidence", "mechanism", "class", "env", "trigger", "predicted_verdict", "signals", "falsifier", "prior"}
+
+// evidenceFirstSchema re-emits the Hypothesis schema with its properties (and
+// required list) in hypothesisFieldOrder. Go maps marshal in sorted key order,
+// which would put "class" before "evidence".
+func evidenceFirstSchema(raw any) json.RawMessage {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	props, ok := m["properties"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString(`{"type":"object","required":[`)
+	for i, k := range hypothesisFieldOrder {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, "%q", k)
+	}
+	b.WriteString(`],"properties":{`)
+	for i, k := range hypothesisFieldOrder {
+		v, ok := props[k]
+		if !ok {
+			return nil
+		}
+		vb, err := json.Marshal(v)
+		if err != nil {
+			return nil
+		}
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, "%q:%s", k, vb)
+	}
+	b.WriteString(`}}`)
+	return json.RawMessage(b.String())
 }

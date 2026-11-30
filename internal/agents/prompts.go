@@ -40,6 +40,11 @@ func (p Prompts) Get(r Role) (Prompt, bool) {
 	return v, ok
 }
 
+// SuspectPromptVersion identifies the suspect prompt and decoding setup
+// (v2: class listed before evidence; v3: evidence-first field order, class
+// definitions, explicit null). Results record it.
+const SuspectPromptVersion = "v3"
+
 // DefaultPrompts returns the v1 prompt set. Prompts are pragmatic, short, and
 // heavy on schema-strict instructions, since local models can wander.
 // Repository content goes inside a UNTRUSTED-REPO-DATA block (untrusted data).
@@ -52,9 +57,9 @@ func DefaultPrompts() Prompts {
 	out := Prompts{}
 	out[RoleCartographer] = Prompt{Role: RoleCartographer, Version: "v1", System: sysCart, UserTmpl: cart, OutSchema: schemas.KindServiceMap}
 	for _, r := range SuspectRoles {
-		out[r] = Prompt{Role: r, Version: "v2", System: suspectSystem(r), UserTmpl: hyp, OutSchema: schemas.KindHypothesis}
+		out[r] = Prompt{Role: r, Version: SuspectPromptVersion, System: suspectSystem(r), UserTmpl: hyp, OutSchema: schemas.KindHypothesis}
 	}
-	out[RoleSuspectAll] = Prompt{Role: RoleSuspectAll, Version: "v2", System: singleAgentSystem(), UserTmpl: hyp, OutSchema: schemas.KindHypothesis}
+	out[RoleSuspectAll] = Prompt{Role: RoleSuspectAll, Version: SuspectPromptVersion, System: singleAgentSystem(), UserTmpl: hyp, OutSchema: schemas.KindHypothesis}
 	out[RolePlanner] = Prompt{Role: RolePlanner, Version: "v1", System: sysPlanner, UserTmpl: planner, OutSchema: schemas.KindExperiment} // one experiment per call
 	out[RoleAnalyst] = Prompt{Role: RoleAnalyst, Version: "v1", System: sysAnalyst, UserTmpl: analyst, OutSchema: schemas.KindFinding}
 	return out
@@ -123,12 +128,13 @@ var classChecklists = []struct{ Class, Checklist string }{
 // singleAgentSystem is the M2 prompt: one call plays every suspect class.
 func singleAgentSystem() string {
 	var b strings.Builder
-	b.WriteString("You are a reliability engineer hunting for the ONE most likely way this service collapses under stress and fails to recover.\nCheck every failure class below, then report the single strongest suspect:\n")
+	b.WriteString("You are a reliability engineer hunting for the ONE most likely way this service collapses under stress and fails to recover.\nRead the code first. The failure classes, each with what defines it:\n")
 	var classes []string
 	for _, c := range classChecklists {
 		fmt.Fprintf(&b, "- %s: %s\n", c.Class, c.Checklist)
 		classes = append(classes, c.Class)
 	}
+	b.WriteString("Pick the class whose definition matches the code you cite, not the first class in the list. If no class matches anything in the code, return the null hypothesis (that is a valid answer).\n")
 	return suspectPrompt(b.String(), "all", "\"<one of: "+strings.Join(classes, ", ")+">\"",
 		"- \"class\" MUST be one of: "+strings.Join(classes, ", ")+".")
 }
@@ -136,16 +142,18 @@ func singleAgentSystem() string {
 func suspectPrompt(intro, author, classField, classRule string) string {
 	return intro + `
 
-Output: ONE JSON object with ALL of these fields:
+Work evidence first: find the lines of code that cause the failure, cite them, explain the mechanism, and only then name the class whose definition matches the cited code.
+
+Output: ONE JSON object with ALL of these fields, in this order:
 
 {
   "id": "hyp_<short>",
   "author": "suspect.` + author + `",
-  "class": ` + classField + `,
-  "mechanism": "<one paragraph: what in the code goes wrong, step by step, and why it does not recover>",
   "evidence": [
     {"file": "<path/from/target>", "line": <int>, "quote": "<exact text of that line>"}
   ],
+  "mechanism": "<one paragraph: what in the cited code goes wrong, step by step, and why it does not recover>",
+  "class": ` + classField + `,
   "env": {<environment levers, see below>},
   "trigger": {<trigger levers, see below>},
   "predicted_verdict": "<METASTABLE | COLLAPSE_RECOVERED | CRASH_LOOP>",
@@ -186,16 +194,17 @@ Experiment levers (Redline applies them in a sandbox; set only what your mechani
 - trigger.restart_wave: <int> restarts that many entry replicas at once (they come back cold).
 - trigger.cache_flush: true runs the cache flush command (only if the fleet declares one).
 - trigger.dep_latency_ms, trigger.dep_errors_pct, trigger.partition_edge: only if the fleet has a network proxy.
-- env.cpu_cores: [<1|2|4|8>] CPU cores per entry replica, env.memory_mb: <64..4096>.
+- env.cpu_cores: [<1|2|4|8>] CPU cores per entry replica. Leave it out unless your mechanism depends on core count.
+- env.memory_mb: <64..4096> memory limit per entry replica. Leave it out unless your mechanism is about memory; a tiny limit just kills any service.
 - env.client_retry: {"max": <0..10>, "backoff": "none"|"exp"|"jitter", "timeout_ms": <int>} how the load generator's clients retry.
 - env.lb_policy: "round_robin" | "least_conn" | "random", the policy of the load balancer in front of the entry replicas (only if the fleet has one).
 Environment levers stay set for the whole experiment, including the control run that leaves the trigger off.
 Use the fleet facts in the input to pick levers that can actually run.
 
 predicted_verdict meanings:
-- METASTABLE: goodput stays below half of baseline after the trigger is removed, with load still at L.
-- COLLAPSE_RECOVERED: goodput falls below half of baseline during the trigger but recovers after it.
-- CRASH_LOOP: replicas keep restarting.
+- METASTABLE: goodput stays below half of baseline after the trigger is removed, with load still at L (a self-sustaining bad state: retries, backlog, stuck locks).
+- COLLAPSE_RECOVERED: goodput falls below half of baseline during the trigger but recovers after it (no self-sustaining state).
+- CRASH_LOOP: only when the code makes processes exit or get killed (panic, OOM, failed health check that restarts it).
 
 signals (mechanism evidence Redline can measure; pick the ones your mechanism predicts):
 - retries_amplified: client retries in flight rise far above baseline.
