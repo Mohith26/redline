@@ -209,6 +209,21 @@ func (rc *runCtx) normalize(h types.Hypothesis) types.Hypothesis {
 		t.RestartWave = 0
 	}
 	h.Trigger = t
+	// cpu_cores must be one of 1,2,4,8 (L3); a model asking for "all 18
+	// cores" gets the largest allowed value not above it.
+	var cores []int
+	for _, c := range h.Env.CPUCores {
+		v := 0
+		for _, a := range []int{1, 2, 4, 8} {
+			if a <= c {
+				v = a
+			}
+		}
+		if v > 0 {
+			cores = append(cores, v)
+		}
+	}
+	h.Env.CPUCores = cores
 	if h.PredictedVerdict == "" {
 		h.PredictedVerdict = string(judge.Metastable)
 	}

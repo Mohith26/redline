@@ -259,6 +259,10 @@ func ensureLBImage(ctx context.Context) error {
 		if n == "server.go" {
 			out := lbTransportRE.ReplaceAll(b, []byte("Transport: engineSharedTransport,"))
 			patched = string(out) != string(b)
+			if patched {
+				// Keep server.go's imports used after the block is removed.
+				out = append(out, []byte("\nvar _ = net.Dialer{}\nvar _ = time.Second\n")...)
+			}
 			b = out
 		}
 		if err := os.WriteFile(filepath.Join(dst, n), b, 0o644); err != nil {
