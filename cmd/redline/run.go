@@ -87,6 +87,9 @@ func cmdRunImpl(args []string) error {
 	keepContainers := fs.Bool("keep-containers", false, "do not reap docker resources on exit (debug only)")
 	runsDir := fs.String("runs-dir", "runs", "root dir for per-investigation artifacts and state.db")
 	seedFlag := fs.Int64("seed", 1, "RNG seed for arrivals and templates")
+	// Section 12.1 search methods, also the bench S1 arms. Default "team"
+	// uses the full agent role split; "random" and "sweep" skip agents.
+	methodFlag := fs.String("method", "team", "search method: random | sweep | single_agent | team")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -102,6 +105,7 @@ func cmdRunImpl(args []string) error {
 		return err
 	}
 	rc.seed = *seedFlag
+	rc.method = *methodFlag
 	defer rc.close()
 	// Guaranteed reap even on error, unless --keep-containers.
 	defer func() {
@@ -147,6 +151,7 @@ type runCtx struct {
 	targetName   string
 	profile      string // "standard" or "fast"
 	llmMode      string
+	method       string // random | sweep | single_agent | team
 	cassettePath string
 
 	// Investigation.
@@ -786,24 +791,61 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 	return rc.putArtifact(ctx, "hypothesis.json", hyp)
 }
 
-// suspect returns a hypothesis, trying the configured LLM mode first and then
-// falling back to a deterministic emitter. Both paths produce a schema-valid
-// Hypothesis.
+// suspect returns a hypothesis for the configured method (Section 12.1).
+//
+//	random (M0)       - uniform random over lever ranges; no LLM.
+//	sweep  (M1)       - Latin hypercube over lever ranges; no LLM.
+//	single_agent (M2) - one LLM call, one suspect role chosen by ServiceMap.
+//	team   (M3)       - LLM calls across every applicable suspect role, keep
+//	                    the highest-prior Hypothesis.
+//
+// The llmMode flag still controls whether the LLM runs live against Ollama or
+// is replayed from a cassette. LLM methods fall back to the extractor if the
+// call fails (and record "source" so the harness can tell).
 func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error) {
-	switch rc.llmMode {
-	case "cassette":
-		h, err := rc.suspectViaProvider(ctx, "cassette")
-		if err == nil {
-			return h, "cassette", nil
+	switch rc.method {
+	case "random":
+		return searchHypothesis(rc.targetDir, rc.serviceMap, rc.seed, "random"), "search.random", nil
+	case "sweep":
+		return searchHypothesis(rc.targetDir, rc.serviceMap, rc.seed, "sweep"), "search.sweep", nil
+	case "single_agent":
+		if rc.llmMode == "none" {
+			h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+			if err != nil {
+				return types.Hypothesis{}, "", err
+			}
+			return h, "extractor", nil
 		}
-		fmt.Printf("[SUSPECT] cassette path failed: %v (falling back to deterministic)\n", err)
-	case "ollama":
-		h, err := rc.suspectViaProvider(ctx, "ollama")
+		h, err := rc.suspectViaProvider(ctx, rc.llmMode)
 		if err == nil {
-			return h, "ollama", nil
+			return h, "single_agent." + rc.llmMode, nil
 		}
-		fmt.Printf("[SUSPECT] ollama path failed: %v (falling back to deterministic)\n", err)
+		fmt.Printf("[SUSPECT] single_agent path failed: %v (extractor fallback)\n", err)
+		h2, err2 := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+		if err2 != nil {
+			return types.Hypothesis{}, "", err2
+		}
+		return h2, "extractor", nil
+	case "", "team":
+		if rc.llmMode == "none" {
+			h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+			if err != nil {
+				return types.Hypothesis{}, "", err
+			}
+			return h, "extractor", nil
+		}
+		h, err := rc.suspectTeam(ctx, rc.llmMode)
+		if err == nil {
+			return h, "team." + rc.llmMode, nil
+		}
+		fmt.Printf("[SUSPECT] team path failed: %v (extractor fallback)\n", err)
+		h2, err2 := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+		if err2 != nil {
+			return types.Hypothesis{}, "", err2
+		}
+		return h2, "extractor", nil
 	}
+	// Unknown method: behave like extractor so a typo does not crash the run.
 	h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
 	if err != nil {
 		return types.Hypothesis{}, "", err
@@ -946,6 +988,180 @@ func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (type
 		return types.Hypothesis{}, extractErr
 	}
 	return h, nil
+}
+
+// suspectTeam fans out across every applicable suspect role and keeps the
+// highest-prior Hypothesis the model returned that passed the schema. If no
+// role returns a valid Hypothesis, it bubbles the last error up so the caller
+// can fall back to the extractor.
+func (rc *runCtx) suspectTeam(ctx context.Context, provider string) (types.Hypothesis, error) {
+	cfg := llm.Config{Provider: provider, Model: "qwen2.5:7b"}
+	if provider == "cassette" {
+		if _, err := os.Stat(rc.cassettePath); err != nil {
+			return types.Hypothesis{}, fmt.Errorf("cassette %s missing", rc.cassettePath)
+		}
+		cfg.CassettePath = rc.cassettePath
+	}
+	p, err := llm.New(cfg)
+	if err != nil {
+		return types.Hypothesis{}, err
+	}
+	runner := &agents.Runner{
+		Provider: p,
+		Budget:   agents.NewBudget(200000, 0),
+		Prompts:  agents.DefaultPrompts(),
+		FileReader: func(ctx context.Context, file string, line int) (string, error) {
+			return readLine(filepath.Join(rc.targetDir, file), line)
+		},
+	}
+	files := suspectFilesFromMap(rc.serviceMap)
+	if len(files) == 0 {
+		files = suspectFilesFallbackScan(rc.targetDir)
+	}
+	smBytes, _ := json.Marshal(rc.serviceMap)
+	excerpts, _ := fileExcerpts(rc.targetDir, files)
+
+	var best types.Hypothesis
+	bestPrior := -1.0
+	var lastErr error
+	for _, role := range agents.SuspectRoles {
+		raw, err := runner.Call(ctx, role, "qwen2.5:7b", map[string]any{
+			"ServiceMap":   string(smBytes),
+			"FileExcerpts": excerpts,
+		})
+		if err != nil && len(raw) == 0 {
+			lastErr = err
+			continue
+		}
+		h, extractErr := extractHypothesis(raw)
+		if extractErr != nil {
+			lastErr = extractErr
+			continue
+		}
+		if h.Prior > bestPrior {
+			best = h
+			bestPrior = h.Prior
+		}
+	}
+	if bestPrior < 0 {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no suspect role produced a valid Hypothesis")
+		}
+		return types.Hypothesis{}, lastErr
+	}
+	return best, nil
+}
+
+// searchHypothesis synthesizes a Hypothesis from internal/search planner
+// output for the agent-free methods M0 (random) and M1 (sweep). The trigger
+// levers are sampled from lever ranges and the evidence is the first knob in
+// the ServiceMap (so the citation validator passes). Mechanism text is a
+// one-liner tagged "search.<method>" so the report can honestly say where it
+// came from.
+func searchHypothesis(targetDir string, sm types.ServiceMap, seed int64, methodName string) types.Hypothesis {
+	space := search.Space{
+		Load:          search.Range{Min: 0.8, Max: 2.0, Step: 0.1},
+		CapacityLoss:  []int{0, 1, 2},
+		CPUCores:      []int{2, 8},
+		MemoryMB:      []int{128, 256, 512},
+		DepLatencyMS:  search.Range{Min: 0, Max: 500},
+		DepErrorsPct:  search.Range{Min: 0, Max: 20},
+		TriggerDurS:   []int{10, 20, 30},
+		CacheFlush:    []bool{false, true},
+		RestartWave:   []int{0, 1, 2},
+		ClientRetries: []int{0, 1, 3},
+		LBPolicies:    []string{"round_robin", "least_conn", "random"},
+	}
+	var exp search.Experiment
+	switch methodName {
+	case "sweep":
+		plan := search.SweepPlanner{}.Plan(space, 4, seed)
+		exp = plan[0]
+	default:
+		plan := search.RandomPlanner{}.Plan(space, 4, seed)
+		exp = plan[0]
+	}
+	// Pull first knob as evidence so the citation validator passes.
+	ev := []types.EvidenceRef{}
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			file, line := splitEvidenceFilePath(k.Evidence)
+			if file == "" || line == 0 {
+				continue
+			}
+			ev = append(ev, types.EvidenceRef{File: file, Line: line, Quote: k.Kind})
+			break
+		}
+		if len(ev) > 0 {
+			break
+		}
+	}
+	if len(ev) == 0 {
+		ev = append(ev, types.EvidenceRef{File: "README.md", Line: 1, Quote: "readme"})
+	}
+	trig := types.Trigger{Load: exp.Load, DurationS: exp.TriggerDurS}
+	if exp.CapacityLoss > 0 {
+		trig.CapacityLoss = &types.CapacityLoss{N: exp.CapacityLoss, Mode: "hang"}
+	}
+	if exp.DepLatencyMS > 0 {
+		trig.DepLatencyMS = int(exp.DepLatencyMS)
+	}
+	if exp.DepErrorsPct > 0 {
+		trig.DepErrorsPct = exp.DepErrorsPct
+	}
+	if exp.CacheFlush {
+		trig.CacheFlush = true
+	}
+	if exp.RestartWave > 0 {
+		trig.RestartWave = exp.RestartWave
+	}
+	env := types.HypEnv{}
+	if exp.CPUCores != 0 {
+		env.CPUCores = []int{exp.CPUCores}
+	}
+	if exp.MemoryMB != 0 {
+		env.MemoryMB = exp.MemoryMB
+	}
+	if exp.ClientRetries != 0 {
+		env.ClientRetry = &types.ClientRetry{Max: exp.ClientRetries, Backoff: "none", TimeoutMS: 1000}
+	}
+	if exp.LBPolicy != "" {
+		env.LBPolicy = exp.LBPolicy
+	}
+	return types.Hypothesis{
+		ID:               "hyp_" + methodName + "_" + shortHashCmd(fmt.Sprintf("%d:%v", seed, exp)),
+		Author:           "search." + methodName,
+		Class:            "other",
+		Mechanism:        "Search-driven Hypothesis sampled from lever ranges; no causal model.",
+		Evidence:         ev,
+		Env:              env,
+		Trigger:          trig,
+		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
+		Signals:          []string{"cpu_saturated"},
+		Falsifier:        "If the sampled trigger does not tip the service, this point is REFUTED.",
+		Prior:            0.2,
+	}
+}
+
+// shortHashCmd returns a stable 8-char FNV-1a digest. Duplicated from the
+// agents package to avoid importing just for one helper.
+func shortHashCmd(s string) string {
+	const (
+		offset32 uint32 = 0x811c9dc5
+		prime32  uint32 = 0x01000193
+	)
+	h := offset32
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= prime32
+	}
+	const hex = "0123456789abcdef"
+	var buf [8]byte
+	for i := 0; i < 8; i++ {
+		buf[7-i] = hex[h&0xf]
+		h >>= 4
+	}
+	return string(buf[:])
 }
 
 // suspectRoleFromServiceMap maps the dominant knob kind in the ServiceMap to

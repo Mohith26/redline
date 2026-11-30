@@ -39,10 +39,14 @@ func RunCell(ctx context.Context, binary, targetPath string, method Method, seed
 
 	args := []string{"run", targetPath, "--profile", "fast"}
 	switch method {
-	case MethodRandom, MethodSweep:
-		args = append(args, "--llm", "none")
-	case MethodSingleAgent, MethodTeam:
-		args = append(args, "--llm", "cassette")
+	case MethodRandom:
+		args = append(args, "--method", "random", "--llm", "none")
+	case MethodSweep:
+		args = append(args, "--method", "sweep", "--llm", "none")
+	case MethodSingleAgent:
+		args = append(args, "--method", "single_agent", "--llm", "cassette")
+	case MethodTeam:
+		args = append(args, "--method", "team", "--llm", "cassette")
 	}
 	args = append(args, "--seed", fmt.Sprintf("%d", seed))
 	// Point the child redline at the harness's runsDir so latestFinding()
