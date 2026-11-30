@@ -27,7 +27,9 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Mohith26/redline/internal/fixer"
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/search"
 	"github.com/Mohith26/redline/internal/types"
 )
 
@@ -160,16 +162,26 @@ func (rc *runCtx) stepTrace(ctx context.Context) error {
 		}
 		le.Edge, le.SafeNeigh = hi, lo
 		if hi != tl.Confirm {
-			// Section 12.2: the decisive boundary point is repeated.
-			isBad, _, err := rc.bad(ctx, set(h, tl.Name, hi), "trace", seed)
-			seed++
-			le.Runs++
-			if err != nil {
-				return err
+			// Section 12.2: the decisive boundary point is held to the
+			// Section 8.3 rule: bad in at least 2 of 3 repeats (the bisection
+			// run counts as the first).
+			badN, okN := 1, 0
+			for badN < 2 && okN < 2 && ctx.Err() == nil {
+				isBad, _, err := rc.bad(ctx, set(h, tl.Name, hi), "trace", seed)
+				seed++
+				le.Runs++
+				if err != nil {
+					return err
+				}
+				if isBad {
+					badN++
+				} else {
+					okN++
+				}
 			}
-			le.BoundaryOK = isBad
-			if !isBad {
-				// Boundary did not repeat: report the confirming value as the edge.
+			le.BoundaryOK = badN >= 2
+			if !le.BoundaryOK {
+				// Boundary did not reproduce 2 of 3: report the confirming value as the edge.
 				le.Edge = tl.Confirm
 			}
 		} else {
@@ -235,55 +247,57 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 			}
 		}
 	}
+	// Section 12.2 step 4: 5 x 5 on every profile. Cells that would not
+	// leave room for FIX and VERIFY before the deadline are left UNMEASURED
+	// and reported as such.
 	steps := 5
-	if rc.profile == "fast" {
-		steps = 3
-	}
-	vals := func(tl traceLever) []float64 {
+	span := func(tl traceLever) search.AxisSpec {
 		hi := math.Min(tl.Max, tl.Confirm*1.25)
 		if hi <= tl.Benign {
 			hi = tl.Confirm
 		}
-		out := make([]float64, steps)
-		for i := range out {
-			v := tl.Benign + (hi-tl.Benign)*float64(i)/float64(steps-1)
-			if tl.Integer {
-				v = math.Round(v)
-			}
-			out[i] = math.Round(v*100) / 100
-		}
-		return out
+		return search.AxisSpec{Lever: tl.Name, Min: tl.Benign, Max: hi, Steps: steps}
 	}
-	av, bv := vals(axes[0]), vals(axes[1])
-	grid := make([][]string, steps)
+	round := func(tl traceLever, v float64) float64 {
+		if tl.Integer {
+			v = math.Round(v)
+		}
+		return math.Round(v*100) / 100
+	}
+	axA, axB := span(axes[0]), span(axes[1])
+	var av, bv []float64
+	for _, v := range search.AxisValues(axA) {
+		av = append(av, round(axes[0], v))
+	}
+	for _, v := range search.AxisValues(axB) {
+		bv = append(bv, round(axes[1], v))
+	}
 	runIDs := make([][]string, steps)
+	for i := range runIDs {
+		runIDs[i] = make([]string, steps)
+	}
 	measured := 0
 	seed := int64(300)
 	deadline, hasDL := ctx.Deadline()
-	for i := range grid {
-		grid[i] = make([]string, steps)
-		runIDs[i] = make([]string, steps)
-		for j := range grid[i] {
-			grid[i][j] = "UNMEASURED"
-			// Leave room for FIX and VERIFY (about 6 trials) before the deadline.
-			if hasDL && time.Until(deadline) < 12*time.Minute {
-				continue
-			}
-			if ctx.Err() != nil {
-				continue
-			}
-			cell := set(set(h, axes[0].Name, av[i]), axes[1].Name, bv[j])
-			t, err := rc.runTrial(ctx, cell, "edgemap", true, seed)
-			seed++
-			if err != nil {
-				grid[i][j] = "ERROR"
-				continue
-			}
-			grid[i][j] = string(t.Verdict.Class)
-			runIDs[i][j] = fmt.Sprintf("%s/trial/%d", rc.invID, t.N)
-			measured++
+	cellN := 0
+	grid := search.EdgeMap2D([2]search.AxisSpec{axA, axB}, func(a, b float64) string {
+		i, j := cellN/steps, cellN%steps
+		cellN++
+		_, _ = a, b // values come from av/bv, rounded for integer levers
+		// Leave room for FIX and VERIFY (about 6 trials) before the deadline.
+		if hasDL && time.Until(deadline) < 15*time.Minute || ctx.Err() != nil {
+			return "UNMEASURED"
 		}
-	}
+		cell := set(set(h, axes[0].Name, av[i]), axes[1].Name, bv[j])
+		t, err := rc.runTrial(ctx, cell, "edgemap", true, seed)
+		seed++
+		if err != nil {
+			return "ERROR"
+		}
+		runIDs[i][j] = fmt.Sprintf("%s/trial/%d", rc.invID, t.N)
+		measured++
+		return string(t.Verdict.Class)
+	})
 	// Frontier: for each row, the first column whose verdict is bad.
 	frontier := make([]any, steps)
 	for i := range grid {
@@ -311,7 +325,7 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 		"cells_total":    steps * steps,
 		"profile":        rc.profile,
 		"hypothesis_id":  h.ID,
-		"note":           "each cell is one trial with both lever values applied; UNMEASURED cells were not run (deadline)",
+		"note":           "5x5 grid; each cell is one trial with both lever values applied; UNMEASURED cells were not run (investigation deadline)",
 	}
 	rc.edgeMapPath = rc.runsDir + "/edge_map.json"
 	rc.edgeMapGridRows, rc.edgeMapGridCols = steps, steps
@@ -408,54 +422,55 @@ func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 		vr.Reason = fmt.Sprintf("bad verdict still in %d of %d repeats", vr.BadRepeats, len(vr.Trials))
 		return vr
 	}
-	// Re-trace on the most sensitive lever: one step past the confirming value.
-	if len(rc.edges) > 0 {
-		e := rc.edges[0]
+	// Re-trace along the most sensitive lever (the one with the largest
+	// margin: the smallest share of its range already tips the service), up
+	// to two steps past the confirming value on the fixed fleet.
+	ev := fixer.Evidence{BadRepeats: vr.BadRepeats, Repeats: len(vr.Trials),
+		BeforeGoodput: vr.Before["baseline_goodput"], AfterGoodput: vr.After["baseline_goodput"],
+		BeforeP99MS: vr.Before["baseline_p99_ms"], AfterP99MS: vr.After["baseline_p99_ms"]}
+	if e, ok := mostSensitive(rc.edges); ok {
 		step := (e.Confirm - e.Benign) / 4
 		if e.Integer && step < 1 {
 			step = 1
 		}
-		probe := math.Min(e.Max, e.Confirm+step)
-		vr.RetraceLever, vr.RetraceProbe, vr.EdgeBefore = e.Name, probe, e.Edge
-		if probe > e.Confirm {
-			t, err := rc.runTrial(ctx, set(h, e.Name, probe), "verify_retrace", true, 250)
-			if err == nil {
-				vr.Trials = append(vr.Trials, t.N)
-				vr.RetraceVerdict = string(t.Verdict.Class)
-				if !isBadFor(t.Verdict.Class, h.PredictedVerdict) {
-					vr.EdgeAfterLowerBound = probe
-				} else {
-					vr.EdgeAfterLowerBound = e.Confirm
-				}
+		vr.RetraceLever, vr.EdgeBefore = e.Name, e.Edge
+		vr.EdgeAfterLowerBound = e.Confirm // 0 of 3 bad at the confirming value
+		for k := 1; k <= 2; k++ {
+			probe := math.Min(e.Max, e.Confirm+float64(k)*step)
+			if probe <= vr.EdgeAfterLowerBound {
+				break
 			}
-		} else {
-			vr.EdgeAfterLowerBound = e.Confirm
+			t, err := rc.runTrial(ctx, set(h, e.Name, probe), "verify_retrace", true, int64(250+k))
+			if err != nil {
+				break
+			}
+			vr.Trials = append(vr.Trials, t.N)
+			vr.RetraceProbe, vr.RetraceVerdict = probe, string(t.Verdict.Class)
+			if isBadFor(t.Verdict.Class, h.PredictedVerdict) {
+				break
+			}
+			vr.EdgeAfterLowerBound = probe
 		}
-		// The 0/3 result at the confirming value already places the new edge
-		// above it; moved means at least one bisection step past the old edge.
+		ev.EdgeMeasured, ev.EdgeBefore, ev.EdgeAfterLower, ev.EdgeStep = true, e.Edge, vr.EdgeAfterLowerBound, step
 		vr.EdgeMoved = vr.EdgeAfterLowerBound >= e.Edge+step-1e-9
 	}
-	gReg := 0.0
-	if vr.Before["baseline_goodput"] > 0 {
-		gReg = (vr.Before["baseline_goodput"] - vr.After["baseline_goodput"]) / vr.Before["baseline_goodput"]
-	}
-	pReg := 0.0
-	if vr.Before["baseline_p99_ms"] > 0 {
-		pReg = (vr.After["baseline_p99_ms"] - vr.Before["baseline_p99_ms"]) / vr.Before["baseline_p99_ms"]
-	}
-	switch {
-	case gReg > 0.02:
-		vr.Reason = fmt.Sprintf("baseline goodput regressed by %.1f%% (limit 2%%)", gReg*100)
-	case pReg > 0.10:
-		vr.Reason = fmt.Sprintf("baseline p99 regressed by %.1f%% (limit 10%%)", pReg*100)
-	case !vr.EdgeMoved:
-		vr.Reason = "edge did not move by one step toward harsher conditions"
-	default:
-		vr.Accepted = true
-		vr.Reason = fmt.Sprintf("0 of %d bad after fix; baseline goodput change %.1f%%, p99 change %+.1f%%; %s edge now above %.2f (was %.2f)",
-			vr.Repeats, -gReg*100, pReg*100, vr.RetraceLever, vr.EdgeAfterLowerBound, vr.EdgeBefore)
-	}
+	ev.Repeats = vr.Repeats
+	vr.Accepted, vr.Reason = fixer.Decide(ev, fixer.DefaultLimits())
 	return vr
+}
+
+// mostSensitive returns the traced lever with the largest margin.
+func mostSensitive(edges []leverEdge) (leverEdge, bool) {
+	if len(edges) == 0 {
+		return leverEdge{}, false
+	}
+	best := edges[0]
+	for _, e := range edges[1:] {
+		if e.Margin > best.Margin {
+			best = e
+		}
+	}
+	return best, true
 }
 
 func median(xs []float64) float64 {

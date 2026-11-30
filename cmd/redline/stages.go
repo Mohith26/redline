@@ -14,7 +14,9 @@ import (
 
 	"github.com/Mohith26/redline/internal/agents"
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/levers"
 	"github.com/Mohith26/redline/internal/replay"
+	"github.com/Mohith26/redline/internal/report"
 	"github.com/Mohith26/redline/internal/sandbox"
 	"github.com/Mohith26/redline/internal/types"
 )
@@ -528,32 +530,69 @@ func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
 
 // headline renders the redline sentence from tuple numbers only.
 func (rc *runCtx) headline(h types.Hypothesis) string {
-	var parts []string
-	keys := []string{"load", "duration_s", "capacity_loss", "restart_wave", "cpu_cores", "client_retry_max", "cache_flush"}
-	for _, k := range keys {
-		v, ok := rc.tuple[k]
-		if !ok {
-			continue
+	// Numbers come only from the traced tuple and the confirmed experiment
+	// (Section 12.2 step 5); the sentence template is internal/report.
+	num := func(k string, def float64) float64 {
+		switch v := rc.tuple[k].(type) {
+		case float64:
+			return v
+		case int:
+			return float64(v)
 		}
-		switch k {
-		case "load":
-			parts = append(parts, fmt.Sprintf("a %.2fx load surge", v))
-		case "duration_s":
-			parts = append(parts, fmt.Sprintf("held %.0f s", v))
-		case "capacity_loss":
-			parts = append(parts, fmt.Sprintf("%.0f replicas lost", v))
-		case "restart_wave":
-			parts = append(parts, fmt.Sprintf("%.0f replicas restarted at once", v))
-		case "cpu_cores":
-			parts = append(parts, fmt.Sprintf("%v cores", v))
-		case "client_retry_max":
-			parts = append(parts, fmt.Sprintf("clients retrying up to %v times", v))
-		case "cache_flush":
-			parts = append(parts, "a cache flush")
+		return def
+	}
+	plan := leversFromHypothesis(h, rc.target)
+	var env *levers.Env
+	if rc.leversEnv != nil {
+		env = rc.leversEnv.env
+	}
+	_, surge := experimentLoad(h, plan, env)
+	t := report.RedlineTuple{
+		Target:         rc.targetName,
+		Load:           num("load", get(h, "load")),
+		DurationS:      int(num("duration_s", float64(h.Trigger.DurationS))),
+		CapacityLossN:  int(num("capacity_loss", get(h, "capacity_loss"))),
+		RestartWave:    int(num("restart_wave", get(h, "restart_wave"))),
+		CacheFlush:     h.Trigger.CacheFlush,
+		DepLatencyMS:   float64(h.Trigger.DepLatencyMS),
+		DepErrorsPct:   h.Trigger.DepErrorsPct,
+		Replicas:       rc.entryReplicas(),
+		LoadSurge:      surge != 1.0,
+		LBPolicy:       h.Env.LBPolicy,
+		ClientRetryMax: int(num("client_retry_max", -1)),
+	}
+	if h.Trigger.CapacityLoss != nil {
+		t.CapacityMode = h.Trigger.CapacityLoss.Mode
+	}
+	if len(h.Env.CPUCores) > 0 {
+		t.CPUCores = maxInt(h.Env.CPUCores)
+	}
+	return report.Headline(t, rc.confirmedClass())
+}
+
+// confirmedClass is the most common bad verdict class among the confirming
+// level's trials (the verdict the finding is about).
+func (rc *runCtx) confirmedClass() string {
+	if rc.finding == nil {
+		return ""
+	}
+	lvl := rc.finding.Own
+	if rc.finding.ConfirmedAt == "escalation" && rc.finding.Escalation != nil {
+		lvl = *rc.finding.Escalation
+	}
+	count := map[judge.Class]int{}
+	best, bn := judge.Class(""), 0
+	for _, t := range rc.trials {
+		for _, n := range lvl.Trials {
+			if t.N == n && isBadFor(t.Verdict.Class, rc.finding.Effective.PredictedVerdict) {
+				count[t.Verdict.Class]++
+				if count[t.Verdict.Class] > bn {
+					best, bn = t.Verdict.Class, count[t.Verdict.Class]
+				}
+			}
 		}
 	}
-	verdict := map[bool]string{true: "does not recover after the trigger ends", false: "collapses"}[strings.HasPrefix(strings.ToUpper(h.PredictedVerdict), "METASTABLE")]
-	return fmt.Sprintf("%s %s with %s.", rc.targetName, verdict, strings.Join(parts, ", "))
+	return string(best)
 }
 
 // writeRepro writes the repro: the rl-load scenario at baseline plus the

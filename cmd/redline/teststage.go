@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/search"
 	"github.com/Mohith26/redline/internal/types"
 )
 
@@ -575,21 +576,6 @@ func (rc *runCtx) pointHyp(method string, k int, fam string, u []float64, sp lev
 	}
 }
 
-// lhs returns n Latin-hypercube points in [0,1)^d.
-func lhs(rng *rand.Rand, n, d int) [][]float64 {
-	pts := make([][]float64, n)
-	for i := range pts {
-		pts[i] = make([]float64, d)
-	}
-	for j := 0; j < d; j++ {
-		perm := rng.Perm(n)
-		for i := 0; i < n; i++ {
-			pts[i][j] = (float64(perm[i]) + rng.Float64()) / float64(n)
-		}
-	}
-	return pts
-}
-
 // badness scores a screen trial: 0 for no dip, up to 3 for full collapse
 // that never recovers.
 func badness(v judge.Verdict) float64 {
@@ -634,38 +620,6 @@ func features(fam string, u []float64, fams []string) []float64 {
 		}
 	}
 	return x
-}
-
-// fitLogistic fits p(bad | x) with soft labels y in [0,1] by gradient
-// descent with a small L2 penalty (Section 12.1: "fit a simple logistic
-// classifier on verdict badness").
-func fitLogistic(X [][]float64, y []float64) []float64 {
-	if len(X) == 0 {
-		return nil
-	}
-	w := make([]float64, len(X[0]))
-	for it := 0; it < 2000; it++ {
-		g := make([]float64, len(w))
-		for i, x := range X {
-			p := sigmoid(dot(w, x))
-			for j := range w {
-				g[j] += (p - y[i]) * x[j]
-			}
-		}
-		for j := range w {
-			w[j] -= 0.1 * (g[j]/float64(len(X)) + 0.01*w[j])
-		}
-	}
-	return w
-}
-
-func sigmoid(z float64) float64 { return 1 / (1 + math.Exp(-z)) }
-func dot(a, b []float64) float64 {
-	s := 0.0
-	for i := range a {
-		s += a[i] * b[i]
-	}
-	return s
 }
 
 // runSearch implements M0 and M1 on top of processCandidate.
@@ -772,7 +726,7 @@ func (rc *runCtx) runSearch(ctx context.Context) error {
 	if lim := rc.budgetLeft() * 2 / 5; n0 > lim {
 		n0 = lim
 	}
-	pts := lhs(rng, n0, searchDims)
+	pts := search.LHS(rng, n0, searchDims)
 	for i := 0; i < n0 && rc.budgetLeft() > 0; i++ {
 		if err := screen(sp.Families[i%len(sp.Families)], pts[i]); err != nil {
 			return err
@@ -801,7 +755,7 @@ func (rc *runCtx) runSearch(ctx context.Context) error {
 				}
 				y = append(y, lab)
 			}
-			w := fitLogistic(X, y)
+			w := search.FitLogistic(X, y)
 			best := math.Inf(1)
 			for j := 0; j < 300; j++ {
 				cu := make([]float64, searchDims)
@@ -809,7 +763,7 @@ func (rc *runCtx) runSearch(ctx context.Context) error {
 					cu[i] = rng.Float64()
 				}
 				cf := sp.Families[rng.Intn(len(sp.Families))]
-				d := math.Abs(sigmoid(dot(w, features(cf, cu, sp.Families))) - 0.5)
+				d := math.Abs(search.Predict(w, features(cf, cu, sp.Families)) - 0.5)
 				if d < best {
 					best, u, fam = d, cu, cf
 				}
