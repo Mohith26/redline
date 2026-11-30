@@ -18,7 +18,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -289,94 +288,27 @@ func dashIfEmpty(s string) string {
 }
 
 // loadCheckThresholds finds configs/judge.yaml (explicit path, else upward
-// from dir, else upward from the cwd) and parses it; with no file it returns
-// the judge defaults. The format matches ENGINE's configs/judge.yaml: flat
-// "key: number" lines with # comments; unknown keys are errors.
+// from dir, else upward from the cwd) and loads it with judge.LoadThresholds,
+// the same loader `redline run` uses, so check and run classify with one
+// source of truth. With no file it returns judge.DefaultThresholds.
 func loadCheckThresholds(explicit, dir string) (judge.Thresholds, string, error) {
 	path := explicit
 	if path == "" {
-		path = findJudgeConfig(dir)
+		path = judge.FindConfig(dir)
 	}
 	if path == "" {
 		if wd, err := os.Getwd(); err == nil {
-			path = findJudgeConfig(wd)
+			path = judge.FindConfig(wd)
 		}
 	}
 	if path == "" {
 		return judge.DefaultThresholds(), "internal/judge defaults", nil
 	}
-	th, err := parseJudgeConfig(path)
+	th, err := judge.LoadThresholds(path)
 	if err != nil {
 		return th, path, err
 	}
 	return th, path, nil
-}
-
-func findJudgeConfig(dir string) string {
-	d, err := filepath.Abs(dir)
-	if err != nil {
-		return ""
-	}
-	for {
-		p := filepath.Join(d, "configs", "judge.yaml")
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return ""
-		}
-		d = parent
-	}
-}
-
-func parseJudgeConfig(path string) (judge.Thresholds, error) {
-	th := judge.DefaultThresholds()
-	f, err := os.Open(path)
-	if err != nil {
-		return th, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := sc.Text()
-		if i := strings.Index(line, "#"); i >= 0 {
-			line = line[:i]
-		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, ":")
-		if !ok {
-			return th, fmt.Errorf("%s:%d: expected key: value", path, n)
-		}
-		x, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		if err != nil {
-			return th, fmt.Errorf("%s:%d: %v", path, n, err)
-		}
-		switch strings.TrimSpace(k) {
-		case "stable_frac":
-			th.StableFrac = x
-		case "collapse_frac":
-			th.CollapseFrac = x
-		case "collapse_win_s":
-			th.CollapseWinS = x
-		case "recovery_frac":
-			th.RecoveryFrac = x
-		case "baseline_cv_max":
-			th.BaselineCVMax = x
-		case "generator_lag_max":
-			th.GeneratorLagMax = x
-		case "hysteresis_frac":
-			th.HysteresisFrac = x
-		default:
-			return th, fmt.Errorf("%s:%d: unknown key %q", path, n, k)
-		}
-	}
-	return th, sc.Err()
 }
 
 // composeSessions brings each target_dir up once (shared by its repro and
