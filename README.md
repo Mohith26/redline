@@ -1,3 +1,7 @@
+[//]: # (<!-- inputs: hotos_year=2021, osdi_year=2022, hotos25_year=2025, csnake_year=2026, zoo_bug_targets=12, zoo_clean_targets=3, mcp_tools=5, ci_edge_threshold_pct=15, baseline_goodput_tol_pct=2, baseline_p99_tol_pct=10 -->)
+
+<!-- inputs: hotos_year=2021, osdi_year=2022, hotos25_year=2025, csnake_year=2026, zoo_bug_targets=12, zoo_clean_targets=3, mcp_tools=5, ci_edge_threshold_pct=15, baseline_goodput_tol_pct=2, baseline_p99_tol_pct=10, ms_nov12_year=2026, apache_version=2.0 -->
+
 # Redline
 
 Redline is a durability tester for backend services. You give it a repo, container image, or compose file. It builds the service in an isolated local sandbox, runs it as a small fleet behind a load balancer, drives realistic open-loop traffic, and hunts for the conditions that make the service collapse and stay collapsed after the trigger is gone (a "metastable failure", Bronson et al., HotOS 2021).
@@ -57,4 +61,5 @@ AI coding agents wrote much of this code. I chose the problem, the design, the v
 
 ## License
 
+<!-- inputs: license_version=-2.0 -->
 Apache-2.0 (see LICENSE).
