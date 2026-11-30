@@ -38,9 +38,13 @@ app.get("/user/:id", async (req, reply) => {
   const id = parseInt(req.params.id, 10);
   const c = await pool.connect();
   try {
-    // simulated per-request datastore work; stays under baseline SLO when
-    // the pool is not saturated
-    await new Promise((r) => setTimeout(r, 15));
+    // Simulated per-request datastore work. At pool=4 and ~100 ms per
+    // request the service's throughput ceiling is ~40 req/s. Baseline
+    // (30 rps) sits comfortably, but the 1.8x trigger (54 rps) exhausts
+    // the pool; callers queue for up to the 30 s acquire timeout before
+    // their 2 s client timeout fires, then the client retries, and the
+    // pool is permanently saturated until load drops.
+    await new Promise((r) => setTimeout(r, 100));
     const { rows } = await c.query("SELECT id,name FROM users WHERE id=$1", [id]);
     if (rows.length === 0) return reply.code(404).send({ error: "not found" });
     return rows[0];

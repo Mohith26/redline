@@ -4,7 +4,7 @@ port: 8080
 replicas: 6
 dependencies: [idp]
 traffic:
-  baseline_rps: 200
+  baseline_rps: 30
   mix:
     - {method: GET, path: "/", weight: 1.0}
   slo_ms: 400

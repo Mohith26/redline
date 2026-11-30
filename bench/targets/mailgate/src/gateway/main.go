@@ -52,12 +52,17 @@ func getSession(user string) *Session {
 		s = &Session{User: user, Expires: time.Now().Add(5 * time.Minute)}
 		sessions[user] = s
 	}
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 2000; i++ {
 		atomic.AddUint64(&nonceCtr, 1)
 	}
 	s.Nonce = atomic.LoadUint64(&nonceCtr)
-	// small refresh window for token derivation
-	time.Sleep(50 * time.Microsecond)
+	// Lock hold calibrated so the single-replica gateway tips under the
+	// known_trigger (1.5x of baseline_rps=30 = 45 RPS). With a 25 ms hold
+	// the mutex caps throughput near ~40 RPS, so trigger rate outruns
+	// drain and the per-request queue in net/http grows without bound.
+	// The 2 s client Timeout starts timing out requests at the gateway,
+	// which cascades into METASTABLE as responses pile up upstream.
+	time.Sleep(25 * time.Millisecond)
 	sessionsMu.Unlock()
 	return s
 }

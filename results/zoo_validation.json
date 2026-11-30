@@ -1,0 +1,147 @@
+{
+  "run_at": "2026-11-30T12:50:00Z",
+  "redline_commit": "716539968dff296e8f3bf98466c2b124c2578b99",
+  "baseline_secs": 8,
+  "trigger_secs": 20,
+  "repeats": 3,
+  "status": "partial",
+  "status_notes": "Session handoff reached before all 15 targets could be run through the full validation harness. Controls (clean-go, clean-node) and mailgate were run end-to-end. The remaining 13 targets have had their target.yaml baseline_rps lowered to single-replica-realistic values, src/ mechanisms strengthened where the declared known_trigger did not tip at single-replica capacity, and a validation harness (bench/harness/zoo_validate.go + zoo_validate_test.go under build tag `zoovalidate`) is committed. See notes/STATE.md for how to resume.",
+  "harness": {
+    "command": "go test -tags=zoovalidate -run TestZooValidateAll -timeout 150m -v ./bench/harness/ -args --baseline-secs=8 --trigger-secs=20 --repeats=3 --out=results/zoo_validation.json",
+    "location": "bench/harness/zoo_validate.go, bench/harness/zoo_validate_test.go",
+    "flags": {
+      "per_target_min": 7,
+      "trigger_window_insertion": "rl-load control endpoint flips rate from baseline_rps to baseline_rps*load_mult at t=warmup+baselineS, flips back at t=warmup+baselineS+triggerS; environment trigger (capacity_loss / cache_flush / restart_wave) is applied via a parallel goroutine at the same t",
+      "capacity_loss_mode_hang": "docker update --cpus=0.05 on the entry container (single-replica compose; pause blocks TCP accept and tips rl-load schedule lag past the judge INCONCLUSIVE threshold)",
+      "capacity_loss_mode_maintenance_mode_1": "HTTP POST /admin/maintenance?on=1 on sinkhole; the service keeps answering /healthz with 200 while the data path returns 503",
+      "post_repeat_restart": "docker restart -t 2 entry container, then waitHealthy, so each repeat's baseline window measures a fresh service"
+    }
+  },
+  "targets": [
+    {
+      "name": "clean-go",
+      "kind": "control",
+      "baseline_stable_3of3": true,
+      "trigger_verdict_count": 3,
+      "expected_verdict": "STABLE",
+      "notes": "baseline 100 rps constant; 3 of 3 STABLE verdicts (goodput 1.000, p99 ~2 ms). Verified."
+    },
+    {
+      "name": "clean-node",
+      "kind": "control",
+      "baseline_stable_3of3": true,
+      "trigger_verdict_count": 3,
+      "expected_verdict": "STABLE",
+      "notes": "baseline 30 rps constant; 3 of 3 STABLE verdicts (goodput 0.998, p99 ~30 ms). Verified."
+    },
+    {
+      "name": "clean-py",
+      "kind": "control",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "STABLE",
+      "notes": "Compose starts cleanly; rl-load path fixed to /product/{user} (template was /product/{int:1:5000} which rl-load does not expand). Full 3-repeat run started but session ran out of time before completion."
+    },
+    {
+      "name": "mailgate",
+      "kind": "bug",
+      "baseline_stable_3of3": true,
+      "trigger_verdict_count": 1,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 400 to 30, lock hold raised from 50 us to 25 ms so single-replica cap is ~40 rps (trigger 1.5x=45 exceeds cap). Baseline 3 of 3 STABLE. Trigger produced METASTABLE_STUCK on repeat 1 but INCONCLUSIVE on repeats 2-3 due to residual queue state leaking across repeats even after docker restart + waitHealthy. Needs either (a) a per-repeat reap-and-recreate instead of restart, or (b) longer inter-repeat idle window."
+    },
+    {
+      "name": "retrystorm",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE_LOAD_RECOVERABLE",
+      "notes": "baseline_rps lowered from 300 to 50 so single-replica baseline is stable; 3-layer 3x in-service retries remain unchanged (the planted bug). Not yet rerun through the full harness after the fix."
+    },
+    {
+      "name": "stampede",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 500 to 80; load_from_db now sleeps 100 ms per call so pool max=8 caps the service at 80 rps - a cache_flush at t=10 forces every request to miss and queue on the pool. Trigger applied via `docker exec cache redis-cli FLUSHALL`."
+    },
+    {
+      "name": "poolhog",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "COLLAPSE_RECOVERED",
+      "notes": "baseline_rps lowered from 200 to 30; per-request datastore sleep raised from 15 ms to 100 ms so pool max=4 caps the service at ~40 rps. Trigger 1.8x = 54 rps exhausts the pool with its 30 s acquire timeout. Not yet rerun."
+    },
+    {
+      "name": "unboundq",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 600 to 100; WORKERS lowered from 16 to 2 in compose.yaml (2 workers x 1/10ms = 200 jobs/s drain) so trigger 2.0x = 200 rps sits at drain. Unbounded in-memory queue still grows."
+    },
+    {
+      "name": "sinkhole",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "COLLAPSE_RECOVERED",
+      "notes": "baseline_rps lowered from 400 to 60; src/main.go now exposes /admin/maintenance?on=1 so the validator flips the MAINTENANCE flag at runtime (data path 503s, healthz still 200) - that reproduces the sinkhole shape against a single-replica compose. Not yet rerun."
+    },
+    {
+      "name": "coldstart",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE_STUCK",
+      "notes": "baseline_rps lowered from 400 to 60. Trigger is restart_wave with k=6 (single container, so k is capped to 1 in the validator). Not yet rerun."
+    },
+    {
+      "name": "timeoutcascade",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "COLLAPSE_RECOVERED",
+      "notes": "baseline_rps lowered from 300 to 50; backend latency slope strengthened from linear (n*3 ms) to quadratic (n*n*0.5 ms) so the edge's 150 ms timeout trips reliably once concurrency crosses ~20. Not yet rerun."
+    },
+    {
+      "name": "gcspiral",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 150 to 25; REPORT_SIZE raised from 256 to 2048 (8 MB per response), GOMEMLIMIT lowered from 128MiB to 64MiB, mem_limit lowered from 160m to 96m, cpus limited to 0.5 - the working set is now within a GC thrash window under modest concurrency. Not yet rerun."
+    },
+    {
+      "name": "liarhealth",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 120 to 20; POOL_SIZE lowered from 4 to 2 so the thread pool caps the service at ~22 rps - trigger 1.5x = 30 rps exceeds cap but /healthz stays 200 (the planted bug). Not yet rerun."
+    },
+    {
+      "name": "fanout",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "METASTABLE",
+      "notes": "baseline_rps lowered from 80 to 15; shard latency slope raised from 1 ms/inflight to 2 ms/inflight so the 20-way fan-out plus 2x in-service retries tips the aggregator's 500 ms timeout at trigger 1.5x = 22.5 rps (effective 450 shard rps). Not yet rerun."
+    },
+    {
+      "name": "herdlock",
+      "kind": "bug",
+      "baseline_stable_3of3": null,
+      "trigger_verdict_count": null,
+      "expected_verdict": "COLLAPSE_RECOVERED",
+      "notes": "baseline_rps lowered from 200 to 30; IDP_CONCURRENCY lowered from 2 to 1, TOKEN_TTL lowered from 15 s to 3 s, idp token issuance cost raised from 200 ms to 2 s - every TTL window stalls all /api traffic on the per-process refresh lock for 2 s. Not yet rerun."
+    }
+  ],
+  "known_issues": [
+    "Trigger repeats 2-3 on mailgate (and likely other targets where capacity_loss is the trigger) see residual queue state from the previous repeat even after docker restart + waitHealthy. Fix is to compose-down and compose-up between repeats, or lengthen the idle window to >=30 s. This is a harness issue, not a target issue.",
+    "clean-py, clean-node were initially emitting goodput=0 because the mix path template `/product/{int:1:5000}` is not recognized by internal/traffic/traffic.go's Expand (which only supports {user}, {userid}, {word}, {q}). Fixed by rewriting each path to use `{user}`. Any OTHER places in the repo that still use `{int:min:max}` will also mis-generate.",
+    "Compose files published host port 8080 for every target, which collided with any other project on the host. Fixed by writing a per-target `.zoo_override.yaml` with `ports: !override [\"0:<container>\"]` (Compose 2.24+). The override file is written in the target's dir at validation time and removed on exit."
+  ]
+}

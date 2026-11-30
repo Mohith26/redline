@@ -4,7 +4,7 @@ port: 8080
 replicas: 6
 dependencies: [mailbox]
 traffic:
-  baseline_rps: 400
+  baseline_rps: 30
   mix:
     - {method: GET,  path: "/inbox?user={user}",            weight: 0.7}
     - {method: POST, path: "/send?user={user}",             weight: 0.2}
