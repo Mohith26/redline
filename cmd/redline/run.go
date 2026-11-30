@@ -445,11 +445,7 @@ func (rc *runCtx) close() { _ = rc.store.Close() }
 func (rc *runCtx) cleanup(ctx context.Context) {
 	// compose down first - gives compose a chance to remove its volumes cleanly.
 	if rc.composeFile != "" {
-		args := []string{"compose", "-f", rc.composeFile, "--project-name", rc.projectName}
-		if rc.composeOverride != "" {
-			args = []string{"compose", "-f", rc.composeFile, "-f", rc.composeOverride, "--project-name", rc.projectName}
-		}
-		args = append(args, "down", "-v", "--remove-orphans")
+		args := rc.composeArgs("down", "-v", "--remove-orphans")
 		cmd := exec.CommandContext(ctx, "docker", args...)
 		_ = cmd.Run() // best effort
 	}
@@ -547,6 +543,17 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 		return fmt.Errorf("compose override: %w", err)
 	}
 	rc.composeOverride = override
+	// Section 7.2: toxiproxy in front of every dependency edge (L5-L7).
+	if tox, missing, err := rc.writeToxiproxyOverride(); err != nil {
+		return fmt.Errorf("toxiproxy override: %w", err)
+	} else {
+		if tox != "" {
+			fmt.Printf("[BUILD] toxiproxy fronts dependencies (%s)\n", tox)
+		}
+		for _, m := range missing {
+			fmt.Printf("[BUILD] dependency %s stays direct: no listening port found in the compose file\n", m)
+		}
+	}
 
 	args := rc.composeArgs("build")
 	if err := runCmd(ctx, "docker", args, nil, 15*time.Minute); err != nil {
@@ -651,6 +658,9 @@ func (rc *runCtx) composeArgs(subcmd ...string) []string {
 	args := []string{"compose", "-f", rc.composeFile}
 	if rc.composeOverride != "" {
 		args = append(args, "-f", rc.composeOverride)
+		if rc.runsDir != "" && fileExists(rc.toxiOverridePath()) {
+			args = append(args, "-f", rc.toxiOverridePath())
+		}
 	}
 	args = append(args, "--project-name", rc.projectName)
 	return append(args, subcmd...)
