@@ -1375,6 +1375,18 @@ func (rc *runCtx) escalatePlan() escalationStep {
 // -------- TRACE --------
 
 func (rc *runCtx) stepTrace(ctx context.Context) error {
+	// Edge trace only makes sense when the Hypothesis was confirmed by TEST
+	// (2 of 3 bad verdicts + 2 of 3 stable controls per Section 8.3). If not,
+	// skip tracing to keep bench cells fast; the finding will still be
+	// emitted as "unconfirmed" by stepReport.
+	if rc.confirmVerdictCount < 2 || rc.confirmControlStable < 2 {
+		fmt.Printf("[TRACE] skipped (test not confirmed: trigger=%d/3 control_stable=%d/3)\n", rc.confirmVerdictCount, rc.confirmControlStable)
+		rc.edgeMinLoad = rc.triggerLoadMultiplier
+		return rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+			"skipped": true, "reason": "not confirmed by TEST",
+			"min_load": rc.triggerLoadMultiplier, "runs": 0,
+		})
+	}
 	fmt.Println("[TRACE] edge trace on load")
 	base := search.Experiment{
 		Load:        rc.triggerLoadMultiplier,
