@@ -246,6 +246,12 @@ func cmdRunImpl(args []string) error {
 	if final != orch.StateDone {
 		return fmt.Errorf("investigation ended in state %s", final)
 	}
+	if err := rc.enrichScenarios(); err != nil {
+		return fmt.Errorf("export scenarios: %w", err)
+	}
+	if rc.exportScenarios != "" && rc.finding != nil {
+		fmt.Printf("redline: scenarios for redline check at %s\n", rc.exportScenarios)
+	}
 	fmt.Printf("redline: finding at %s\n", rc.findingPath)
 	fmt.Printf("redline: replay bundle at %s\n", rc.replayPath)
 	return nil

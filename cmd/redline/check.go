@@ -37,6 +37,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/judge"
 	"github.com/Mohith26/redline/internal/sandbox"
+	"github.com/Mohith26/redline/internal/types"
 )
 
 // edgeProbeMargin is the Section 18.1 tolerance: the edge may not move down
@@ -57,6 +58,12 @@ type scenarioEntry struct {
 	SLOMS         int     `json:"slo_ms"`
 	EdgeLever     string  `json:"edge_lever"`   // probed lever (only "load" is supported)
 	EdgeRedline   float64 `json:"edge_redline"` // recorded redline value on that lever
+	// Written by redline run --export-scenarios for engine-backed checks
+	// (checkengine.go): the confirming hypothesis with every lever it sets,
+	// the entry fleet size, and all traced lever edges.
+	Hypothesis *types.Hypothesis `json:"hypothesis,omitempty"`
+	Replicas   int               `json:"replicas,omitempty"`
+	Edges      []scenarioEdge    `json:"edges,omitempty"`
 }
 
 type scenariosFile struct {
@@ -89,11 +96,19 @@ func cmdCheck(args []string) error {
 	defer stop()
 	sess := &composeSessions{}
 	defer sess.closeAll()
-	return runCheck(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment)
+	eng := &engineSessions{}
+	defer eng.closeAll()
+	return runCheckWith(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment, eng.trial)
 }
 
-// runCheck is the testable core of `redline check`.
+// runCheck is the testable core of `redline check` for load-only scenarios.
 func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment) error {
+	return runCheckWith(ctx, scenariosPath, judgeCfg, out, exp, nil)
+}
+
+// runCheckWith runs every scenario: those carrying a hypothesis through the
+// trial engine (eng), the rest through the load-only experiment (exp).
+func runCheckWith(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment, eng engineTrialFn) error {
 	sf, err := loadScenarios(scenariosPath)
 	if err != nil {
 		fmt.Fprintf(out, "## redline check: FAIL\n\n%v\n", err)
@@ -107,6 +122,10 @@ func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer
 
 	var rows []checkRow
 	for _, e := range sf.Scenarios {
+		if e.Hypothesis != nil && eng != nil {
+			rows = append(rows, checkScenarioEngine(ctx, e, th, eng)...)
+			continue
+		}
 		rows = append(rows, checkScenario(ctx, e, th, exp)...)
 	}
 	failed := 0
