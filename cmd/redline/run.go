@@ -888,15 +888,23 @@ func (rc *runCtx) stepReportInner(ctx context.Context) error {
 	if err := rc.writeReproScenario(reproPath); err != nil {
 		return err
 	}
+	// Emit one confirmation entry per actually-bad trigger verdict from TEST
+	// (rc.confirmVerdictCount). An unconfirmed finding emits an empty list so
+	// readers can distinguish confirmed from best-effort.
+	confirmations := []map[string]any{}
+	for i := 0; i < rc.confirmVerdictCount; i++ {
+		confirmations = append(confirmations, map[string]any{
+			"run_id":        fmt.Sprintf("%s/trigger/%d", rc.invID, i+1),
+			"verdict_class": target,
+		})
+	}
 	finding := map[string]any{
 		"id":               findingID,
 		"investigation_id": rc.invID,
 		"hypothesis_id":    rc.hypothesis.ID,
-		"confirmations": []map[string]any{
-			{"run_id": rc.invID + "/trigger/1", "verdict_class": target},
-			{"run_id": rc.invID + "/trigger/2", "verdict_class": target},
-		},
-		"headline": headline,
+		"confirmed":        rc.confirmVerdictCount >= 2 && rc.confirmControlStable >= 2,
+		"confirmations":    confirmations,
+		"headline":         headline,
 		"redline_tuple": map[string]any{
 			"load":       rc.edgeMinLoad,
 			"duration_s": rc.hypothesis.Trigger.DurationS,

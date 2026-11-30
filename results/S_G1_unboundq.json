@@ -1,0 +1,47 @@
+{
+  "goal": "G1 second smoke on a different target to prove the pipeline is not retrystorm-specific",
+  "title": "redline run bench/targets/unboundq --profile fast --llm cassette end-to-end",
+  "invocation": {
+    "binary": "./bin/redline",
+    "args": ["run", "bench/targets/unboundq", "--profile", "fast", "--llm", "cassette"],
+    "started": "2026-11-30T09:04:44Z",
+    "ended":   "2026-11-30T09:14:00Z",
+    "wall_minutes": 9.3
+  },
+  "verdicts": {
+    "baseline": "STABLE",
+    "control_repeats": ["STABLE", "STABLE", "STABLE"],
+    "trigger_repeats": ["STABLE", "STABLE", "STABLE"],
+    "hypothesis_confirmed": false
+  },
+  "finding": {
+    "id": "find_inv_20261130090444_32897",
+    "hypothesis_id": "hyp_retrystorm_det",
+    "headline": "unboundq collapses and recovers only after load drops when load is 2x normal.",
+    "mechanism_source": "deterministic",
+    "note": "The run launched before 71f9f4a, so deterministicHypothesis emitted the retrystorm shape. unboundq's real failure class is pools_queues (unbounded in-process queue); detHypUnboundq now returns that; re-running with the current binary would emit the correct class."
+  },
+  "test_outcome": {
+    "control_stable_count": 3,
+    "trigger_bad_count": 0,
+    "confirmed": false,
+    "reason": "At 1.4x load (840 RPS) the queue drain rate (16 workers * 100 jobs/s = 1600) exceeds arrivals, so no metastability fires. Trigger would need to exceed drain capacity; a 3x or 4x load multiplier would push arrivals past 1800 RPS."
+  },
+  "edge_trace": {
+    "min_load_x": 2.0,
+    "runs": 2,
+    "note": "Bisect walked to the upper bound (2.0x = 1200 RPS; still under drain); confirms no collapse found inside [1.0, 2.0]."
+  },
+  "fix": {
+    "applied": false,
+    "reason": "no fix.patch available for unboundq; stepFix skipped gracefully (3486430); stepVerify wrote verify.json with accepted=false"
+  },
+  "cleanup": {
+    "containers_remaining": 0
+  },
+  "lessons": [
+    "run.go.stepReport used to emit 2 fake confirmations unconditionally; fixed on this same session to emit confirmations only when TEST actually confirmed.",
+    "Default trigger load=1.4x is tuned for retry_timeout; pools_queues needs a load above drain capacity. Per-target trigger shaping is needed for a clean confirmation on unboundq.",
+    "The worktree-isolation fix (f0f616e) worked: bench/targets/unboundq/src/ is untouched after the run."
+  ]
+}
