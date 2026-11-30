@@ -126,7 +126,10 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	// constrain tokens to a valid JSON object. Providers that don't honor
 	// JSONSchema (frontier / cassette) ignore it.
 	schemaRaw, _ := schemas.Raw(schemaKind)
-	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: schemaRaw}
+	// MaxTokens bounds a runaway structured generation (a local model can
+	// loop inside a JSON string until the context fills); a hypothesis is
+	// 300-700 tokens.
+	req := llm.Request{Model: model, System: tmpl.System, User: prompt, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: schemaRaw, MaxTokens: 1200}
 	resp, err := r.Provider.Generate(ctx, req)
 	if err != nil {
 		return nil, err
@@ -168,34 +171,69 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 		return err
 	}
 	for _, e := range h.Evidence {
-		if e.Line < 1 || e.File == "" || e.Quote == "" {
+		if e.Line < 1 || e.File == "" || strings.TrimSpace(e.Quote) == "" {
 			return fmt.Errorf("citation malformed: %+v", e)
 		}
-		// Read 3 lines around; try anchor then +/-3.
-		for _, delta := range []int{0, -1, 1, -2, 2, -3, 3} {
-			line := e.Line + delta
-			if line < 1 {
-				continue
-			}
-			text, err := read(ctx, e.File, line)
-			if err != nil {
-				continue
-			}
-			// A blank (or near-blank) line matches nothing: otherwise any
-			// quote next to an empty line would pass.
-			if t := strings.TrimSpace(text); len(t) < 4 {
-				continue
-			}
-			if containsFold(text, e.Quote) || containsFold(e.Quote, strings.TrimSpace(text)) {
-				goto next
+		// A multi-line quote is checked line by line: every non-blank quoted
+		// line must be a real line within 3 lines of the cited span.
+		var qlines []string
+		for _, q := range strings.Split(e.Quote, "\n") {
+			if strings.TrimSpace(q) != "" {
+				qlines = append(qlines, strings.TrimSpace(q))
 			}
 		}
-		return fmt.Errorf("quote %q not found near %s:%d", e.Quote, e.File, e.Line)
-	next:
+		for _, q := range qlines {
+			found := false
+			for line := e.Line - 3; line <= e.Line+3+len(qlines) && !found; line++ {
+				if line < 1 {
+					continue
+				}
+				text, err := read(ctx, e.File, line)
+				if err != nil {
+					continue
+				}
+				found = quoteMatches(text, q)
+			}
+			if !found {
+				return fmt.Errorf("quote %q not found near %s:%d", q, e.File, e.Line)
+			}
+		}
 	}
 	return nil
 }
 
 func containsFold(hay, needle string) bool {
 	return strings.Contains(strings.ToLower(hay), strings.ToLower(needle))
+}
+
+// quoteMatches reports whether quoted text q is on source line text. A blank
+// (or near-blank) line matches nothing. An abbreviated quote ("a(...)")
+// matches when every elided segment of at least 4 characters is on the line,
+// in order.
+func quoteMatches(text, q string) bool {
+	t := strings.TrimSpace(text)
+	if len(t) < 4 {
+		return false
+	}
+	if containsFold(t, q) || containsFold(q, t) {
+		return true
+	}
+	if !strings.Contains(q, "...") && !strings.Contains(q, "\u2026") {
+		return false
+	}
+	lt := strings.ToLower(t)
+	pos, segs := 0, 0
+	for _, seg := range strings.FieldsFunc(q, func(r rune) bool { return r == '.' || r == '\u2026' }) {
+		seg = strings.ToLower(strings.TrimSpace(seg))
+		if len(seg) < 4 {
+			continue
+		}
+		k := strings.Index(lt[pos:], seg)
+		if k < 0 {
+			return false
+		}
+		pos += k + len(seg)
+		segs++
+	}
+	return segs > 0
 }
