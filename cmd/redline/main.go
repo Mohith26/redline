@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/Mohith26/redline/internal/api"
 	"github.com/Mohith26/redline/internal/version"
 )
 
@@ -79,5 +80,15 @@ func cmdRun(args []string) error {
 func cmdCheck(args []string) error  { return errors.New("not implemented yet") }
 func cmdBench(args []string) error  { return errors.New("not implemented yet") }
 func cmdReplay(args []string) error { return errors.New("not implemented yet") }
-func cmdServe(args []string) error  { return errors.New("not implemented yet") }
-func cmdMCP(args []string) error    { return errors.New("not implemented yet") }
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := fs.String("addr", "127.0.0.1:7070", "listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "redline serve: listening on http://%s\n", *addr)
+	return api.Start(*addr)
+}
+
+func cmdMCP(args []string) error { return errors.New("not implemented yet") }
