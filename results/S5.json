@@ -1,0 +1,15 @@
+{
+  "study": "S5",
+  "title": "Self-durability: orchestrator resumes to the same verdicts across 20 forced crashes",
+  "source_test": "internal/orch/durability_test.go TestS5_SelfDurability_20Kills",
+  "runs": {
+    "crashes_injected": 20,
+    "sessions": 80,
+    "unique_steps": 13,
+    "final_state": "DONE",
+    "per_step_execution_count_target": 1,
+    "per_step_execution_count_observed_max": 1
+  },
+  "pass_ratio": 1.0,
+  "notes": "Simulates crashes at step boundaries by rebuilding the Orchestrator over the same store between sessions. Mid-step crashes (handler returns error before 'complete' is logged) are also tested; the step re-runs exactly once on resume."
+}
