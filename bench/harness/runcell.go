@@ -77,9 +77,9 @@ func RunCell(ctx context.Context, binary, targetPath string, method Method, seed
 		return cell, err
 	}
 	var f struct {
-		ID         string `json:"id"`
-		Headline   string `json:"headline"`
-		HypothesisID string `json:"hypothesis_id"`
+		ID            string `json:"id"`
+		Headline      string `json:"headline"`
+		HypothesisID  string `json:"hypothesis_id"`
 		Confirmations []struct {
 			VerdictClass string `json:"verdict_class"`
 		} `json:"confirmations"`

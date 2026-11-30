@@ -3,22 +3,21 @@
 // zoo_validate_test.go drives the Section 14.1 zoo validation. Invoke with:
 //
 //	go test -tags=zoovalidate -run TestZooValidate -timeout 300m -v ./bench/harness/ \
-//	  -args --targets=mailgate,retrystorm --out=results/zoo_validation.json
+//	  -args --targets=mailgate,retrystorm
 //
-// Each finished run is upserted into the output JSON (under a lock file), so
-// two processes on disjoint target lists can share one results file and an
-// interrupted run keeps everything finished so far.
+// After every run the target's file results/zoo_validation/<t>.json is
+// rewritten (so an interrupted run keeps everything finished so far) and
+// results/zoo_validation.json is rebuilt from all per-target files (under a
+// lock file), so processes on disjoint target lists never share a file.
 package harness
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +27,8 @@ import (
 
 var (
 	flagTargets  = flag.String("targets", "", "comma-separated target names; empty = all 15")
-	flagOut      = flag.String("out", "results/zoo_validation.json", "results JSON (upserted per target)")
+	flagOutDir   = flag.String("out-dir", "results/zoo_validation", "per-target results dir (<t>.json)")
+	flagAgg      = flag.String("agg", "results/zoo_validation.json", "aggregate rebuilt from --out-dir")
 	flagRepeats  = flag.Int("repeats", 3, "repeats per arm")
 	flagRLLoad   = flag.String("rl-load", "", "rl-load binary (default <repo>/bin/rl-load)")
 	flagWork     = flag.String("work", "", "scratch dir (default <repo>/.zoo_runs)")
@@ -38,13 +38,6 @@ var (
 	flagMaxExtra = flag.Int("max-extra", 4, "extra attempts per arm to replace INCONCLUSIVE runs")
 	flagRunID    = flag.String("run-id", "", "id for the STOP-<id> stop file (default: unix time)")
 )
-
-// ZooTargets is the 15-target zoo (12 bug targets + 3 controls).
-var ZooTargets = []string{
-	"mailgate", "retrystorm", "stampede", "poolhog", "unboundq", "sinkhole",
-	"coldstart", "timeoutcascade", "gcspiral", "liarhealth", "fanout", "herdlock",
-	"clean-go", "clean-node", "clean-py",
-}
 
 func TestZooValidate(t *testing.T) {
 	root, err := repoRoot()
@@ -100,12 +93,9 @@ func TestZooValidate(t *testing.T) {
 	case "none":
 		ctl = nil
 	}
-	outPath := *flagOut
-	if !filepath.IsAbs(outPath) {
-		outPath = filepath.Join(root, outPath)
-	}
-	command := fmt.Sprintf("go test -tags=zoovalidate -run TestZooValidate -timeout 300m -v ./bench/harness/ -args --targets=%s --repeats=%d --max-extra=%d --control-triggers=%s --out=%s",
-		strings.Join(names, ","), *flagRepeats, *flagMaxExtra, *flagCtlTrigs, *flagOut)
+	outDir, aggPath := absUnder(root, *flagOutDir), absUnder(root, *flagAgg)
+	command := fmt.Sprintf("go test -tags=zoovalidate -run TestZooValidate -timeout %dm -v ./bench/harness/ -args --targets=%s --repeats=%d --max-extra=%d --control-triggers=%s --budget-min=%d --out-dir=%s --agg=%s",
+		*flagBudget+10, strings.Join(names, ","), *flagRepeats, *flagMaxExtra, *flagCtlTrigs, *flagBudget, *flagOutDir, *flagAgg)
 	runID := *flagRunID
 	if runID == "" {
 		runID = fmt.Sprint(time.Now().Unix())
@@ -122,19 +112,55 @@ func TestZooValidate(t *testing.T) {
 		}
 		dir := filepath.Join(targetsRoot, n)
 		fmt.Printf("\n=== ZOO %s start %s\n", n, time.Now().Format(time.RFC3339))
+		head, hc, tc, dirty := Provenance(root, dir)
+		base := ZooTargetDoc{
+			Target: n, Status: "in_progress", RedlineCommit: head, HarnessCommit: hc, TargetCommit: tc,
+			DirtyPaths: dirty, Command: command, HostLoadAtStart: HostLoad(), Profile: opts.Profile,
+			JudgeThresholds: judge.DefaultThresholds(), Repeats: *flagRepeats, MaxExtra: *flagMaxExtra,
+			Method: MethodNote,
+		}
+		if len(dirty) > 0 {
+			fmt.Printf("WARNING: uncommitted changes under harness/target paths: %v\n", dirty)
+		}
+		persist := func(r ZooResult, finished bool) error {
+			d := base
+			d.Result = r
+			d.Pass = r.Pass
+			d.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			if finished {
+				d.Status = "finished"
+			}
+			if r.Kind == "control" {
+				d.ControlTrigRule = "control-triggers=" + *flagCtlTrigs
+				if *flagCtlTrigs == "dominant" {
+					d.ControlTrigRule = ControlTriggerRule
+				}
+				d.ControlTriggers = ctl
+			}
+			if err := WriteTargetDoc(outDir, d); err != nil {
+				return err
+			}
+			unlock, err := lockFile(aggPath + ".lock")
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			_, err = WriteAggregate(outDir, *flagOutDir, aggPath)
+			return err
+		}
 		opts.OnRun = func(r ZooResult) {
-			if err := upsertResult(outPath, r, root, command, all, ctl); err != nil {
+			if err := persist(r, false); err != nil {
 				fmt.Printf("[persist err %v]\n", err)
 			}
 			last := ""
 			if len(r.TriggerRuns) > 0 {
 				x := r.TriggerRuns[len(r.TriggerRuns)-1]
-				last = fmt.Sprintf("trig %s G0=%.3f minG=%.3f Grec=%.3f lag=%.3f cv=%.3f %v", x.Verdict, x.Metrics.G0, x.Metrics.MinGTrigger, x.Metrics.GRec, x.Metrics.GeneratorLagMax, x.Metrics.BaselineCV, x.LeverErrors)
+				last = fmt.Sprintf("trig %s G0=%.3f minG=%.3f Grec=%.3f lagmean=%.4f lagmax=%.3f cv=%.3f %s %v", x.Verdict, x.Metrics.G0, x.Metrics.MinGTrigger, x.Metrics.GRec, x.Metrics.GeneratorLagMean, x.Metrics.GeneratorLagMax, x.Metrics.BaselineCV, x.InconclusiveCause, x.LeverErrors)
 			}
 			fmt.Printf("[%s %s] baseline=%v trigger=%v %s\n", time.Now().Format("15:04:05"), r.Name, r.BaselineAttempts, r.TriggerAttempts, last)
 		}
 		r := ValidateTarget(ctx, dir, opts)
-		if err := upsertResult(outPath, r, root, command, all, ctl); err != nil {
+		if err := persist(r, r.FinishedAt != ""); err != nil {
 			t.Errorf("persist %s: %v", n, err)
 		}
 		fmt.Printf("=== ZOO %s pass=%v baseline=%v trigger=%v notes=%s\n", n, r.Pass, r.BaselineVerdicts, r.TriggerVerdicts, r.Notes)
@@ -177,90 +203,6 @@ func DominantControlTriggers(all []ZooKnown) []ZooKnown {
 	return out
 }
 
-type zooDoc struct {
-	Status            string            `json:"status"`
-	UpdatedAt         string            `json:"updated_at"`
-	RedlineCommit     string            `json:"redline_commit"`
-	Command           string            `json:"command"`
-	Profile           Profile           `json:"profile"`
-	JudgeThresholds   judge.Thresholds  `json:"judge_thresholds"`
-	Repeats           int               `json:"repeats"`
-	Method            string            `json:"method"`
-	AllKnownTriggers  []ZooKnown        `json:"all_known_triggers"`
-	ControlTriggers   []ZooKnown        `json:"control_triggers_run"`
-	ControlTrigRule   string            `json:"control_trigger_rule"`
-	Summary           map[string]string `json:"summary"`
-	Targets           []ZooResult       `json:"targets"`
-}
-
-const methodNote = "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off; rl-lb image built from cmd/rl-lb with RLLBTransportPatch), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: generator lag > 2% in some tick or baseline CV > 0.05, i.e. the run could not be measured) is recorded in *_attempts and replaced with the next seed; it never counts toward pass or fail."
-
-func upsertResult(outPath string, r ZooResult, root, command string, all, ctl []ZooKnown) error {
-	unlock, err := lockFile(outPath + ".lock")
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	var doc zooDoc
-	if b, err := os.ReadFile(outPath); err == nil {
-		_ = json.Unmarshal(b, &doc)
-	}
-	// Drop entries from older harness formats.
-	var kept []ZooResult
-	for _, t := range doc.Targets {
-		if t.Name != r.Name && t.AcceptedVerdicts != nil {
-			kept = append(kept, t)
-		}
-	}
-	kept = append(kept, r)
-	order := map[string]int{}
-	for i, n := range ZooTargets {
-		order[n] = i
-	}
-	sort.Slice(kept, func(i, j int) bool { return order[kept[i].Name] < order[kept[j].Name] })
-	doc.Targets = kept
-	doc.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	doc.RedlineCommit = gitHead(root)
-	doc.Command = command
-	doc.Profile = FastProfile()
-	doc.JudgeThresholds = judge.DefaultThresholds()
-	doc.Repeats = *flagRepeats
-	doc.Method = methodNote
-	doc.AllKnownTriggers = all
-	doc.ControlTriggers = ctl
-	doc.ControlTrigRule = "control-triggers=" + *flagCtlTrigs + ": every non-load-only known trigger, plus the dominant load-only trigger (highest surge, then longest, then most retries); a STABLE control never times out, so retry settings of the dominated load-only triggers never fire"
-	doc.Summary = map[string]string{}
-	done := 0
-	passed := 0
-	for _, t := range doc.Targets {
-		state := "FAIL"
-		if t.Pass {
-			state = "PASS"
-			passed++
-		}
-		if t.FinishedAt == "" {
-			state = "IN_PROGRESS"
-		} else {
-			done++
-		}
-		doc.Summary[t.Name] = fmt.Sprintf("%s baseline=%v trigger=%v (attempts: baseline=%v trigger=%v)", state, t.BaselineVerdicts, t.TriggerVerdicts, t.BaselineAttempts, t.TriggerAttempts)
-	}
-	doc.Status = "partial"
-	if done == len(ZooTargets) {
-		doc.Status = "complete"
-	}
-	doc.Summary["_totals"] = fmt.Sprintf("%d of %d targets finished, %d pass", done, len(ZooTargets), passed)
-	b, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := outPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, outPath)
-}
-
 func lockFile(p string) (func(), error) {
 	deadline := time.Now().Add(60 * time.Second)
 	for {
@@ -293,18 +235,30 @@ func repoRoot() (string, error) {
 	return "", fmt.Errorf("no go.mod above %s", cwd)
 }
 
-func gitHead(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return "unknown"
+func absUnder(root, p string) string {
+	if filepath.IsAbs(p) {
+		return p
 	}
-	return strings.TrimSpace(string(out))
+	return filepath.Join(root, p)
+}
+
+// TestZooAggregate rebuilds the aggregate from the per-target files (no Docker).
+func TestZooAggregate(t *testing.T) {
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, err := WriteAggregate(absUnder(root, *flagOutDir), *flagOutDir, absUnder(root, *flagAgg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("%s: %s\n", agg.Status, agg.Summary["_totals"])
 }
 
 var (
-	flagProbeFrom = flag.Float64("probe-from", 10, "probe: start rps")
-	flagProbeTo   = flag.Float64("probe-to", 200, "probe: end rps")
-	flagProbeSecs = flag.Int("probe-secs", 60, "probe: ramp duration")
+	flagProbeFrom  = flag.Float64("probe-from", 10, "probe: start rps")
+	flagProbeTo    = flag.Float64("probe-to", 200, "probe: end rps")
+	flagProbeSecs  = flag.Int("probe-secs", 60, "probe: ramp duration")
 	flagProbeRetry = flag.Int("probe-retry", 0, "probe: client retries")
 )
 

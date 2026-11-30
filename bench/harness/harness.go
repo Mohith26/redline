@@ -19,10 +19,10 @@ import (
 
 // Target is the parsed target.yaml.
 type Target struct {
-	Name         string `yaml:"name" json:"name"`
-	Entry        string `yaml:"entry" json:"entry"`
-	Port         int    `yaml:"port" json:"port"`
-	Replicas     int    `yaml:"replicas" json:"replicas"`
+	Name         string   `yaml:"name" json:"name"`
+	Entry        string   `yaml:"entry" json:"entry"`
+	Port         int      `yaml:"port" json:"port"`
+	Replicas     int      `yaml:"replicas" json:"replicas"`
 	Dependencies []string `yaml:"dependencies" json:"dependencies"`
 	Traffic      struct {
 		BaselineRPS int `yaml:"baseline_rps" json:"baseline_rps"`
@@ -31,12 +31,12 @@ type Target struct {
 
 // Truth is the parsed truth.yaml.
 type Truth struct {
-	BugClass     string   `yaml:"bug_class" json:"bug_class"`
-	Location     string   `yaml:"location" json:"location"`
-	LocationFrom int      `yaml:"location_from" json:"location_from"`
-	LocationTo   int      `yaml:"location_to" json:"location_to"`
-	ExpectedVerdict string `yaml:"expected_verdict" json:"expected_verdict"`
-	Signals      []string `yaml:"signals" json:"signals"`
+	BugClass        string   `yaml:"bug_class" json:"bug_class"`
+	Location        string   `yaml:"location" json:"location"`
+	LocationFrom    int      `yaml:"location_from" json:"location_from"`
+	LocationTo      int      `yaml:"location_to" json:"location_to"`
+	ExpectedVerdict string   `yaml:"expected_verdict" json:"expected_verdict"`
+	Signals         []string `yaml:"signals" json:"signals"`
 }
 
 // LoadTargets scans a bench/targets directory for target.yaml files.

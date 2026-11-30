@@ -65,25 +65,28 @@ func (p Profile) RecoveryS(t int) int {
 
 // RunRecord is one experiment (one rl-load session on a fresh fleet).
 type RunRecord struct {
-	Kind        string        `json:"kind"` // control | trigger
-	TriggerFrom string        `json:"trigger_from,omitempty"`
-	Seed        int64         `json:"seed"`
-	Verdict     string        `json:"verdict"`
-	Reason      string        `json:"reason"`
-	Metrics     judge.Metrics `json:"metrics"`
-	LoadL       float64       `json:"load_L"`
-	SurgeX      float64       `json:"surge_x"`
-	Levers      []string      `json:"levers"`
-	LeverErrors []string      `json:"lever_errors,omitempty"`
-	RestartEvt  int           `json:"restart_events"`
-	AllDownEnd  bool          `json:"all_upstreams_down_at_end"`
-	G           []float64     `json:"goodput_series"`
-	Offered     []float64     `json:"offered_series"`
-	Completed   []float64     `json:"completed_series"`
-	P99         []float64     `json:"p99_ms_series"`
-	Lag         []float64     `json:"lag_series"`
-	Err         string        `json:"error,omitempty"`
-	WallS       float64       `json:"wall_s"`
+	Kind        string `json:"kind"` // control | trigger
+	TriggerFrom string `json:"trigger_from,omitempty"`
+	Seed        int64  `json:"seed"`
+	Verdict     string `json:"verdict"`
+	Reason      string `json:"reason"`
+	// InconclusiveCause names the Section 8.2 gate that made the run
+	// unmeasurable (generator lag or baseline CV) with its value.
+	InconclusiveCause string        `json:"inconclusive_cause,omitempty"`
+	Metrics           judge.Metrics `json:"metrics"`
+	LoadL             float64       `json:"load_L"`
+	SurgeX            float64       `json:"surge_x"`
+	Levers            []string      `json:"levers"`
+	LeverErrors       []string      `json:"lever_errors,omitempty"`
+	RestartEvt        int           `json:"restart_events"`
+	AllDownEnd        bool          `json:"all_upstreams_down_at_end"`
+	G                 []float64     `json:"goodput_series"`
+	Offered           []float64     `json:"offered_series"`
+	Completed         []float64     `json:"completed_series"`
+	P99               []float64     `json:"p99_ms_series"`
+	Lag               []float64     `json:"lag_series"`
+	Err               string        `json:"error,omitempty"`
+	WallS             float64       `json:"wall_s"`
 }
 
 // TriggerSet is a control's verdicts under one applicable known trigger.
@@ -600,6 +603,9 @@ func runExperiment(ctx context.Context, fl *Fleet, k ZooKnown, triggerOn bool, s
 	rec.Verdict = string(v.Class)
 	rec.Reason = v.Reason
 	rec.Metrics = v.Metrics
+	if v.Class == judge.Inconclusive {
+		rec.InconclusiveCause = InconclusiveCause(v.Metrics, judge.DefaultThresholds(), v.Reason)
+	}
 }
 
 // waitLoadControl discovers the generator container's published control
