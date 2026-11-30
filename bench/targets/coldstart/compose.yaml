@@ -6,8 +6,12 @@ services:
       REDIS_URL: "redis://cache:6379/0"
       PORT: "8080"
       WARM_SIZE: "2000"
+      SESSION_TOUCH_MS: "30"
     ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 192m
     depends_on: [cache]
   cache:
     image: redis:7-alpine
     labels: {redline.managed: "true"}
+    mem_limit: 256m

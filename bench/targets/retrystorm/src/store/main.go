@@ -17,12 +17,11 @@ func env(k, def string) string {
 	return def
 }
 
-// Store simulates a modest datastore. Per-request service time grows
-// mildly with concurrency, as real datastores do under contention.
+// store serves a datastore read.
 func store(w http.ResponseWriter, r *http.Request) {
 	n := atomic.AddInt64(&inFlight, 1)
 	defer atomic.AddInt64(&inFlight, -1)
-	lat := 20*time.Millisecond + time.Duration(n)*2*time.Millisecond
+	lat := 20*time.Millisecond + time.Duration(n)*5*time.Millisecond
 	if lat > 2*time.Second {
 		lat = 2 * time.Second
 	}

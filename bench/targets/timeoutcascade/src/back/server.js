@@ -1,25 +1,40 @@
-// Backend service. Does per-request work with concurrency-sensitive latency.
+// Backend service. Runs report queries on a small pool of query slots.
 import Fastify from "fastify";
 
 const app = Fastify({ logger: false });
 
-let inFlight = 0;
+const SLOTS = parseInt(process.env.QUERY_SLOTS || "4", 10);
+let busy = 0;
+const waiting = [];
+
+function acquire() {
+  if (busy < SLOTS) {
+    busy += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => waiting.push(resolve));
+}
+
+function release() {
+  const next = waiting.shift();
+  if (next) {
+    next();
+  } else {
+    busy -= 1;
+  }
+}
 
 app.get("/", async (req, reply) => {
-  inFlight += 1;
+  await acquire();
   try {
-    // Baseline latency is comfortably under the edge's 150 ms timeout,
-    // but per-request cost grows superlinearly with concurrency so a
-    // modest load spike pushes the backend's p99 past 300 ms. The edge
-    // times out, the edge retries (max=2), concurrency rises further,
-    // and the cascade is set in.
-    const base = 15 + Math.random() * 10;
-    const extra = inFlight * inFlight * 0.5;
-    const lat = Math.min(base + extra, 2000);
-    await new Promise((r) => setTimeout(r, lat));
+    // Skip work for callers that already hung up while queued.
+    if (req.raw.socket && req.raw.socket.destroyed) {
+      return reply.code(499).send();
+    }
+    await new Promise((r) => setTimeout(r, 15 + Math.random() * 10));
     return { ok: true };
   } finally {
-    inFlight -= 1;
+    release();
   }
 });
 

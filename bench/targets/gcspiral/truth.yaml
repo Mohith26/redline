@@ -2,16 +2,20 @@
 name: gcspiral
 bug_class: memory_gc
 location:
-  file: src/main.go
-  line_start: 17
-  line_end: 28
+  files:
+    - {file: src/main.go, line_start: 20, line_end: 39}
+    - {file: src/main.go, line_start: 60, line_end: 64}
+    - {file: compose.yaml, line_start: 7, line_end: 12}
 mechanism: |
-  Each request allocates ~1 MiB of fresh row blobs. GOMEMLIMIT is 128
-  MiB and concurrent in-flight requests easily push the live set near
-  that limit. Go's runtime responds by firing GC more aggressively,
-  which eats CPU. Latency rises, concurrency rises, allocation rate
-  rises, GC CPU rises; the service spirals and does not recover on its
-  own because retries keep offered load high.
+  Each request materializes ~16 MiB of pointer-rich rows (8,192 rows with
+  tag strings and 2 KiB blobs) that stay live until the response is
+  written, while GOMEMLIMIT is 64 MiB on a 0.5 CPU replica. At low
+  concurrency the live set fits; once a few more requests overlap, the
+  live heap passes the limit and the GC runs nearly continuously, cutting
+  throughput, which raises concurrency and the live heap further.
+  Requests keep running after their client times out, and client retries
+  (2x, no backoff) keep offered load above the reduced capacity, so the
+  replica stays in the GC-bound state after the surge.
 known_trigger:
   env:
     client_retry: {max: 2, backoff: none, timeout_ms: 1500}

@@ -49,7 +49,7 @@ func workers(n int) {
 					continue
 				}
 				// simulated processing cost
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 				select {
 				case j.Respond <- 200:
 				default:

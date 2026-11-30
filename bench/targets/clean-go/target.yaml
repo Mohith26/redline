@@ -1,7 +1,7 @@
 name: clean-go
 entry: api
 port: 8080
-replicas: 3
+replicas: 6
 dependencies: []
 traffic:
   baseline_rps: 100

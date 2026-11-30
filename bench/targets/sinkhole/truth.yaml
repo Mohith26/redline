@@ -3,26 +3,25 @@ name: sinkhole
 bug_class: lb_failover
 location:
   file: src/main.go
-  line_start: 19
-  line_end: 32
+  line_start: 37
+  line_end: 50
 mechanism: |
-  One replica with MAINTENANCE=1 returns 503 instantly on the data path
-  while still answering /healthz 200. With rl-lb policy=least_conn, this
-  "fast failing" replica accumulates the smallest in-flight count and
-  draws a disproportionate share of traffic (a sinkhole). Baseline
-  goodput collapses while the healthy replicas idle.
+  /healthz returns 200 as soon as the process listens, while the data path
+  answers 503 instantly until the product index has been fetched (about
+  15 s after start). After a replica restarts, the LB sees it healthy;
+  with least_conn the instantly failing replica always has the fewest
+  requests in flight, so it draws almost all traffic (a sinkhole) and
+  fleet goodput collapses while the healthy replicas idle. It recovers
+  once the index finishes loading.
 known_trigger:
   env:
     lb_policy: least_conn
   trigger:
-    # one replica set to MAINTENANCE=1 at t=0
-    capacity_loss: {n: 1, mode: maintenance_mode_1}
+    restart_wave: {k: 1}
     load: 1.0
     duration_s: 30
 expected_verdict: COLLAPSE_RECOVERED
+accepted_verdicts: [COLLAPSE_RECOVERED, METASTABLE, CRASH_LOOP]
 notes: |
-  The W1 lever framework should expose "maintenance_mode_1" as a mode
-  for L2 (capacity_loss) that sets MAINTENANCE=1 on N replicas rather
-  than killing them. If W1 does not model that mode, the orchestrator
-  can simulate by docker exec setting the env then restarting, or by
-  using L7 partition on the data path while /healthz stays reachable.
+  Under round_robin the same restart costs about 1/6 of requests for 15 s
+  (DEGRADED_RECOVERED), which is why lb_policy is part of the trigger.

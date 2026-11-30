@@ -1,7 +1,6 @@
-"""Control Python service.
+"""Product lookup service.
 
-A product lookup with request coalescing in front of a backend cache,
-a bounded in-flight counter, and admission control."""
+Serves product lookups from a Redis cache in front of a modeled DB."""
 
 import asyncio
 import os

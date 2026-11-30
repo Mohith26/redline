@@ -2,5 +2,7 @@ services:
   node:
     build: {context: ., dockerfile: Dockerfile}
     labels: {redline.managed: "true"}
-    environment: {PORT: "8080"}
+    environment: {PORT: "8080", INDEX_FETCH_MS: "15000"}
     ports: ["8080:8080"]
+    cpus: 0.5
+    mem_limit: 64m

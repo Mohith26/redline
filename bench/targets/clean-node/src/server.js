@@ -1,5 +1,4 @@
-// Clean-node control: Fastify + Postgres with generous pool, short
-// acquire timeout, and admission control.
+// User lookup service. Fastify in front, Postgres in back.
 import Fastify from "fastify";
 import pg from "pg";
 

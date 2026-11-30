@@ -7,8 +7,12 @@ services:
       PORT: "8080"
       UPSTREAM_TIMEOUT_MS: "150"
     ports: ["8080:8080"]
+    cpus: 0.5
+    mem_limit: 128m
     depends_on: [back]
   back:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: back}}
     labels: {redline.managed: "true"}
-    environment: {PORT: "8081"}
+    environment: {PORT: "8081", QUERY_SLOTS: "4"}
+    cpus: 1.0
+    mem_limit: 256m

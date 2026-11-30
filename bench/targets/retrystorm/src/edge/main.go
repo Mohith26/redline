@@ -25,8 +25,7 @@ func env(k, def string) string {
 	return def
 }
 
-// callAPI forwards to the API service. Transient errors are retried up to
-// three times so the edge can survive a single unlucky packet drop.
+// callAPI forwards to the API service.
 func callAPI(path string) (*http.Response, error) {
 	var lastErr error
 	for i := 0; i < 3; i++ {

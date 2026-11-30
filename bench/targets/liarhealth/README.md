@@ -2,7 +2,7 @@
 
 A tiny report runner.
 
-- `runner` (Python / FastAPI, :8080): `GET /run/{id}` schedules work on a 4-thread pool and awaits the result. `GET /healthz` answers immediately without touching the pool.
+- `runner` (Python / FastAPI, :8080): `GET /run/{id}` renders a report on a thread pool (`POOL_SIZE` threads) and returns the result. `GET /` runs a random report. `GET /healthz` is the health endpoint the load balancer polls.
 
 ## Build and run
 
@@ -14,4 +14,4 @@ curl http://localhost:8080/healthz
 
 ## Deployment shape
 
-Six replicas behind the harness LB. Traffic is a `GET /run/{int}`.
+Six replicas behind the harness LB, each with 1 CPU and `POOL_SIZE=2`. Traffic is `GET /run/{id}`.

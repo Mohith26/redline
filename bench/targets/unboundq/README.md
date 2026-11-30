@@ -2,9 +2,7 @@
 
 A single-service work queue.
 
-- `queue` (Go, :8080): accepts work on `POST /`, enqueues it, and 16 worker goroutines drain it. Each job takes about 10 ms to process. `GET /depth` reports current queue length.
-
-The queue is in process memory. A sustained arrival rate under the drain rate shrinks the queue; above it the queue grows.
+- `queue` (Go, :8080): accepts work on `POST /`, hands it to a pool of worker goroutines (`WORKERS`, default 16), and answers when the job is done. Each job takes about 50 ms. `GET /depth` reports the number of waiting jobs. `GET /healthz` is a liveness probe.
 
 ## Build and run
 
@@ -16,4 +14,4 @@ curl http://localhost:8080/depth
 
 ## Deployment shape
 
-Six replicas behind the harness load balancer.
+Six replicas behind the harness load balancer, each with 0.5 CPU and `WORKERS=2`.

@@ -1,8 +1,8 @@
 # sinkhole
 
-A single HTTP service.
+A single HTTP service that serves product lookups from an in-memory index.
 
-- `node` (Go, :8080): responds to any path with a small payload after a short delay. `GET /healthz` is a liveness probe. When `MAINTENANCE=1` is set, the service switches to a fast 503 response so it can be drained.
+- `node` (Go, :8080): `GET /` looks up a product and responds after a lookup of about 100 ms. On start it fetches its product index from object storage in the background (`INDEX_FETCH_MS`, about 15 s); until the index is loaded it answers lookups with 503. `GET /healthz` is the health endpoint.
 
 ## Build and run
 

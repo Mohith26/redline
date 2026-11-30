@@ -4,13 +4,17 @@ services:
     labels: {redline.managed: "true"}
     environment: {PORT: "8080", API_URL: "http://api:8081"}
     ports: ["8080:8080"]
+    cpus: 0.5
+    mem_limit: 128m
     depends_on: [api]
   api:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: api}}
     labels: {redline.managed: "true"}
     environment: {PORT: "8081", STORE_URL: "http://store:8082"}
+    mem_limit: 256m
     depends_on: [store]
   store:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: store}}
     labels: {redline.managed: "true"}
     environment: {PORT: "8082"}
+    mem_limit: 256m
