@@ -118,7 +118,8 @@ func cmdRunImpl(args []string) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://") {
+	_, isGitHub := intake.ParseGitHubURL(targetRef)
+	if !isGitHub && (strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://")) {
 		// Section 6.5 URL mode: traffic only, ownership proof, hard caps.
 		uctx, ustop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer ustop()
@@ -149,6 +150,23 @@ func cmdRunImpl(args []string) error {
 	if *ownToken != "" || *maxRPS != 0 || *iOwnThis {
 		return errURLModeFlags
 	}
+	// Section 6.1 intake: GitHub repo URL (cloned read-only), image
+	// reference, compose file path, or local directory.
+	src, err := intake.Materialize(context.Background(), targetRef, filepath.Join(*runsDir, ".sources"))
+	if err != nil {
+		return err
+	}
+	if src.Kind != "local" {
+		fmt.Printf("redline: intake %s %s -> %s", src.Kind, src.Ref, src.Dir)
+		if src.Commit != "" {
+			fmt.Printf(" (commit %s)", src.Commit)
+		}
+		if src.Note != "" {
+			fmt.Printf("; %s", src.Note)
+		}
+		fmt.Println()
+	}
+	targetRef = src.Dir
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -373,13 +391,13 @@ func newRunCtx(ctx context.Context, targetRef, profile, llmMode, cassettePath, r
 	if err != nil {
 		return nil, err
 	}
-	ty, err := readTargetYAML(filepath.Join(absTarget, "target.yaml"))
-	if err != nil {
-		return nil, fmt.Errorf("reading target.yaml: %w", err)
-	}
 	invID := newInvID()
 	invRuns := filepath.Join(runsDir, invID)
 	if err := os.MkdirAll(invRuns, 0o755); err != nil {
+		return nil, err
+	}
+	ty, err := loadTargetConfig(absTarget, invRuns)
+	if err != nil {
 		return nil, err
 	}
 	dbPath := filepath.Join(invRuns, "state.db")
@@ -499,6 +517,9 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	}
 	rc.worktree = wt
 	rc.composeFile = filepath.Join(wt, "compose.yaml")
+	if err := ensureWorktreeCompose(wt, rc.target); err != nil {
+		return err
+	}
 	// Rewrite hard-coded host port bindings so multiple investigations (one
 	// per worktree) can run concurrently without conflicting on host 8080.
 	// Container ports stay the same; only the host side becomes ephemeral.
@@ -580,7 +601,9 @@ func copyDir(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 		if info.IsDir() {
-			return os.MkdirAll(target, info.Mode().Perm())
+			// Owner-writable even when the source is a read-only clone, so
+			// FIX can patch the worktree.
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			// Resolve and copy the underlying file instead of the link.
@@ -596,7 +619,7 @@ func copyDir(src, dst string) error {
 				return err
 			}
 			defer in.Close()
-			out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+			out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm()|0o200)
 			if err != nil {
 				return err
 			}
@@ -611,7 +634,7 @@ func copyDir(src, dst string) error {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+		out, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_TRUNC, info.Mode().Perm()|0o200)
 		if err != nil {
 			return err
 		}
@@ -1138,4 +1161,48 @@ func fileExcerpts(root string, rel []string) (string, error) {
 		sb.WriteString("\n")
 	}
 	return sb.String(), nil
+}
+
+// loadTargetConfig reads the target's config (Section 6.2 order):
+// target.yaml, then .redline/target.yaml, else a draft from the compose file
+// or Dockerfile, written to <invRuns>/target.draft.yaml and printed.
+func loadTargetConfig(absTarget, invRuns string) (targetYAML, error) {
+	for _, p := range []string{filepath.Join(absTarget, "target.yaml"), filepath.Join(absTarget, ".redline", "target.yaml")} {
+		if fileExists(p) {
+			ty, err := readTargetYAML(p)
+			if err != nil {
+				return ty, fmt.Errorf("reading %s: %w", p, err)
+			}
+			return ty, nil
+		}
+	}
+	draft, err := intake.DraftTargetYAML(absTarget)
+	if err != nil {
+		return targetYAML{}, fmt.Errorf("no target.yaml in %s: %w", absTarget, err)
+	}
+	p := filepath.Join(invRuns, "target.draft.yaml")
+	if err := os.WriteFile(p, []byte(draft), 0o644); err != nil {
+		return targetYAML{}, err
+	}
+	fmt.Printf("redline: no target.yaml; drafted %s from the compose file or Dockerfile (add .redline/target.yaml to control it)\n", p)
+	return readTargetYAML(p)
+}
+
+// ensureWorktreeCompose makes the worktree have compose.yaml: other compose
+// file names are copied to it, and a Dockerfile-only target gets a
+// one-service compose file for its entry.
+func ensureWorktreeCompose(wt string, ty targetYAML) error {
+	if fileExists(filepath.Join(wt, "compose.yaml")) {
+		return nil
+	}
+	for _, n := range []string{"compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if b, err := os.ReadFile(filepath.Join(wt, n)); err == nil {
+			return os.WriteFile(filepath.Join(wt, "compose.yaml"), b, 0o644)
+		}
+	}
+	if fileExists(filepath.Join(wt, "Dockerfile")) {
+		c := fmt.Sprintf("services:\n  %s:\n    build: .\n    ports: [\"%d\"]\n", ty.Entry, ty.Port)
+		return os.WriteFile(filepath.Join(wt, "compose.yaml"), []byte(c), 0o644)
+	}
+	return fmt.Errorf("worktree %s has no compose file or Dockerfile", wt)
 }

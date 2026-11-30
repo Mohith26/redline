@@ -149,11 +149,11 @@ func openForResume(targetRef, runsDir, invID string) (*runCtx, error) {
 	if err != nil {
 		return nil, err
 	}
-	ty, err := readTargetYAML(filepath.Join(absTarget, "target.yaml"))
+	invRuns := filepath.Join(runsDir, invID)
+	ty, err := loadTargetConfig(absTarget, invRuns)
 	if err != nil {
 		return nil, err
 	}
-	invRuns := filepath.Join(runsDir, invID)
 	dbPath := filepath.Join(invRuns, "state.db")
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil, fmt.Errorf("resume: %s not found", dbPath)
