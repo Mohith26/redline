@@ -1,19 +1,22 @@
-// bench.go implements `redline bench`.
+// bench.go implements `redline bench` (spec Sections 14.3, 14.4).
 //
-// A thin driver that invokes bench/harness.RunCell for each
-// (target, method, seed) in the cross product named by flags. Results append
-// to --out as a flat JSON array of Cell records.
+//	redline bench [flags]          run (or resume) a bench matrix
+//	redline bench status [--out f] print progress from the results file
+//
+// The driver lives in bench/harness (runner.go): one `redline run` child per
+// cell, each holding a machine sandbox slot, resumable by (engine tree,
+// target tree) key, single driver per results file (flock), per-cell timeout.
+// Scoring against the answer key happens in bench/harness after the child
+// exits; nothing in this file reads it.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,149 +24,90 @@ import (
 	"github.com/Mohith26/redline/bench/harness"
 )
 
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, " ; ") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
 func cmdBenchImpl(args []string) error {
+	if len(args) > 0 && args[0] == "status" {
+		fs := flag.NewFlagSet("bench status", flag.ContinueOnError)
+		out := fs.String("out", "results/S1.json", "results file")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		return harness.Status(*out, os.Stdout)
+	}
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
-	targetsFlag := fs.String("targets", "", "comma-separated target names under bench/targets/ (default: every subdir with a target.yaml)")
-	methodsFlag := fs.String("methods", "team", "comma-separated method names: random, sweep, single_agent, team")
-	seedsFlag := fs.String("seeds", "1", "comma-separated seeds")
-	outFlag := fs.String("out", "results/S1.json", "results path; cells are appended as JSON array")
-	timeoutFlag := fs.Duration("timeout", 20*time.Minute, "per-cell timeout")
-	runsDirFlag := fs.String("runs-dir", "runs", "per-cell runs root")
-	binaryFlag := fs.String("binary", "./bin/redline", "redline binary to invoke")
+	var groups, runArgs multiFlag
+	fs.Var(&runArgs, "run-arg", "extra argument passed to every `redline run` (repeatable; part of the resume key), e.g. --run-arg=--code-access=topology")
+	fs.Var(&groups, "group", "cell group 'targets|methods|seeds' (repeatable); targets may be all, bugs, controls, or a comma list")
+	targetsFlag := fs.String("targets", "", "comma-separated targets (shorthand for one --group with --methods and --seeds)")
+	methodsFlag := fs.String("methods", "random,sweep,single_agent,team", "methods for --targets: random, sweep, single_agent, team, extractor")
+	seedsFlag := fs.String("seeds", "1", "seeds for --targets")
+	outFlag := fs.String("out", "results/S1.json", "results file (resumable; lock at <out>.lock, stop switch <out>.stop)")
+	timeoutFlag := fs.Duration("timeout", 150*time.Minute, "per-cell timeout")
+	runsDirFlag := fs.String("runs-dir", "runs/bench", "root for per-cell runs dirs")
+	binaryFlag := fs.String("binary", "", "prebuilt redline binary (default: build from the repo into <runs-dir>/bin/<engine tree>)")
 	benchRoot := fs.String("targets-root", "bench/targets", "directory with target subdirs")
+	parallel := fs.Int("parallel", 2, "cells at once (each holds one sandbox slot)")
+	slotScript := fs.String("slot-script", defaultSlotScript(), "machine slot coordinator, see notes/run/slot.sh ('' disables; env REDLINE_SLOT_SCRIPT)")
+	heartbeat := fs.Duration("heartbeat", 5*time.Minute, "slot heartbeat interval")
+	profile := fs.String("profile", "fast", "run profile")
+	budget := fs.Int("budget-runs", 30, "experiment run budget per cell (Section 14.3)")
+	agentLLM := fs.String("agent-llm", "ollama", "llm mode for single_agent and team: ollama (live, records a cassette) or cassette")
+	model := fs.String("model", "", "local model for agent methods ('' = the engine's default; the cell records the model the engine reports)")
+	detectOnly := fs.Bool("detect-only", true, "stop each cell after TEST (no trace/fix/verify)")
+	validation := fs.String("require-validated", "", "zoo_validation.json; bug targets without pass=true are skipped")
+	study := fs.String("study", "S1", "study id written into the results file")
+	title := fs.String("title", "Main bench table (Section 14.3)", "study title")
+	maxWall := fs.Duration("max-wall", 96*time.Hour, "hard limit for the whole driver; in-flight cells get SIGTERM and are retried on the next launch")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *targetsFlag != "" {
+		groups = append(groups, *targetsFlag+"|"+*methodsFlag+"|"+*seedsFlag)
+	}
+	if len(groups) == 0 {
+		groups = append(groups, "all|"+*methodsFlag+"|"+*seedsFlag)
+	}
+	repo, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	cells, err := harness.ParseGroups(groups, *benchRoot)
+	if err != nil {
+		return err
+	}
+	absOut, _ := filepath.Abs(*outFlag)
+	absRuns, _ := filepath.Abs(*runsDirFlag)
+	absRoot, _ := filepath.Abs(*benchRoot)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	absBin, err := filepath.Abs(*binaryFlag)
-	if err != nil {
-		return err
+	ctx, cancelWall := context.WithTimeout(ctx, *maxWall)
+	defer cancelWall()
+	cfg := harness.BenchConfig{
+		RepoRoot: repo, TargetsRoot: absRoot, Out: absOut, RunsRoot: absRuns, Cells: cells,
+		Parallel: *parallel, SlotScript: *slotScript, SlotOwner: "bench", Heartbeat: *heartbeat,
+		CellTimeout: *timeoutFlag, Profile: *profile, BudgetRuns: *budget, AgentLLM: *agentLLM, Model: *model,
+		DetectOnly: *detectOnly, ValidationIn: *validation, Binary: *binaryFlag, Study: *study, Title: *title,
+		Command: "redline bench " + strings.Join(args, " "), Log: os.Stdout, ExtraArgs: runArgs,
 	}
-	absRunsDir, err := filepath.Abs(*runsDirFlag)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(absRunsDir, 0o755); err != nil {
-		return err
-	}
-	targets := splitCSV(*targetsFlag)
-	if len(targets) == 0 {
-		// Default: enumerate every subdirectory of benchRoot that has a
-		// target.yaml. This replaces a hard-coded list of names so bench.go
-		// stays target-name-agnostic (Section 0A.8 integrity rule).
-		targets = discoverTargets(*benchRoot)
-	}
-	methods := splitCSV(*methodsFlag)
-	seeds := splitInts(*seedsFlag)
-
-	fmt.Printf("bench: %d targets x %d methods x %d seeds = %d cells\n", len(targets), len(methods), len(seeds), len(targets)*len(methods)*len(seeds))
-
-	// Load existing results so we can append.
-	cells, _ := loadCells(*outFlag)
-
-	for _, t := range targets {
-		tPath := filepath.Join(*benchRoot, t)
-		if _, err := os.Stat(tPath); err != nil {
-			fmt.Printf("bench: skipping %s (no such dir)\n", t)
-			continue
-		}
-		for _, m := range methods {
-			for _, s := range seeds {
-				fmt.Printf("bench: >>> %s/%s seed=%d\n", t, m, s)
-				cell, err := harness.RunCell(ctx, absBin, tPath, harness.Method(m), s, *timeoutFlag, absRunsDir)
-				if err != nil {
-					fmt.Printf("bench: %s: %v\n", t, err)
-					cell.Target = t
-					cell.Method = harness.Method(m)
-					cell.Seed = s
-				}
-				cells = append(cells, cell)
-				// Save incrementally so a crash keeps the completed cells.
-				if err := saveCells(*outFlag, cells); err != nil {
-					fmt.Printf("bench: save: %v\n", err)
-				}
-				fmt.Printf("bench: <<< %s/%s seed=%d found=%v class=%s wall=%.1fs\n",
-					t, m, s, cell.Found, cell.ConfirmedClass, cell.WallS)
-			}
-		}
-	}
-	fmt.Printf("bench: done; %d cells written to %s\n", len(cells), *outFlag)
-	return nil
+	fmt.Printf("bench: %d cells planned, parallel %d, out %s\n", len(cells), *parallel, absOut)
+	return harness.RunBench(ctx, cfg)
 }
 
-// discoverTargets returns every subdirectory of root that has a target.yaml.
-// The list is sorted lexicographically for determinism.
-func discoverTargets(root string) []string {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
+// defaultSlotScript is $REDLINE_SLOT_SCRIPT, else the coordinator in the main
+// checkout's notes/run if present, else none.
+func defaultSlotScript() string {
+	if v := os.Getenv("REDLINE_SLOT_SCRIPT"); v != "" {
+		return v
 	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(root, e.Name(), "target.yaml")); err == nil {
-			out = append(out, e.Name())
+	for _, p := range []string{"notes/run/slot.sh", filepath.Join(os.Getenv("HOME"), "redline", "notes", "run", "slot.sh")} {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			abs, _ := filepath.Abs(p)
+			return abs
 		}
 	}
-	return out
-}
-
-func splitCSV(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func splitInts(s string) []int {
-	var out []int
-	for _, p := range splitCSV(s) {
-		n, err := strconv.Atoi(p)
-		if err == nil {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
-func loadCells(path string) ([]harness.Cell, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	// S1.json has two shapes in this repo: a bare array or {study, cells: [...]}.
-	var bare []harness.Cell
-	if err := json.Unmarshal(b, &bare); err == nil && bare != nil {
-		return bare, nil
-	}
-	var wrapped struct {
-		Cells []harness.Cell `json:"cells"`
-	}
-	_ = json.Unmarshal(b, &wrapped)
-	return wrapped.Cells, nil
-}
-
-func saveCells(path string, cells []harness.Cell) error {
-	type wrap struct {
-		Study string         `json:"study"`
-		Title string         `json:"title"`
-		Cells []harness.Cell `json:"cells"`
-		TS    string         `json:"ts"`
-	}
-	b, err := json.MarshalIndent(wrap{Study: "S1", Title: "Main bench table (cells)", Cells: cells, TS: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, b, 0o644)
+	return ""
 }

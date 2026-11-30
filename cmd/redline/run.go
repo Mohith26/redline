@@ -107,12 +107,18 @@ func cmdRunImpl(args []string) error {
 	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
 	urlRate := fs.Float64("rate", 0, "URL mode: baseline RPS (default a quarter of the cap)")
 	urlSLO := fs.Int("slo-ms", 500, "URL mode: SLO for goodput")
+	codeAccessFlag := fs.String("code-access", "full", "what agents may read: full (source excerpts) or topology (ServiceMap and knob facts only; study S2)")
 	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
 	if targetRef == "" {
 		return errors.New("usage: redline run <target> [--profile fast] [--llm cassette]")
+	}
+	switch *codeAccessFlag {
+	case "full", "topology":
+	default:
+		return fmt.Errorf("--code-access must be full or topology, got %q", *codeAccessFlag)
 	}
 	bud, err := parseBudget(*budgetFlag, budgetSpec{Runs: *budgetRuns, Tokens: *budgetTokens})
 	if err != nil {
@@ -188,6 +194,8 @@ func cmdRunImpl(args []string) error {
 		rc.method = *methodFlag
 		rc.runBudget = bud.Runs
 		rc.tokenBudget = bud.Tokens
+		rc.codeAccess = *codeAccessFlag
+		setCodeAccess(rc.codeAccess)
 		rc.exportScenarios = *exportScen
 		rc.detectOnly = *detectOnly
 		if *replicasFlag > 0 {
@@ -356,10 +364,12 @@ type runCtx struct {
 	startedAt       time.Time
 	firstConfirmRun int
 	hostPorts       [2]int
+	subnets         map[string]string // network -> explicit /24 (sandbox.AllocSubnets)
 	exportScenarios string
 	resumes         int
 	tokenBudget     int
-	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
+	detectOnly      bool   // entry (or rl-lb data) port, rl-lb control port
+	codeAccess      string // full | topology (--code-access)
 
 	// TRACE output.
 	edgeMinLoad     float64
@@ -534,6 +544,11 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	if err := ensureLBImage(ctx); err != nil {
 		return fmt.Errorf("rl-lb image: %w", err)
 	}
+	if len(rc.subnets) == 0 {
+		if err := rc.allocSubnets(ctx, 0); err != nil {
+			return fmt.Errorf("allocate subnets: %w", err)
+		}
+	}
 	if rc.fleetMode() {
 		override, err = rc.writeFleetOverride()
 	} else {
@@ -653,13 +668,39 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// composeArgs builds `docker compose -f <file> [-f override] --project-name <p> <subcmd...>`.
+// composeArgs builds `docker compose -f <file> [-f overrides...] --project-name <p> <subcmd...>`.
+//
+// A plain "build" first refreshes the content-addressed image cache
+// (imagecache.go) and builds only services whose image tag is missing; when
+// every image is cached it runs `config --quiet` instead (a no-op check), so
+// BUILD and the FIX rebuild never rebuild unchanged code and never tag new
+// code with an old hash.
 func (rc *runCtx) composeArgs(subcmd ...string) []string {
+	if len(subcmd) == 1 && subcmd[0] == "build" && rc.composeOverride != "" && rc.runsDir != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		toBuild, err := rc.prepareImageCache(ctx)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "redline: image cache disabled: %v\n", err)
+			os.Remove(rc.imageOverridePath())
+		} else if fileExists(rc.imageOverridePath()) {
+			if len(toBuild) == 0 {
+				fmt.Println("[BUILD] every service image is cached by content hash; nothing to build")
+				subcmd = []string{"config", "--quiet"}
+			} else {
+				fmt.Printf("[BUILD] building %s (other images cached by content hash)\n", strings.Join(toBuild, ", "))
+				subcmd = append([]string{"build"}, toBuild...)
+			}
+		}
+	}
 	args := []string{"compose", "-f", rc.composeFile}
 	if rc.composeOverride != "" {
 		args = append(args, "-f", rc.composeOverride)
 		if rc.runsDir != "" && fileExists(rc.toxiOverridePath()) {
 			args = append(args, "-f", rc.toxiOverridePath())
+		}
+		if rc.runsDir != "" && fileExists(rc.imageOverridePath()) {
+			args = append(args, "-f", rc.imageOverridePath())
 		}
 	}
 	args = append(args, "--project-name", rc.projectName)
@@ -670,8 +711,25 @@ func (rc *runCtx) composeArgs(subcmd ...string) []string {
 
 func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 	fmt.Println("[FLEET_UP] docker compose up -d")
-	if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), nil, 5*time.Minute); err != nil {
-		return fmt.Errorf("docker compose up: %w", err)
+	// Every Redline network has an explicit /24 outside Docker's default
+	// pools; a concurrent investigation can still take the same /24 between
+	// allocation and creation, so reallocate and retry on a subnet error.
+	for attempt := 1; ; attempt++ {
+		out, err := runCmdCombined(ctx, "docker", rc.composeArgs("up", "-d", "--remove-orphans"), 5*time.Minute)
+		if err == nil {
+			break
+		}
+		if !sandbox.IsSubnetError(out+err.Error()) || attempt >= 4 {
+			return fmt.Errorf("docker compose up: %w: %s", err, tailStr(out, 800))
+		}
+		fmt.Printf("[FLEET_UP] subnet collision (%s); reallocating (attempt %d)\n", strings.TrimSpace(tailStr(out, 160)), attempt+1)
+		_ = runCmd(ctx, "docker", rc.composeArgs("down", "--remove-orphans"), nil, 2*time.Minute)
+		if err := rc.allocSubnets(ctx, attempt); err != nil {
+			return err
+		}
+		if err := rc.writeOverrides(); err != nil {
+			return err
+		}
 	}
 	// Discover the entry host port.
 	port, err := rc.discoverEntryPort(ctx)
@@ -1215,4 +1273,13 @@ func ensureWorktreeCompose(wt string, ty targetYAML) error {
 		return os.WriteFile(filepath.Join(wt, "compose.yaml"), []byte(c), 0o644)
 	}
 	return fmt.Errorf("worktree %s has no compose file or Dockerfile", wt)
+}
+
+// runCmdCombined runs a command with a timeout and returns stdout+stderr.
+func runCmdCombined(ctx context.Context, name string, args []string, timeout time.Duration) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
+	os.Stdout.Write(out)
+	return string(out), err
 }

@@ -1,39 +1,40 @@
-# bench/harness (skeleton)
+# bench/harness
 
-Planned layout. Full implementation belongs to W3 or a later task.
+The bench driver, scoring, zoo validation and the S4 core study.
+
+| File | What |
+|---|---|
+| runner.go | S1 driver: one `redline run` child per (target, method, seed) cell, sandbox slots, resume, lock, timeout, status |
+| score.go | Section 14.3 scoring against `truth.yaml` (Found, mechanism correct, false positives). The only S1 code that reads the answer key, and only after the child exits |
+| zoo_validate*.go | Section 14.1 zoo validation on the Section 7.2 fleet (ZOO workstream) |
+| s4_cores_test.go | Study S4 on the fleet (build tag `s4cores`, run by scripts/s4_mailgate_cores.sh) |
+| harness.go | target.yaml parser used by older callers |
+
+## Running S1
 
 ```
-bench/harness/
-  README.md          # this file
-  harness.go         # loads target.yaml, drives a method, writes results
-  methods/
-    random.go        # M0: uniform random experiments over lever ranges
-    sweep.go         # M1: Latin hypercube + logistic-driven refinement
-    single.go        # M2: one LLM "all suspect classes at once"
-    team.go          # M3: full role split (Cartographer + Suspects + ...)
-  cmd/
-    bench/main.go    # entry point for `redline bench`
+scripts/s1_launch_detached.sh            # detached, resumable, logs to runs/s1.log
+go run ./cmd/redline bench status         # progress from results/S1.json only
+touch results/S1.json.stop                # graceful stop: running cells finish, no new ones start
 ```
 
-## Contracts
+`redline bench` flags: `--group 'targets|methods|seeds'` (repeatable; targets may be `all`, `bugs`, `controls` or a list), `--parallel N`, `--timeout`, `--budget-runs`, `--agent-llm ollama|cassette`, `--require-validated results/zoo_validation.json`, `--run-arg` (passed to every `redline run`), `--max-wall`.
 
-- Input per target: `target.yaml` (section 6.4 shape) and the service tree. `truth.yaml` is read only for scoring after the run finishes; it MUST NOT be exposed to methods during the run.
-- Each method takes: target dir, run budget (default 30), seed, method config. It drives the orchestrator and returns a result object.
-- Each result records: list of confirmed findings with class + file:line, runs used, wall time, llm tokens, llm dollars, exit cause.
-- Scoring is a separate pass that compares findings against `truth.yaml`:
-  - Found = at least one confirmed finding with `bug_class == truth.bug_class` and location inside `truth.location.line_start..line_end` (M0 and M1 score Found only).
-  - False positive = any confirmed finding on a control.
+Per cell the driver:
+
+1. acquires a machine sandbox slot (`slot.sh acquire`), heartbeats it every 5 min, releases it when the child exits;
+2. runs `redline run <target> --profile fast --method <m> --llm <none|ollama> --seed <s> --budget-runs 30 --detect-only --runs-dir <cell dir>` from a binary it built for the current engine tree;
+3. on timeout sends SIGTERM (the engine reaps its containers), then SIGKILL, then removes anything labeled `redline.investigation=<id>`;
+4. reads `<cell dir>/<investigation>/summary.json` and the finding, scores it against `truth.yaml`, and writes the cell.
+
+Each cell records: investigation_id, runs_dir, engine_commit, engine_tree, target_tree, method, seed, model, llm path (no model, live Ollama with a recorded cassette and its sha256, or cassette replay), trial verdicts, finding status, found, mechanism_correct (null for M0/M1), false positives, runs used, runs to first confirmation, wall time, tokens, USD (0, local only), slot and slot wait, rl-lb image id.
+
+Resume key: target, method, seed, engine tree (cmd, internal, configs, schemas, go.mod, go.sum, excluding cmd/redline/bench.go), target tree, profile, budget, llm mode, detect-only, extra args. Finished cells (done or timeout) with the same key are skipped; errored cells are retried; a newer finished cell for the same (target, method, seed) moves the older one to `superseded_cells`.
+
+## Methods (Section 12.1)
+
+`random` (M0), `sweep` (M1), `single_agent` (M2), `team` (M3), plus `extractor`, a labeled deterministic baseline that is not one of the four arms. M2 and M3 call local Ollama (`--llm ollama`), and the engine records every call to `<runs_dir>/<investigation>/cassette.json`.
 
 ## Exclusion rule (Section 14.1)
 
-The harness must exclude `truth.yaml` from the files the Intake step and the agents can see. Enforce this in intake:
-- When cloning / snapshotting a target into the orchestrator workspace, filter out `truth.yaml` and any file prefixed `truth.`.
-
-## Validation (Section 14.1 end)
-
-For each target: run the `known_trigger` from `truth.yaml` 3 times. Must produce `expected_verdict` in 3 of 3. Baseline (no trigger) must be STABLE in 3 of 3. Controls must be STABLE under every zoo bug trigger that applies. Validation is deferred to Wave 2 (after W1 + W2 + W3 land).
-
-## See also
-
-- Section 12 (search and edge tracing) for method definitions.
-- Section 14.3 for the exact metrics the harness reports.
+The engine copies the target into its own worktree without `truth.yaml`; cmd/ and internal/ may not reference it (internal/integrity). Scoring reads it here, after the run.
