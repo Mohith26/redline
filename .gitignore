@@ -20,3 +20,8 @@ bench/external/osdi22-src/
 /rl-lb
 /redline
 internal/api/dist/bundles/
+
+# bench driver lock, stop switch and atomic-write temp files
+results/*.lock
+results/*.stop
+results/*.tmp
