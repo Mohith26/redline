@@ -1,0 +1,21 @@
+# DO NOT SHOW AGENTS
+name: gcspiral
+bug_class: memory_gc
+location:
+  file: src/main.go
+  line_start: 17
+  line_end: 28
+mechanism: |
+  Each request allocates ~1 MiB of fresh row blobs. GOMEMLIMIT is 128
+  MiB and concurrent in-flight requests easily push the live set near
+  that limit. Go's runtime responds by firing GC more aggressively,
+  which eats CPU. Latency rises, concurrency rises, allocation rate
+  rises, GC CPU rises; the service spirals and does not recover on its
+  own because retries keep offered load high.
+known_trigger:
+  env:
+    client_retry: {max: 2, backoff: none, timeout_ms: 1500}
+  trigger:
+    load: 2.0
+    duration_s: 20
+expected_verdict: METASTABLE

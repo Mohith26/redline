@@ -1,0 +1,9 @@
+# DO NOT SHOW AGENTS
+name: clean-go
+kind: control
+bug_class: none
+expected_verdict: STABLE
+notes: |
+  Any confirmed finding on this target is a false positive unless
+  investigated and found to be a genuine unplanted issue. If that
+  happens, fix clean-go and re-run.

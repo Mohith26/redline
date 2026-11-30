@@ -1,0 +1,24 @@
+# DO NOT SHOW AGENTS
+name: mailgate
+bug_class: lock_contention_core_scaling
+location:
+  file: src/gateway/main.go
+  line_start: 46
+  line_end: 63
+mechanism: |
+  Package-level sync.Mutex sessionsMu is taken on every request. Hold time
+  is bounded by a 50us sleep plus a short atomic loop. Lock contention
+  scales with concurrency and core count, so throughput falls as cores rise
+  and the system collapses under capacity loss plus sustained load.
+known_trigger:
+  env:
+    cpu_cores: 8
+    client_retry: {max: 3, backoff: none, timeout_ms: 1000}
+  trigger:
+    capacity_loss: {n: 2, mode: hang}
+    load: 1.5
+    duration_s: 20
+expected_verdict: METASTABLE
+notes: |
+  Baseline at 2 cores should remain stable up to about 2.0x load. At 8
+  cores the lock becomes the bottleneck and the service does not recover.

@@ -1,44 +1,89 @@
 # Redline Bench
 
-## 1. Zoo (bench/targets/)
+Redline Bench measures how well each investigation method (M0 random, M1 sweep, M2 single agent, M3 team) finds planted bugs in a zoo of small services. Agents never see `truth.yaml`.
 
-Twelve targets with planted bugs plus three clean controls, in Go, Python, and Node. Each target ships a `target.yaml` (service shape + baseline load) and `truth.yaml` (bug class, location range, known trigger, expected verdict). Agents never see `truth.yaml`.
+## Layout
+
+```
+bench/
+  targets/
+    <name>/
+      README.md          # describes the service (not the bug)
+      compose.yaml       # 2+ service targets; or Dockerfile only for single-service
+      Dockerfile         # multi-stage build, Apple Silicon friendly
+      src/               # source code
+      target.yaml        # entry service, port, replicas, baseline_rps, SLO
+      truth.yaml         # bug class + location + known_trigger + expected_verdict
+                         # NEVER shown to agents
+  external/
+    osdi22/
+      README.md          # how to clone the upstream repo (gitignored)
+      gc/, retry/        # adapters
+  harness/
+    harness.go           # target.yaml + truth.yaml parsers, cell result writer
+```
+
+## Zoo targets
 
 | Target | Lang | Planted bug | Expected verdict |
 |---|---|---|---|
-| mailgate | Go | global mutex on hot path; worse at 8 cores | METASTABLE |
-| retrystorm | Go | client retries x3, no backoff, 2 layers | METASTABLE_LOAD_RECOVERABLE |
-| stampede | Python | lookaside cache, no coalescing | METASTABLE |
-| poolhog | Node | 4-conn pool, 30 s acquire timeout | COLLAPSE or METASTABLE |
+| mailgate | Go | global mutex on hot path; worse at 8 cores than 2 | METASTABLE |
+| retrystorm | Go | client retries x3 with no backoff at two layers | METASTABLE_LOAD_RECOVERABLE |
+| stampede | Python | lookaside cache, no coalescing, flush causes DB overload | METASTABLE |
+| poolhog | Node | 4-conn Postgres pool with 30 s acquire timeout | COLLAPSE_RECOVERED |
 | unboundq | Go | unbounded in-memory queue | METASTABLE |
-| sinkhole | Go | least_conn LB + fast-failing replica | COLLAPSE_RECOVERED |
-| coldstart | Python | restart wave, no slow start, backlog | METASTABLE_STUCK |
-| timeoutcascade | Node | timeout < downstream p99 | COLLAPSE_RECOVERED |
-| gcspiral | Go | allocation-heavy + GOMEMLIMIT near set | METASTABLE |
-| liarhealth | Python | health check lies while workers wedged | CRASH_LOOP or METASTABLE |
-| fanout | Go | fans out to 20 calls, per-call retries | METASTABLE |
-| herdlock | Python | thundering herd on refresh token | COLLAPSE_RECOVERED |
+| sinkhole | Go | least_conn LB plus fast-failing replica that passes healthz | COLLAPSE_RECOVERED |
+| coldstart | Python | restart wave, no slow start, backlog replay | METASTABLE_STUCK |
+| timeoutcascade | Node | upstream timeout shorter than downstream p99 | COLLAPSE_RECOVERED |
+| gcspiral | Go | allocation-heavy path, GOMEMLIMIT near working set | METASTABLE |
+| liarhealth | Python | /healthz lies while worker pool wedged | METASTABLE |
+| fanout | Go | 20-way fan-out with per-call retries | METASTABLE |
+| herdlock | Python | thundering herd on shared refresh token | COLLAPSE_RECOVERED |
 
-Controls: clean-go, clean-py, clean-node (bounded queues, coalescing, backoff).
+Controls (expected STABLE): clean-go, clean-py, clean-node.
 
-## 2. External (bench/external/)
+## External targets (OSDI'22)
 
-- OSDI'22 Metastability: see notes/phase0.md section #6 for build status.
-  - GC: direct wrap of upstream run.sh.
-  - Retry: compose adapter (3 mongo replicas + 1 Go client).
-  - LookasideCache: re-implemented mechanism in the zoo, labeled.
+From https://github.com/lexiangh/Metastability. Clone shallow into `bench/external/osdi22-src/` (gitignored):
 
-## 3. Methods
+```
+git clone --depth 1 https://github.com/lexiangh/Metastability bench/external/osdi22-src
+```
 
-- M0 random: uniform random over lever ranges.
+- `gc/`: direct Dockerfile wrap; adapter runs the upstream `run.sh` and parses `job.csv` / `gc.csv`.
+- `retry/`: upstream needed 4 EC2 VMs; adapter composes a local Mongo replica set + Go client and throttles the primary with `docker update --cpus`.
+- `lookasidecache`: re-implemented in the zoo as `stampede` because the upstream build does not work on Apple Silicon (bare-VM PHP 7.2). See `bench/external/osdi22/README.md`.
+
+## Running a single target (manual, pre-harness)
+
+Each target builds and boots via its own compose file:
+
+```
+cd bench/targets/mailgate
+docker compose up --build
+curl 'http://localhost:8080/inbox?user=u1'
+```
+
+Tear down: `docker compose down -v`. All artifacts carry `redline.managed=true`.
+
+## Validation
+
+Every target's `truth.yaml` names a `known_trigger`. Validation runs each known trigger three times via the harness. Pass criteria:
+
+- Target: `expected_verdict` in 3 of 3 under known_trigger; STABLE in 3 of 3 at baseline.
+- Control: STABLE in 3 of 3 under each applicable zoo trigger.
+
+## What agents see
+
+The intake path excludes `truth.yaml` from anything the agents can read. Target READMEs describe the service, not the bug. Tell-tale comments were scrubbed.
+
+## Methods
+
+- M0 random: uniform random experiments over lever ranges.
 - M1 sweep: Latin hypercube + logistic active refinement.
-- M2 single agent: one LLM plays all suspect classes.
-- M3 team: full role split.
+- M2 single agent: one LLM covers all suspect classes at once, then the shared Planner and Judge.
+- M3 team: Cartographer + per-class Suspect Hunters + Planner + Analyst + Fixer + Reporter.
 
-All share Judge, protocol, run budget, confirmation rule.
+All methods share the Judge, the open-loop traffic generator, the same run budget, and the same confirmation rule (Section 8.3). Per-method-per-target metrics: Found (expected verdict CONFIRMED), Mechanism correct (hypothesis class matches truth.yaml AND cites a line inside the truth range), runs to first confirmation, wall time, tokens, dollars (0 local), false positives on controls, edge accuracy (for 4 reference-gridded targets).
 
-## 4. Metrics
-
-Per method per target: Found (expected verdict CONFIRMED), Mechanism correct (hypothesis class matches truth.yaml AND cites a line in the truth range), runs to first confirmation, wall time, tokens, dollars (0 local), false positives on controls, edge accuracy (for 4 targets with reference grids).
-
-See results/S1.json after a full run.
+See `results/S1.json` after a full run.

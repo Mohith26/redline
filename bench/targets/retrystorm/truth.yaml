@@ -1,0 +1,21 @@
+# DO NOT SHOW AGENTS
+name: retrystorm
+bug_class: retry_timeout
+location:
+  files:
+    - {file: src/edge/main.go, line_start: 28, line_end: 43}
+    - {file: src/api/main.go,  line_start: 25, line_end: 40}
+mechanism: |
+  Both edge->api and api->store have a 3x retry loop with no backoff
+  and no jitter. Under sustained load the store's per-request latency
+  rises past the api's 500 ms timeout, every call triggers 3 retries at
+  each layer, and offered load to store multiplies by 9x. Removing the
+  client retries at the generator level is not enough on its own because
+  the two internal retry layers sustain the storm.
+known_trigger:
+  env:
+    client_retry: {max: 3, backoff: none, timeout_ms: 1000}
+  trigger:
+    load: 1.4
+    duration_s: 30
+expected_verdict: METASTABLE_LOAD_RECOVERABLE

@@ -1,0 +1,22 @@
+# DO NOT SHOW AGENTS
+name: fanout
+bug_class: retry_timeout
+location:
+  files:
+    - {file: src/aggr/main.go, line_start: 26, line_end: 42}
+    - {file: src/aggr/main.go, line_start: 44, line_end: 60}
+mechanism: |
+  Each user request issues 20 parallel sub-calls to the shard service.
+  Each sub-call does up to 2 retries with no backoff. One user request
+  can generate up to 40 shard requests, so offered load on the shard
+  is 40x the user rate. Under a mild spike the shard's per-request
+  latency rises past the aggregator's 500 ms timeout on a few calls;
+  retries double load, which times out more calls. The whole system
+  wedges and does not recover without restart.
+known_trigger:
+  env:
+    client_retry: {max: 1, backoff: none, timeout_ms: 1500}
+  trigger:
+    load: 1.5
+    duration_s: 20
+expected_verdict: METASTABLE

@@ -1,0 +1,22 @@
+# DO NOT SHOW AGENTS
+name: herdlock
+bug_class: cache_stampede
+location:
+  file: src/app.py
+  line_start: 26
+  line_end: 39
+mechanism: |
+  Token TTL is 15s. Every 15s the token expires in all six proxy
+  replicas near-simultaneously. Each replica's get_token holds the
+  per-process lock while calling the idp. The idp allows 2 concurrent
+  /token calls and each takes ~200 ms. The herd of expiring tokens
+  piles on the idp (6 replicas x many in-flight requests per replica)
+  and callers time out and retry, producing a periodic goodput cliff.
+  Classic thundering herd on a shared refresh.
+known_trigger:
+  env:
+    client_retry: {max: 2, backoff: none, timeout_ms: 1500}
+  trigger:
+    load: 1.2
+    duration_s: 30
+expected_verdict: COLLAPSE_RECOVERED

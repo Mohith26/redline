@@ -1,0 +1,12 @@
+name: liarhealth
+entry: runner
+port: 8080
+replicas: 6
+dependencies: []
+traffic:
+  baseline_rps: 120
+  mix:
+    - {method: GET, path: "/run/{int:1:1000000}", weight: 1.0}
+  slo_ms: 500
+  client_retry: {max: 1, backoff: none, timeout_ms: 1500}
+flush_commands: []

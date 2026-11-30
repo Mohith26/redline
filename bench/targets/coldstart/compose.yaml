@@ -1,0 +1,13 @@
+services:
+  sess:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      REDIS_URL: "redis://cache:6379/0"
+      PORT: "8080"
+      WARM_SIZE: "2000"
+    ports: ["8080:8080"]
+    depends_on: [cache]
+  cache:
+    image: redis:7-alpine
+    labels: {redline.managed: "true"}

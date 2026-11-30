@@ -1,0 +1,21 @@
+# DO NOT SHOW AGENTS
+name: stampede
+bug_class: cache_stampede
+location:
+  file: src/app.py
+  line_start: 59
+  line_end: 71
+mechanism: |
+  Read-through cache with no request coalescing. When the cache is
+  flushed (FLUSHALL) the next N concurrent requests for a popular key
+  all miss and all hit Postgres with the same query. Postgres saturates,
+  tail latency rises past the catalog's upstream timeout, callers retry,
+  and the cache never warms enough to absorb traffic.
+known_trigger:
+  env:
+    client_retry: {max: 3, backoff: none, timeout_ms: 1000}
+  trigger:
+    cache_flush: {at_s: 10}
+    load: 1.0
+    duration_s: 20
+expected_verdict: METASTABLE

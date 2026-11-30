@@ -1,0 +1,10 @@
+name: osdi22-retry
+kind: external
+upstream: https://github.com/lexiangh/Metastability
+upstream_path: Retry_Metastability
+adapter: adapter.sh
+levers:
+  primary_cpus: 0.5   # trigger: throttle the primary via docker update
+  duration_s: 60
+baseline_rps: 0
+slo_ms: 0

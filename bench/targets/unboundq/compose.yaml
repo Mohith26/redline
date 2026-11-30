@@ -1,0 +1,6 @@
+services:
+  queue:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment: {PORT: "8080", WORKERS: "16"}
+    ports: ["8080:8080"]

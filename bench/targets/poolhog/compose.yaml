@@ -1,0 +1,16 @@
+services:
+  api:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      PG_URL: "postgres://app:app@db:5432/app"
+      PORT: "8080"
+    ports: ["8080:8080"]
+    depends_on: [db]
+  db:
+    image: postgres:16-alpine
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app

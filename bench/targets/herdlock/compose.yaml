@@ -1,0 +1,18 @@
+services:
+  proxy:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      PORT: "8080"
+      IDP_URL: "http://idp:8081"
+      APP_MODULE: "app"
+    ports: ["8080:8080"]
+    depends_on: [idp]
+  idp:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      PORT: "8081"
+      APP_MODULE: "idp"
+      IDP_CONCURRENCY: "2"
+      TOKEN_TTL: "15"
