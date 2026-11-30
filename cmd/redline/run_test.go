@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/Mohith26/redline/internal/judge"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,7 @@ func TestExtractorHypothesisFromServiceMapCites(t *testing.T) {
 	}
 }
 
-func TestMinimalReplayBundleSchemaRoundTrip(t *testing.T) {
+func TestReplayBundleFromTrialSchemaRoundTrip(t *testing.T) {
 	sm := types.ServiceMap{
 		Services: []types.Service{
 			{Name: "edge", Replicas: 6, Port: 8080, Lang: "go", Entry: true},
@@ -94,7 +95,17 @@ func TestMinimalReplayBundleSchemaRoundTrip(t *testing.T) {
 		},
 		Edges: []types.Edge{{From: "edge", To: "api", Proto: "http"}},
 	}
-	b := minimalReplayBundle("inv_test", sm, 1.4)
+	rc := &runCtx{invID: "inv_test", serviceMap: sm, target: targetYAML{Entry: "edge"}}
+	ts := &judge.Timeseries{}
+	cpu := []float64{}
+	for i := 0; i < 20; i++ {
+		ts.Ticks = append(ts.Ticks, judge.Tick{T: float64(i), OfferedRPS: 50, CompletedRPS: 50, Goodput: 1, P99MS: 30})
+		cpu = append(cpu, 12.5)
+	}
+	tr := &trialResult{ts: ts, proto: judge.Protocol{WarmupEnd: 2, BaselineEnd: 8, VulnerableEnd: 8, TriggerEnd: 12, RecoveryEnd: 20},
+		containers: []judge.ContainerSeries{{Service: "edge", Entry: true, CPUPct: cpu}, {Service: "api", CPUPct: cpu}},
+		Events:     []leverEvent{{AtS: 8, ID: "L1", Name: "load", Action: "apply", OK: true}}, Surge: 1.4, TriggerS: 4}
+	b := rc.replayBundle(tr)
 	// Write to a temp file via replay.Write (gzipped).
 	tmp := filepath.Join(t.TempDir(), "r.gz")
 	f, err := os.Create(tmp)
@@ -136,20 +147,27 @@ func TestNewInvIDLowercase(t *testing.T) {
 	}
 }
 
-func TestIsBadMatch(t *testing.T) {
+func TestIsBadFor(t *testing.T) {
 	cases := []struct {
 		got, want string
 		expect    bool
 	}{
 		{"METASTABLE_LOAD_RECOVERABLE", "METASTABLE_LOAD_RECOVERABLE", true},
+		{"METASTABLE_STUCK", "METASTABLE", true},
 		{"METASTABLE", "METASTABLE_LOAD_RECOVERABLE", true},
-		{"COLLAPSE_RECOVERED", "METASTABLE_LOAD_RECOVERABLE", true},
+		// Section 8.3: COLLAPSE_RECOVERED only counts when collapse was predicted.
+		{"COLLAPSE_RECOVERED", "METASTABLE_LOAD_RECOVERABLE", false},
+		{"COLLAPSE_RECOVERED", "COLLAPSE_RECOVERED", true},
+		{"METASTABLE_STUCK", "COLLAPSE_RECOVERED", true},
+		{"DEGRADED_PERSISTENT", "METASTABLE", false},
 		{"STABLE", "METASTABLE_LOAD_RECOVERABLE", false},
-		{"DEGRADED_RECOVERED", "METASTABLE_LOAD_RECOVERABLE", false},
+		{"DEGRADED_RECOVERED", "COLLAPSE_RECOVERED", false},
+		{"INCONCLUSIVE", "COLLAPSE_RECOVERED", false},
+		{"CRASH_LOOP", "CRASH_LOOP", true},
 	}
 	for _, c := range cases {
-		if isBadMatch(c.got, c.want) != c.expect {
-			t.Errorf("isBadMatch(%s, %s)=%v want %v", c.got, c.want, !c.expect, c.expect)
+		if isBadFor(judge.Class(c.got), c.want) != c.expect {
+			t.Errorf("isBadFor(%s, %s)=%v want %v", c.got, c.want, !c.expect, c.expect)
 		}
 	}
 }

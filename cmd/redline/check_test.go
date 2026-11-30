@@ -77,7 +77,7 @@ func TestCheckPassesAndProbesEdge15PctBelow(t *testing.T) {
 		t.Fatalf("calls=%v, want repro at 1.2 then edge probe at 1.7", calls)
 	}
 	out := buf.String()
-	for _, want := range []string{"## redline check: PASS", "| s1 | repro |", "| s1 | edge |", "stable_frac=0.9", "internal/judge defaults"} {
+	for _, want := range []string{"## redline check: PASS", "| s1 | repro |", "| s1 | edge |", "stable_frac=0.9", "Judge thresholds ("} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary missing %q:\n%s", want, out)
 		}

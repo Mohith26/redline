@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -90,6 +91,9 @@ func (e *localEngine) Start(ctx context.Context, target, profile string, budgetR
 	args := []string{"run", target, "--profile", profile, "--runs-dir", e.RunsDir}
 	if e.LLM != "" {
 		args = append(args, "--llm", e.LLM)
+	}
+	if budgetRuns > 0 {
+		args = append(args, "--budget", strconv.Itoa(budgetRuns))
 	}
 	cmd := exec.Command(e.Exe, args...)
 	cmd.Stdout = logf

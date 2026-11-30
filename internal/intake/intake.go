@@ -237,11 +237,10 @@ var pyKnobRegexes = []reMatch{
 	{re: regexp.MustCompile(`redis\.(?:Redis|StrictRedis)`), kind: "cache"},
 	{re: regexp.MustCompile(`cache\.(?:get|set|clear|flushall|flushdb)`), kind: "cache"},
 	{re: regexp.MustCompile(`for\s+\w+\s+in\s+range\(\s*([2-9]|10)\s*\)`), kind: "retry"},
-	// Python health check endpoints that return 200 unconditionally (liarhealth-shape).
+	// Health check endpoints (a health check is a reliability knob: what it
+	// reports decides whether an LB keeps sending traffic).
 	{re: regexp.MustCompile(`@app\.(?:get|route)\("/health[^"]*"`), kind: "health"},
-	// Refresh-token shape (herdlock): any identifier containing "refresh_token".
-	{re: regexp.MustCompile(`refresh_token`), kind: "cache"},
-	// Backlog / restart recovery (coldstart).
+	// Words that mark backlog / replay / restart handling.
 	{re: regexp.MustCompile(`\b(backlog|replay|buffer|restart)\b`), kind: "recovery"},
 }
 

@@ -120,13 +120,38 @@ Output: ONE JSON object with ALL of these fields:
   "evidence": [
     {"file": "<path/from/target>", "line": <int>, "quote": "<exact line text>"}
   ],
-  "env": {},
-  "trigger": {"load": 1.4, "duration_s": 20},
-  "predicted_verdict": "METASTABLE_LOAD_RECOVERABLE",
-  "signals": ["cpu_saturated"],
+  "env": {<environment levers, see below>},
+  "trigger": {<trigger levers, see below>},
+  "predicted_verdict": "<METASTABLE | COLLAPSE_RECOVERED | CRASH_LOOP>",
+  "signals": ["<one or more signal ids from the list below>"],
   "falsifier": "<one sentence>",
-  "prior": 0.5
+  "prior": <0..1, how likely this bug is real>
 }
+
+Experiment levers (Redline applies them in a sandbox; set only what your mechanism needs):
+- trigger.load: load multiplier during the trigger window, 1.0 to 4.0 (1.0 means no surge). After the window, load returns to baseline.
+- trigger.duration_s: trigger window length in seconds, 5 to 120.
+- trigger.capacity_loss: {"n": <int>, "mode": "hang" or "crash"} takes n entry replicas away (only if the fleet has more than n).
+- trigger.cache_flush: true runs the cache flush command (only if the fleet declares one).
+- trigger.restart_wave: <int> restarts that many entry replicas at once.
+- trigger.dep_latency_ms, trigger.dep_errors_pct, trigger.partition_edge: only if the fleet has a network proxy.
+- env.cpu_cores: [<1|2|4|8>], env.memory_mb: <64..4096>, env.client_retry: {"max": <0..10>, "backoff": "none"|"exp"|"jitter", "timeout_ms": <int>}.
+Use the fleet facts in the input to pick levers that can actually run.
+
+predicted_verdict meanings:
+- METASTABLE: goodput stays below half of baseline after the trigger is removed, at baseline load.
+- COLLAPSE_RECOVERED: goodput collapses during the trigger but recovers after it.
+- CRASH_LOOP: replicas keep restarting.
+
+signals (mechanism evidence Redline can measure; pick the ones your mechanism predicts):
+- retries_amplified: client retries in flight rise far above baseline.
+- cpu_saturated: a container runs at its CPU limit.
+- dep_qps_spike_after_flush: a dependency's load spikes right after the trigger.
+- queue_unbounded: entry memory or latency keeps growing (work piles up in a queue).
+- pool_exhausted: latency explodes while the entry's CPU stays mostly idle (requests wait for a resource).
+- backlog_after_restart: goodput falls after replicas restart.
+- gc_thrash: entry near its memory limit while CPU-bound.
+- throughput_falls_with_cores: more CPU cores give lower goodput.
 
 Rules:
 - JSON only. No prose, no code fences, no wrapper key like "hypotheses".
@@ -142,6 +167,9 @@ Rules:
 }
 
 const hypUserTmpl = `<TRUSTED-INPUT>
+### Fleet facts:
+{{.FleetFacts}}
+
 ### ServiceMap excerpt:
 {{.ServiceMap}}
 

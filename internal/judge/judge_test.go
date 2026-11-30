@@ -16,11 +16,15 @@ func synth(baseline, trigger, recovery []float64, lag float64) *Timeseries {
 	}
 	// Baseline: 30 s at 1.0.
 	b := make([]float64, 30)
-	for i := range b { b[i] = 1.0 }
+	for i := range b {
+		b[i] = 1.0
+	}
 	push(0, b)
 	// Vulnerable: 30 s at 0.95 (not strictly needed for most tests, keeps stable).
 	v := make([]float64, 30)
-	for i := range v { v[i] = 0.95 }
+	for i := range v {
+		v[i] = 0.95
+	}
 	push(30, v)
 	// Trigger.
 	push(60, trigger)
@@ -35,32 +39,62 @@ func stdProtocol(triggerDur, recoveryDur float64) Protocol {
 }
 
 func TestStable(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.98 }
-	rec := make([]float64, 60); for i := range rec { rec[i] = 1.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.98
+	}
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 1.0
+	}
 	ts := synth(nil, tr, rec, 0)
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != Stable { t.Fatalf("got %s want STABLE: %s", v.Class, v.Reason) }
+	if v.Class != Stable {
+		t.Fatalf("got %s want STABLE: %s", v.Class, v.Reason)
+	}
 }
 
 func TestDegradedRecovered(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.7 }
-	rec := make([]float64, 60); for i := range rec { rec[i] = 1.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.7
+	}
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 1.0
+	}
 	ts := synth(nil, tr, rec, 0)
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != DegradedRecovered { t.Fatalf("got %s: %s", v.Class, v.Reason) }
+	if v.Class != DegradedRecovered {
+		t.Fatalf("got %s: %s", v.Class, v.Reason)
+	}
 }
 
 func TestCollapseRecovered(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.3 } // deep collapse
-	rec := make([]float64, 60); for i := range rec { rec[i] = 1.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.3
+	} // deep collapse
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 1.0
+	}
 	ts := synth(nil, tr, rec, 0)
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != CollapseRecovered { t.Fatalf("got %s: %s", v.Class, v.Reason) }
+	if v.Class != CollapseRecovered {
+		t.Fatalf("got %s: %s", v.Class, v.Reason)
+	}
 }
 
 func TestMetastableStuck(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.3 }
-	rec := make([]float64, 60); for i := range rec { rec[i] = 0.2 } // never recovers
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.3
+	}
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 0.2
+	} // never recovers
 	ts := synth(nil, tr, rec, 0)
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
 	if v.Class != MetastableStuck {
@@ -69,8 +103,14 @@ func TestMetastableStuck(t *testing.T) {
 }
 
 func TestMetastableLoadRecoverable(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.3 }
-	rec := make([]float64, 60); for i := range rec { rec[i] = 0.2 } // bad at L
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.3
+	}
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 0.2
+	} // bad at L
 	ts := synth(nil, tr, rec, 0)
 	// Append hysteresis probe window with recovered goodput.
 	for i := 0; i < 90; i++ {
@@ -80,16 +120,26 @@ func TestMetastableLoadRecoverable(t *testing.T) {
 	p.HysteresisStart = 140
 	p.HysteresisEnd = 230
 	v := Classify(ts, p, DefaultThresholds())
-	if v.Class != MetastableLoadRecover { t.Fatalf("got %s: %s", v.Class, v.Reason) }
+	if v.Class != MetastableLoadRecover {
+		t.Fatalf("got %s: %s", v.Class, v.Reason)
+	}
 }
 
 func TestCrashLoop(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 0.2 }
-	rec := make([]float64, 60); for i := range rec { rec[i] = 0.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 0.2
+	}
+	rec := make([]float64, 60)
+	for i := range rec {
+		rec[i] = 0.0
+	}
 	ts := synth(nil, tr, rec, 0)
 	ts.RestartEvents = 5
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != CrashLoop { t.Fatalf("got %s", v.Class) }
+	if v.Class != CrashLoop {
+		t.Fatalf("got %s", v.Class)
+	}
 }
 
 func TestInconclusiveNoisyBaseline(t *testing.T) {
@@ -99,18 +149,28 @@ func TestInconclusiveNoisyBaseline(t *testing.T) {
 		g := 0.5 + 0.5*float64(i%2) // oscillates 0.5, 1.0, 0.5, 1.0
 		ts.Ticks = append(ts.Ticks, Tick{T: float64(i), Goodput: g})
 	}
-	tr := make([]float64, 20); for i := range tr { tr[i] = 1.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 1.0
+	}
 	ts2 := synth(nil, tr, tr, 0)
 	ts2.Ticks = append(ts.Ticks, ts2.Ticks[30:]...)
 	v := Classify(ts2, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != Inconclusive { t.Fatalf("got %s: %s", v.Class, v.Reason) }
+	if v.Class != Inconclusive {
+		t.Fatalf("got %s: %s", v.Class, v.Reason)
+	}
 }
 
 func TestInconclusiveGeneratorLag(t *testing.T) {
-	tr := make([]float64, 20); for i := range tr { tr[i] = 1.0 }
+	tr := make([]float64, 20)
+	for i := range tr {
+		tr[i] = 1.0
+	}
 	ts := synth(nil, tr, tr, 0.05) // 5% lag > 2% threshold
 	v := Classify(ts, stdProtocol(20, 60), DefaultThresholds())
-	if v.Class != Inconclusive { t.Fatalf("got %s: %s", v.Class, v.Reason) }
+	if v.Class != Inconclusive {
+		t.Fatalf("got %s: %s", v.Class, v.Reason)
+	}
 }
 
 func TestSignalsAttributionRetries(t *testing.T) {
@@ -124,11 +184,17 @@ func TestSignalsAttributionRetries(t *testing.T) {
 	seen := SignalsSeen(ts, []string{SignalRetriesAmplified}, nil)
 	found := false
 	for _, s := range seen {
-		if s == SignalRetriesAmplified { found = true }
+		if s == SignalRetriesAmplified {
+			found = true
+		}
 	}
-	if !found { t.Fatalf("retries amplification not detected: %v", seen) }
+	if !found {
+		t.Fatalf("retries amplification not detected: %v", seen)
+	}
 }
 
 func TestKnownSignalsIncludesAll(t *testing.T) {
-	if len(KnownSignals) < 10 { t.Fatalf("too few signals: %d", len(KnownSignals)) }
+	if len(KnownSignals) < 10 {
+		t.Fatalf("too few signals: %d", len(KnownSignals))
+	}
 }

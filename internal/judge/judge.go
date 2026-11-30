@@ -19,15 +19,25 @@ import (
 type Class string
 
 const (
-	Stable                  Class = "STABLE"
-	DegradedRecovered       Class = "DEGRADED_RECOVERED"
-	CollapseRecovered       Class = "COLLAPSE_RECOVERED"
-	Metastable              Class = "METASTABLE"
-	MetastableLoadRecover   Class = "METASTABLE_LOAD_RECOVERABLE"
-	MetastableStuck         Class = "METASTABLE_STUCK"
-	CrashLoop               Class = "CRASH_LOOP"
-	Inconclusive            Class = "INCONCLUSIVE"
+	Stable                Class = "STABLE"
+	DegradedRecovered     Class = "DEGRADED_RECOVERED"
+	CollapseRecovered     Class = "COLLAPSE_RECOVERED"
+	Metastable            Class = "METASTABLE"
+	MetastableLoadRecover Class = "METASTABLE_LOAD_RECOVERABLE"
+	MetastableStuck       Class = "METASTABLE_STUCK"
+	CrashLoop             Class = "CRASH_LOOP"
+	Inconclusive          Class = "INCONCLUSIVE"
+	// DegradedPersistent fills a gap in Section 8.2: goodput dipped below the
+	// stable line and G_rec ended between 0.5 x G0 and 0.9 x G0. The spec's
+	// METASTABLE requires G_rec < 0.5 x G0, so this is NOT a metastable
+	// verdict and never counts as a confirmation.
+	DegradedPersistent Class = "DEGRADED_PERSISTENT"
 )
+
+// IsMetastable reports whether c is one of the Section 8.2 METASTABLE classes.
+func IsMetastable(c Class) bool {
+	return c == Metastable || c == MetastableLoadRecover || c == MetastableStuck
+}
 
 // Tick is one 1-second sample.
 type Tick struct {
@@ -37,6 +47,7 @@ type Tick struct {
 	Goodput        float64 // fraction in [0,1]: 2xx within SLO / offered
 	ErrorRate      float64 // fraction
 	P99MS          float64
+	P50MS          float64
 	ScheduleLagPct float64 // generator schedule lag fraction (1 per tick)
 	RetriesInFly   int
 	ReplicasUp     int
@@ -54,25 +65,31 @@ type Timeseries struct {
 // Protocol defines where each window is. All in seconds, relative to run start.
 // Section 8.1: warmup (discarded), baseline, vulnerable, trigger, recovery, optional hysteresis.
 type Protocol struct {
-	WarmupEnd         float64
-	BaselineEnd       float64
-	VulnerableEnd     float64
-	TriggerEnd        float64
-	RecoveryEnd       float64
-	HysteresisStart   float64 // if 0, no hysteresis probe
-	HysteresisEnd     float64
-	LoadMultiplier    float64 // the L used in the experiment
+	WarmupEnd       float64
+	BaselineEnd     float64
+	VulnerableEnd   float64
+	TriggerEnd      float64
+	RecoveryEnd     float64
+	HysteresisStart float64 // if 0, no hysteresis probe
+	HysteresisEnd   float64
+	LoadMultiplier  float64 // the L used in the experiment
+	// RecoveryTailS is the length of the tail of W used for G_rec (spec: 30 s;
+	// the fast profile scales it by 0.4). 0 means 30.
+	RecoveryTailS float64
+	// HysteresisTailS is the tail of the hysteresis probe used to decide
+	// recovery after the load drop (spec: the 60 s back at L). 0 means 60.
+	HysteresisTailS float64
 }
 
 // Thresholds come from configs/judge.yaml at runtime; defaults mirror spec 8.2.
 type Thresholds struct {
-	StableFrac        float64 // 0.9: STABLE needs min G in trigger >= 0.9 * G0.
-	CollapseFrac      float64 // 0.5: COLLAPSE if G < 0.5*G0 for >= CollapseWinS.
-	CollapseWinS      float64 // 5 seconds.
-	RecoveryFrac      float64 // 0.9: G_rec >= 0.9 * G0.
-	BaselineCVMax     float64 // 0.05: baseline coefficient of variation.
-	GeneratorLagMax   float64 // 0.02: schedule lag over the run (1x-interval).
-	HysteresisFrac    float64 // 0.9: recovered after hysteresis drop.
+	StableFrac      float64 // 0.9: STABLE needs min G in trigger >= 0.9 * G0.
+	CollapseFrac    float64 // 0.5: COLLAPSE if G < 0.5*G0 for >= CollapseWinS.
+	CollapseWinS    float64 // 5 seconds.
+	RecoveryFrac    float64 // 0.9: G_rec >= 0.9 * G0.
+	BaselineCVMax   float64 // 0.05: baseline coefficient of variation.
+	GeneratorLagMax float64 // 0.02: schedule lag over the run (1x-interval).
+	HysteresisFrac  float64 // 0.9: recovered after hysteresis drop.
 }
 
 // DefaultThresholds returns spec defaults.
@@ -93,7 +110,8 @@ type Metrics struct {
 	DurationCollapsedS  float64 // total seconds in collapse during trigger+early recovery
 	GRec                float64 // median G over last 30 s of recovery
 	HysteresisRecovered bool
-	GeneratorLagMax     float64
+	GeneratorLagMax     float64 // worst single tick (diagnostic)
+	GeneratorLagMean    float64 // offered-weighted fraction of late arrivals over the run (gated)
 }
 
 // Verdict is the judge's output.
@@ -120,8 +138,11 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 	v.Metrics.BaselineCV = cvG(bwin)
 	// Generator health.
 	v.Metrics.GeneratorLagMax = maxLag(ts.Ticks)
+	v.Metrics.GeneratorLagMean = meanLag(ts.Ticks)
 
-	if v.Metrics.BaselineCV > th.BaselineCVMax || v.Metrics.GeneratorLagMax > th.GeneratorLagMax {
+	// Section 8.2: INCONCLUSIVE if baseline CV > 0.05 or the generator fell
+	// behind its schedule by more than 2% over the run.
+	if v.Metrics.BaselineCV > th.BaselineCVMax || v.Metrics.GeneratorLagMean > th.GeneratorLagMax {
 		v.Class = Inconclusive
 		v.Reason = "baseline noisy or generator lag too high"
 		return v
@@ -134,7 +155,11 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 	earlyRec := slice(ts.Ticks, p.TriggerEnd, min(p.TriggerEnd+5, p.RecoveryEnd))
 	v.Metrics.DurationCollapsedS += secondsBelow(earlyRec, th.CollapseFrac*v.Metrics.G0)
 	// Recovery window: median of last 30 seconds of recovery window (or the window itself if shorter).
-	recStart := max(p.TriggerEnd, p.RecoveryEnd-30)
+	tail := p.RecoveryTailS
+	if tail <= 0 {
+		tail = 30
+	}
+	recStart := max(p.TriggerEnd, p.RecoveryEnd-tail)
 	rwin := slice(ts.Ticks, recStart, p.RecoveryEnd)
 	if len(rwin) == 0 {
 		rwin = slice(ts.Ticks, p.TriggerEnd, p.RecoveryEnd)
@@ -161,7 +186,11 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 	// METASTABLE: G_rec < 0.5 * G0 with trigger removed and load at L.
 	if v.Metrics.GRec < th.CollapseFrac*v.Metrics.G0 {
 		if p.HysteresisEnd > p.HysteresisStart && p.HysteresisStart > 0 {
-			hwin := slice(ts.Ticks, max(p.HysteresisEnd-60, p.HysteresisStart), p.HysteresisEnd)
+			htail := p.HysteresisTailS
+			if htail <= 0 {
+				htail = 60
+			}
+			hwin := slice(ts.Ticks, max(p.HysteresisEnd-htail, p.HysteresisStart), p.HysteresisEnd)
 			gh := medianG(hwin)
 			if gh >= th.HysteresisFrac*v.Metrics.G0 {
 				v.Metrics.HysteresisRecovered = true
@@ -181,8 +210,8 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 			v.Reason = "collapsed during trigger window but recovered"
 			return v
 		}
-		v.Class = Metastable
-		v.Reason = "collapsed and median recovery goodput below recovery threshold"
+		v.Class = DegradedPersistent
+		v.Reason = "collapsed during trigger; recovery goodput between 0.5 and 0.9 of G0 (not metastable per 8.2)"
 		return v
 	}
 
@@ -191,9 +220,10 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 		v.Reason = "dipped but recovered"
 		return v
 	}
-	// Neither collapse nor stable nor recovery - treat as METASTABLE (persistent degradation).
-	v.Class = Metastable
-	v.Reason = "persistent degradation without crash or recovery"
+	// Dipped, did not collapse, did not recover to 0.9 x G0, but G_rec stayed
+	// above 0.5 x G0: not metastable under 8.2.
+	v.Class = DegradedPersistent
+	v.Reason = "persistent partial degradation without collapse (not metastable per 8.2)"
 	return v
 }
 
@@ -293,5 +323,33 @@ func maxLag(ts []Tick) float64 {
 	return m
 }
 
-func min(a, b float64) float64 { if a < b { return a }; return b }
-func max(a, b float64) float64 { if a > b { return a }; return b }
+// meanLag is the offered-weighted mean of per-tick lag fractions, i.e. the
+// fraction of all arrivals in the run that started late.
+func meanLag(ts []Tick) float64 {
+	var num, den float64
+	for _, t := range ts {
+		w := t.OfferedRPS
+		if w <= 0 {
+			w = 1
+		}
+		num += t.ScheduleLagPct * w
+		den += w
+	}
+	if den == 0 {
+		return 0
+	}
+	return num / den
+}
+
+func min(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+func max(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}

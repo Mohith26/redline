@@ -24,18 +24,18 @@ import (
 type Role string
 
 const (
-	RoleCartographer       Role = "cartographer"
-	RoleSuspectRetryTimeout Role = "suspect.retry_timeout"
+	RoleCartographer         Role = "cartographer"
+	RoleSuspectRetryTimeout  Role = "suspect.retry_timeout"
 	RoleSuspectCacheStampede Role = "suspect.cache_stampede"
-	RoleSuspectPoolsQueues  Role = "suspect.pools_queues"
-	RoleSuspectLockCore     Role = "suspect.lock_core"
-	RoleSuspectMemoryGC     Role = "suspect.memory_gc"
-	RoleSuspectLBFailover   Role = "suspect.lb_failover"
-	RoleSuspectRecovery     Role = "suspect.recovery"
-	RolePlanner             Role = "planner"
-	RoleAnalyst             Role = "analyst"
-	RoleFixer               Role = "fixer"
-	RoleReporter            Role = "reporter"
+	RoleSuspectPoolsQueues   Role = "suspect.pools_queues"
+	RoleSuspectLockCore      Role = "suspect.lock_core"
+	RoleSuspectMemoryGC      Role = "suspect.memory_gc"
+	RoleSuspectLBFailover    Role = "suspect.lb_failover"
+	RoleSuspectRecovery      Role = "suspect.recovery"
+	RolePlanner              Role = "planner"
+	RoleAnalyst              Role = "analyst"
+	RoleFixer                Role = "fixer"
+	RoleReporter             Role = "reporter"
 )
 
 // Suspect roles enumeration for round-robin fanning out.
