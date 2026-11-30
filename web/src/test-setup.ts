@@ -33,6 +33,8 @@ if (typeof HTMLCanvasElement !== 'undefined') {
     translate: () => {},
     scale: () => {},
     setTransform: () => {},
+    setLineDash: () => {},
+    getLineDash: () => [],
     set fillStyle(_: string) {},
     set strokeStyle(_: string) {},
     set lineWidth(_: number) {},
