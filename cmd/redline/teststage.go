@@ -283,7 +283,8 @@ func (rc *runCtx) processCandidate(ctx context.Context, c candidate, pre []trial
 		if own.Bad < 2 {
 			lvl = *esc
 		}
-		out.Signals = rc.attribute(effective, lvl)
+		cores := rc.coresComparison(ctx, effective, lvl)
+		out.Signals = rc.attribute(effective, lvl, cores)
 		signalSeen = judge.AnySeen(out.Signals)
 	}
 	out.ControlStable, out.ControlRuns = ctrlStable, ctrlRuns
@@ -294,7 +295,7 @@ func (rc *runCtx) processCandidate(ctx context.Context, c candidate, pre []trial
 
 // attribute evaluates the hypothesis's claimed signals on the bad trials of
 // the confirming level; a signal counts if it appears in any of them.
-func (rc *runCtx) attribute(h types.Hypothesis, lvl levelResult) []judge.SignalResult {
+func (rc *runCtx) attribute(h types.Hypothesis, lvl levelResult, cores map[int]float64) []judge.SignalResult {
 	byN := map[int]trialResult{}
 	for _, t := range rc.trials {
 		byN[t.N] = t
@@ -305,7 +306,7 @@ func (rc *runCtx) attribute(h types.Hypothesis, lvl levelResult) []judge.SignalR
 		if !ok || !isBadFor(t.Verdict.Class, h.PredictedVerdict) {
 			continue
 		}
-		in := judge.SignalInput{TS: t.ts, P: t.proto, G0: t.Verdict.Metrics.G0, Containers: t.containers, RestartApplied: t.restarted}
+		in := judge.SignalInput{TS: t.ts, P: t.proto, G0: t.Verdict.Metrics.G0, Containers: t.containers, RestartApplied: t.restarted, CoresGoodput: cores}
 		for _, r := range judge.EvaluateSignals(in, h.Signals) {
 			if prev, ok := merged[r.Signal]; !ok || (!prev.Seen && r.Seen) {
 				merged[r.Signal] = r
@@ -319,6 +320,69 @@ func (rc *runCtx) attribute(h types.Hypothesis, lvl levelResult) []judge.SignalR
 		}
 	}
 	return out
+}
+
+// coresComparison measures the core-scaling signals (Section 8.4 example:
+// "throughput drops as cores rise"): when a confirmed hypothesis claims them
+// and sets cpu_cores, one extra trigger trial runs at a lower core count and
+// the median goodput over trigger+recovery is compared with the confirming
+// trials. Returns nil when not claimed or not measurable.
+func (rc *runCtx) coresComparison(ctx context.Context, h types.Hypothesis, lvl levelResult) map[int]float64 {
+	claimed := false
+	for _, s := range h.Signals {
+		if s == judge.SignalThroughputFallsWithCores || s == judge.SignalCoreScalingReverses {
+			claimed = true
+		}
+	}
+	if !claimed || len(h.Env.CPUCores) == 0 || rc.budgetLeft() <= 0 {
+		return nil
+	}
+	hi := 0
+	for _, c := range h.Env.CPUCores {
+		if c > hi {
+			hi = c
+		}
+	}
+	lo := 2
+	if hi <= 2 {
+		lo = 1
+	}
+	if hi <= 1 {
+		return nil
+	}
+	tailG := func(t trialResult) float64 {
+		var g []float64
+		for _, tk := range t.ts.Ticks {
+			if tk.T >= t.proto.VulnerableEnd && tk.T < t.proto.RecoveryEnd {
+				g = append(g, tk.Goodput)
+			}
+		}
+		sort.Float64s(g)
+		if len(g) == 0 {
+			return 0
+		}
+		return g[len(g)/2]
+	}
+	var his []float64
+	for _, t := range rc.trials {
+		for _, n := range lvl.Trials {
+			if t.N == n && t.ts != nil {
+				his = append(his, tailG(t))
+			}
+		}
+	}
+	if len(his) == 0 {
+		return nil
+	}
+	sort.Float64s(his)
+	low := h
+	low.Env.CPUCores = []int{lo}
+	low.ID = h.ID + "_cores"
+	t, err := rc.runTrial(ctx, low, "cores_compare", true, 31)
+	if err != nil || t.Verdict.Class == judge.Inconclusive {
+		return nil
+	}
+	return map[int]float64{hi: his[len(his)/2], lo: tailG(t)}
 }
 
 // inapplicable says why a hypothesis cannot produce any trigger in this

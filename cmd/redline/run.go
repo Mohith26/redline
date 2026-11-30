@@ -35,6 +35,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -90,6 +91,7 @@ func cmdRunImpl(args []string) error {
 	budgetRuns := fs.Int("budget-runs", 30, "experiment run budget for TEST (Section 14.3 default 30)")
 	deadline := fs.Duration("deadline", 100*time.Minute, "hard wall-clock limit for the whole investigation")
 	modelFlag := fs.String("model", "qwen2.5:7b", "local model for agent roles")
+	replicasFlag := fs.Int("replicas", 0, "entry replicas behind rl-lb (0 = target.yaml replicas; 1 = the compose topology as written, no rl-lb)")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -107,6 +109,9 @@ func cmdRunImpl(args []string) error {
 	rc.seed = *seedFlag
 	rc.method = *methodFlag
 	rc.runBudget = *budgetRuns
+	if *replicasFlag > 0 {
+		rc.target.Replicas = *replicasFlag
+	}
 	rc.model = *modelFlag
 	rc.startedAt = time.Now()
 	switch rc.method {
@@ -405,8 +410,19 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	if err := ephemeralizeHostPorts(rc.composeFile); err != nil {
 		return fmt.Errorf("ephemeralize host ports: %w", err)
 	}
-	// Generate a compose override file so every service picks up our investigation label.
-	override, err := rc.writeComposeOverride()
+	// Generate a compose override file so every service picks up our
+	// investigation label; in fleet mode (replicas > 1) it also scales the
+	// entry behind rl-lb (Section 7.2, fleet.go).
+	var override string
+	var err error
+	if rc.fleetMode() {
+		if err := ensureLBImage(ctx); err != nil {
+			return fmt.Errorf("rl-lb image: %w", err)
+		}
+		override, err = rc.writeFleetOverride()
+	} else {
+		override, err = rc.writeComposeOverride()
+	}
 	if err != nil {
 		return fmt.Errorf("compose override: %w", err)
 	}
@@ -551,7 +567,11 @@ func (rc *runCtx) stepFleetUp(ctx context.Context) error {
 }
 
 func (rc *runCtx) discoverEntryPort(ctx context.Context) (int, error) {
-	out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", rc.target.Entry, strconv.Itoa(rc.target.Port)), 30*time.Second)
+	svc, port := rc.target.Entry, rc.target.Port
+	if rc.fleetMode() {
+		svc, port = "rl-lb", 8080
+	}
+	out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", svc, strconv.Itoa(port)), 30*time.Second)
 	if err != nil {
 		return 0, err
 	}
@@ -624,6 +644,9 @@ func (rc *runCtx) discoverFleet(ctx context.Context) (map[string][]*sandbox.Cont
 			return nil, fmt.Errorf("parse compose ps line: %w", err)
 		}
 		addOne(e)
+	}
+	for _, cs := range fleet {
+		sort.Slice(cs, func(i, j int) bool { return cs[i].Name < cs[j].Name })
 	}
 	return fleet, nil
 }

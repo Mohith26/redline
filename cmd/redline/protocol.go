@@ -177,7 +177,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	if err != nil {
 		return tr, err
 	}
-	env := &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds}
+	env := rc.leverEnv(ctx, fleet)
 	restartsBefore := rc.entryRestartCount(ctx, fleet)
 
 	var evMu sync.Mutex
@@ -407,11 +407,32 @@ func skipReason(l levers.Lever, env *levers.Env) string {
 	return ""
 }
 
+// leverEnv builds the levers.Env for the current fleet, including the rl-lb
+// control URL in fleet mode.
+func (rc *runCtx) leverEnv(ctx context.Context, fleet map[string][]*sandboxContainer) *levers.Env {
+	env := &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds}
+	if rc.fleetMode() {
+		if out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "rl-lb", "9090"), 15*time.Second); err == nil {
+			if line := strings.TrimSpace(strings.Split(strings.TrimSpace(out), "\n")[0]); line != "" {
+				env.LBControlURL = "http://" + line
+			}
+		}
+		// rl-lb is infrastructure, not a target service levers may act on.
+		delete(env.Fleet, "rl-lb")
+	}
+	return env
+}
+
 // resetFleet restarts every service of the investigation and waits until the
 // entry answers HTTP again.
 func (rc *runCtx) resetFleet(ctx context.Context) error {
 	if err := runCmd(ctx, "docker", rc.composeArgs("restart", "-t", "1"), nil, 2*time.Minute); err != nil {
-		return err
+		// A restart re-binds the previous ephemeral host port, which another
+		// process may have taken meanwhile; recreating picks a fresh port.
+		fmt.Printf("[RESET] restart failed (%v); recreating the fleet\n", err)
+		if err2 := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--no-build", "--force-recreate"), nil, 4*time.Minute); err2 != nil {
+			return err2
+		}
 	}
 	port, err := rc.discoverEntryPort(ctx)
 	if err == nil {
@@ -430,6 +451,10 @@ func (rc *runCtx) waitEntryHTTP(ctx context.Context, d time.Duration) error {
 	cl := &http.Client{Timeout: 2 * time.Second}
 	deadline := time.Now().Add(d)
 	ok := 0
+	need := 2
+	if rc.fleetMode() {
+		need = 4 * rc.target.Replicas // round robin touches every replica
+	}
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -444,12 +469,14 @@ func (rc *runCtx) waitEntryHTTP(ctx context.Context, d time.Duration) error {
 			resp.Body.Close()
 			if resp.StatusCode < 500 {
 				ok++
-				if ok >= 2 {
+				if ok >= need {
 					return nil
 				}
+				continue
 			}
 		}
-		time.Sleep(300 * time.Millisecond)
+		ok = 0
+		time.Sleep(250 * time.Millisecond)
 	}
 	return fmt.Errorf("entry did not answer at %s within %s", url, d)
 }

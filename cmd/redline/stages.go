@@ -14,7 +14,6 @@ import (
 
 	"github.com/Mohith26/redline/internal/agents"
 	"github.com/Mohith26/redline/internal/judge"
-	"github.com/Mohith26/redline/internal/levers"
 	"github.com/Mohith26/redline/internal/replay"
 	"github.com/Mohith26/redline/internal/sandbox"
 	"github.com/Mohith26/redline/internal/types"
@@ -45,7 +44,7 @@ func (rc *runCtx) stepBaseline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rc.leversEnv = &leverEnvState{env: &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds}}
+	rc.leversEnv = &leverEnvState{env: rc.leverEnv(ctx, fleet)}
 	h := types.Hypothesis{ID: "baseline", Trigger: types.Trigger{DurationS: 30}}
 	t, err := rc.runTrial(ctx, h, "baseline", false, 1)
 	if err != nil {
@@ -62,7 +61,7 @@ func (rc *runCtx) stepBaseline(ctx context.Context) error {
 
 // fleetFacts is the agent-visible description of what Redline can actuate in
 // this fleet. It is derived from the running fleet and target.yaml traffic
-// config only (never from truth.yaml or the target's README).
+// config only (never from the answer key or the README).
 func (rc *runCtx) fleetFacts() string {
 	env := rc.leversEnv.env
 	var b strings.Builder
