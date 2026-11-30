@@ -437,6 +437,7 @@ func (rc *runCtx) summary() map[string]any {
 		"edge_map":                   rc.edgeMapPath,
 		"fix":                        rc.fixRec,
 		"verify":                     rc.verifyRec,
+		"security_notes":             rc.securityNotes(),
 		"thresholds":                 rc.thresholds,
 		"thresholds_source":          rc.thresholdsSrc,
 	}
@@ -761,4 +762,27 @@ func numberedExcerpts(root string, preferred []string, budget int) (string, []st
 		used = append(used, f)
 	}
 	return sb.String(), used
+}
+
+// securityNotes scans every source file an agent could be shown for
+// instruction-like text (Section 11.2) and returns it as report notes.
+func (rc *runCtx) securityNotes() []agents.SecurityNote {
+	_, files := numberedExcerpts(rc.targetDir, nil, 1<<30)
+	m := map[string]string{}
+	for _, f := range files {
+		if b, err := os.ReadFile(filepath.Join(rc.targetDir, f)); err == nil {
+			m[f] = string(b)
+		}
+	}
+	notes := agents.ScanForInjection(m)
+	if notes == nil {
+		notes = []agents.SecurityNote{}
+	}
+	sort.Slice(notes, func(i, j int) bool {
+		if notes[i].File != notes[j].File {
+			return notes[i].File < notes[j].File
+		}
+		return notes[i].Line < notes[j].Line
+	})
+	return notes
 }
