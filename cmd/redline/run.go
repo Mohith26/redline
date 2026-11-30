@@ -1001,6 +1001,9 @@ func (rc *runCtx) runExperimentSeeded(ctx context.Context, loadMult float64, tri
 		"--template-seed", fmt.Sprintf("%d", uint64(seed^0xdead)),
 		"--agg-json", aggPath,
 	}
+	if mix := mixAsFlag(rc.target.Traffic.Mix); mix != "" {
+		args = append(args, "--mix", mix)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
 	defer cancel()
 	if err := runCmd(runCtx, rlLoad, args, nil, 0); err != nil {
@@ -1248,6 +1251,21 @@ func isBoolFlagName(a string) bool {
 		return true
 	}
 	return false
+}
+
+// mixAsFlag joins the target's traffic mix into the --mix CSV rl-load wants.
+// Format: METHOD:PATH:WEIGHT,METHOD:PATH:WEIGHT,...  (rl-load supports commas
+// inside paths only when they're inside query strings, which our zoo doesn't
+// use). Empty mix returns "" so the caller skips the flag.
+func mixAsFlag(routes []targetTrafficRoute) string {
+	if len(routes) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(routes))
+	for _, r := range routes {
+		parts = append(parts, fmt.Sprintf("%s:%s:%.3f", r.Method, r.Path, r.Weight))
+	}
+	return strings.Join(parts, ",")
 }
 
 // locate the rl-load binary. We look relative to the redline binary first, then $PATH.

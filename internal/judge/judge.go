@@ -248,7 +248,10 @@ func cvG(ts []Tick) float64 {
 	n := float64(len(ts))
 	mean := sum / n
 	if mean <= 0 {
-		return math.Inf(1)
+		// Mean goodput of 0 means the baseline window had no successful
+		// requests; CV is mathematically undefined. Return a very large
+		// finite value instead of +Inf so the Verdict JSON stays writable.
+		return 1e9
 	}
 	variance := sum2/n - mean*mean
 	if variance < 0 {
