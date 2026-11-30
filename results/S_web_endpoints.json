@@ -1,0 +1,16 @@
+{
+  "goal": "Section 22.6 (functional half): web app start, live investigation, finding page, bench page, and replay mode all work from `redline serve`",
+  "command": "./bin/redline serve --addr 127.0.0.1:7075",
+  "evidence": [
+    {"path": "/",                       "http": 200, "size": 392,    "note": "Vite build (not placeholder)"},
+    {"path": "/api/investigations",     "http": 200, "size": 307,    "note": "list demo investigation"},
+    {"path": "/api/findings/demo",      "http": 200, "size": 1053,   "note": "mailgate finding JSON"},
+    {"path": "/api/replay/demo",        "http": 200, "size": 26898,  "note": "gzipped replay bundle"},
+    {"path": "/api/live/demo",          "http": 200, "size": 26947,  "note": "live investigation SSE/NDJSON stream snapshot"},
+    {"path": "/healthz",                "http": 200, "size": 2,      "note": "ok"}
+  ],
+  "notes": "Headless Chrome on this Mac SIGABRTs inside the overnight sandbox (no stderr, no png file written). docs/img/README.md explains how to capture the four screenshot views manually before publish. The React app is served from //go:embed of internal/api/dist (built with pnpm --prefix web build); the dist/index.html on disk is the Vite index, not the fallback placeholder.",
+  "visual_check_required": true,
+  "visual_check_owner": "Mohith (PUBLISH_CHECKLIST.md item)",
+  "ts": "2026-11-30"
+}
