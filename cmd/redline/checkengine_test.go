@@ -81,10 +81,10 @@ func TestEnrichScenariosAddsHypothesisAndFixed(t *testing.T) {
 	h := types.Hypothesis{ID: "h1", PredictedVerdict: "METASTABLE", Trigger: types.Trigger{Load: 1.5, DurationS: 20, CapacityLoss: &types.CapacityLoss{N: 2, Mode: "hang"}}}
 	rc := &runCtx{
 		exportScenarios: sp, target: targetYAML{Replicas: 6}, worktree: filepath.Join(dir, "wt"),
-		finding:         &hypOutcome{Effective: h},
-		edges:           []leverEdge{{traceLever: traceLever{Name: "capacity_loss"}, Edge: 2}, {traceLever: traceLever{Name: "duration_s"}, Edge: 10}},
-		fixApplied:      true,
-		verifyRec:       verifyRecord{Accepted: true, Trials: []int{7, 8, 9}, RetraceLever: "capacity_loss", EdgeAfterLowerBound: 3},
+		finding:    &hypOutcome{Effective: h},
+		edges:      []leverEdge{{traceLever: traceLever{Name: "capacity_loss"}, Edge: 2}, {traceLever: traceLever{Name: "duration_s"}, Edge: 10}},
+		fixApplied: true,
+		verifyRec:  verifyRecord{Accepted: true, Trials: []int{7, 8, 9}, RetraceLever: "capacity_loss", EdgeAfterLowerBound: 3},
 		trials: []trialResult{
 			{N: 7, Verdict: judge.Verdict{Class: judge.Stable}},
 			{N: 8, Verdict: judge.Verdict{Class: judge.DegradedRecovered}},

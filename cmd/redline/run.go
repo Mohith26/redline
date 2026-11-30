@@ -368,7 +368,7 @@ type runCtx struct {
 	exportScenarios string
 	resumes         int
 	tokenBudget     int
-	detectOnly      bool // entry (or rl-lb data) port, rl-lb control port
+	detectOnly      bool   // entry (or rl-lb data) port, rl-lb control port
 	codeAccess      string // full | topology (--code-access)
 
 	// TRACE output.
