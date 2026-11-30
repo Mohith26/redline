@@ -1,0 +1,6 @@
+services:
+  runner:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment: {PORT: "8080", POOL_SIZE: "4"}
+    ports: ["8080:8080"]
