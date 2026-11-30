@@ -2,8 +2,8 @@
 //
 // State machine (spec Section 10):
 //
-//   INTAKE -> BUILD -> FLEET_UP -> BASELINE -> MAP -> SUSPECT -> PLAN
-//          -> TEST -> TRACE -> FIX -> VERIFY -> REPORT -> DONE
+//	INTAKE -> BUILD -> FLEET_UP -> BASELINE -> MAP -> SUSPECT -> PLAN
+//	       -> TEST -> TRACE -> FIX -> VERIFY -> REPORT -> DONE
 //
 // FAILED is a terminal error state. Each state has a deterministic step ID of
 // the form "<investigation_id>/<state>/<n>". Steps are idempotent: before doing

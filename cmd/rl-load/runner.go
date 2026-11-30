@@ -29,10 +29,10 @@ type Runner struct {
 	// atomics for the current rate (RPS) and mix (pointer swap).
 	rate atomic.Uint64 // IEEE 754 bits of float64
 
-	mixMu   sync.RWMutex
-	mix     *traffic.Mix
-	words   []string
-	users   int
+	mixMu sync.RWMutex
+	mix   *traffic.Mix
+	words []string
+	users int
 
 	client *http.Client
 
@@ -50,6 +50,17 @@ type Runner struct {
 	// Start and End times.
 	Start time.Time
 	End   time.Time
+
+	// cursorNs is the scheduled time (unix ns) of the next arrival the loop
+	// has not dispatched yet; 0 when no arrival is pending (paused or done).
+	cursorNs atomic.Int64
+
+	// MaxRate, when > 0, caps every rate change (URL mode).
+	MaxRate float64
+
+	// beforeSend, when set, runs in the arrival loop just before each
+	// dispatch. Tests use it to simulate a slow sender.
+	beforeSend func()
 }
 
 // NewRunner creates a Runner from a validated scenario.
@@ -90,13 +101,17 @@ func NewRunner(s *traffic.Scenario, log *RecordLog) (*Runner, error) {
 		}
 		return time.Duration(float64(time.Second) / rate)
 	})
-	r.Agg = NewAggregator(time.Time{}, s.SLOMs, r.Lag)
+	r.Agg = NewAggregator(time.Time{}, s.SLOMs, r.Lag.MeanInterarrivalFn)
+	r.Agg.Pending = r.pending
 	return r, nil
 }
 
 func (r *Runner) setRate(v float64) {
 	if v < 0 {
 		v = 0
+	}
+	if r.MaxRate > 0 && v > r.MaxRate {
+		v = r.MaxRate
 	}
 	r.rate.Store(math.Float64bits(v))
 }
@@ -112,6 +127,15 @@ func (r *Runner) SetRate(v float64) {
 
 // GetRate returns the current rate.
 func (r *Runner) GetRate() float64 { return r.getRate() }
+
+// pending reports the arrival loop's cursor for backlog accounting.
+func (r *Runner) pending() (time.Time, bool) {
+	ns := r.cursorNs.Load()
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
 
 // Run drives arrivals until the scenario Duration elapses or ctx cancels.
 // Blocks the caller.
@@ -130,13 +154,16 @@ func (r *Runner) Run(ctx context.Context) error {
 	// Arrival loop. Poisson: next = cur + Exp(1/rate(t)).
 	cur := r.Start
 	for {
-		if !deadline.After(cur) {
+		// Stop at the deadline in wall time too: a generator that has fallen
+		// behind must not keep sending its backlog after the run ends.
+		if !deadline.After(cur) || !deadline.After(time.Now()) {
 			break
 		}
 		// Determine rate at this instant (schedule or dynamic override).
 		rate := r.rateAt(cur.Sub(r.Start))
 		if rate <= 0 {
 			// pause: sleep a bit and continue, re-reading rate.
+			r.cursorNs.Store(0)
 			time.Sleep(50 * time.Millisecond)
 			cur = time.Now()
 			continue
@@ -150,6 +177,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		if !deadline.After(next) {
 			break
 		}
+		r.cursorNs.Store(next.UnixNano())
 
 		// Hybrid sleep: time.Sleep down to within 200us of target, then
 		// busy-wait (runtime.Gosched) the last window. macOS time.Sleep
@@ -172,6 +200,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		default:
 		}
 
+		if r.beforeSend != nil {
+			r.beforeSend()
+		}
 		seq := r.seq.Add(1)
 		route, path := r.pickRequest()
 		sched := next
@@ -182,6 +213,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 shutdown:
+	r.cursorNs.Store(0)
 	// Wait for in-flight requests to drain, bounded by one HTTP timeout.
 	done := make(chan struct{})
 	go func() { r.inFlight.Wait(); close(done) }()
@@ -263,9 +295,8 @@ func (r *Runner) routeIndex(rt traffic.Route) int {
 func (r *Runner) doRequest(ctx context.Context, seq uint32, sched time.Time, route traffic.Route, path string) {
 	defer r.inFlight.Done()
 
-	r.Agg.RecordOffered(sched)
-
 	start := time.Now()
+	r.Agg.RecordOffered(sched, start)
 	lag := start.Sub(sched)
 	if lag < 0 {
 		lag = 0

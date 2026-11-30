@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -33,6 +34,10 @@ func StartControl(ctx context.Context, addr string, r *Runner) (*http.Server, st
 			}
 			if body.Rate < 0 {
 				http.Error(w, "rate must be >= 0", http.StatusBadRequest)
+				return
+			}
+			if r.MaxRate > 0 && body.Rate > r.MaxRate {
+				http.Error(w, fmt.Sprintf("rate %.1f above the URL-mode cap of %.0f RPS", body.Rate, r.MaxRate), http.StatusBadRequest)
 				return
 			}
 			r.SetRate(body.Rate)
