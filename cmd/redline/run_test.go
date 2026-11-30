@@ -1,8 +1,6 @@
 package main
 
 import (
-	"compress/gzip"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +89,6 @@ func TestMinimalReplayBundleSchemaRoundTrip(t *testing.T) {
 		Edges: []types.Edge{{From: "edge", To: "api", Proto: "http"}},
 	}
 	b := minimalReplayBundle("inv_test", sm, 1.4)
-	var buf strings.Builder
 	// Write to a temp file via replay.Write (gzipped).
 	tmp := filepath.Join(t.TempDir(), "r.gz")
 	f, err := os.Create(tmp)
@@ -118,9 +115,6 @@ func TestMinimalReplayBundleSchemaRoundTrip(t *testing.T) {
 	if len(loaded.Frames) == 0 {
 		t.Errorf("no frames")
 	}
-	_ = buf
-	_ = gzip.NewWriter
-	_ = json.NewDecoder
 }
 
 func TestNewInvIDLowercase(t *testing.T) {
