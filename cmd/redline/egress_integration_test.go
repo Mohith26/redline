@@ -76,6 +76,7 @@ type egressCase struct {
 	NetworkInternal string            `json:"network_internal"`
 	Probes          map[string]string `json:"probes"`
 	IngressStatus   int               `json:"ingress_status"`
+	IngressErr      string            `json:"ingress_error,omitempty"`
 	Pass            bool              `json:"pass"`
 }
 
@@ -110,9 +111,13 @@ func runEgressCase(t *testing.T, bin, repo string, replicas int, egress bool) eg
 			break
 		}
 	}
+	// Keep draining the run's output so it never blocks on a full pipe.
+	go func() {
+		for sc.Scan() {
+		}
+	}()
 	defer func() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		go io.Copy(io.Discard, pr)
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if res.Investigation != "" {
@@ -152,11 +157,21 @@ func runEgressCase(t *testing.T, bin, repo string, replicas int, egress bool) eg
 		}
 		res.Probes[name+"/"+id[:12]] = strings.TrimSpace(string(out))
 	}
-	// The ingress still reaches the entry service.
-	resp, err := http.Get("http://" + addr + "/healthz")
-	if err == nil {
+	// The ingress still reaches the entry service (retry while the entry
+	// process and rl-lb's health checks warm up).
+	cl := &http.Client{Timeout: 3 * time.Second}
+	for end := time.Now().Add(45 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+		resp, err := cl.Get("http://" + addr + "/healthz")
+		if err != nil {
+			res.IngressErr = err.Error()
+			continue
+		}
 		res.IngressStatus = resp.StatusCode
 		resp.Body.Close()
+		if resp.StatusCode == 200 {
+			res.IngressErr = ""
+			break
+		}
 	}
 	ok := len(res.Probes) >= 2 && res.IngressStatus == 200
 	for _, p := range res.Probes {
