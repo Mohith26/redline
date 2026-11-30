@@ -311,6 +311,8 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	loadErr := proc.Wait()
 	close(done)
 	swWG.Wait()
+	// End of W: are all entry replicas down (Section 8.2 CRASH_LOOP input)?
+	allDown := rc.allEntryDown(ctx, fleet)
 	if loadErr != nil {
 		stopStats()
 		return tr, fmt.Errorf("rl-load: %v (%s)", loadErr, tailStr(proc.stderr.String(), 300))
@@ -330,7 +332,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		LoadMultiplier: L,
 		RecoveryTailS:  float64(ph.RecoveryTail),
 	}
-	ts := &judge.Timeseries{Ticks: ticks}
+	ts := &judge.Timeseries{Ticks: ticks, AllUpstreamsDownAtEnd: allDown}
 	v := judge.Classify(ts, p, rc.thresholds)
 
 	// 6. Hysteresis probe when not recovered at L.
@@ -1091,4 +1093,23 @@ func (rc *runCtx) appendExperiment(tr trialResult) {
 	}
 	defer f.Close()
 	_, _ = f.Write(append(b, '\n'))
+}
+
+// allEntryDown reports whether no entry replica is running (exited, dead,
+// restarting, or paused) right now. Used at the end of the recovery window.
+func (rc *runCtx) allEntryDown(ctx context.Context, fleet map[string][]*sandboxContainer) bool {
+	cs := fleet[rc.target.Entry]
+	if len(cs) == 0 {
+		return false
+	}
+	for _, c := range cs {
+		out, err := runCmdOut(ctx, "docker", []string{"inspect", "--format", "{{.State.Running}} {{.State.Paused}} {{.State.Restarting}}", c.ID}, 10*time.Second)
+		if err != nil {
+			continue // unknown counts as down
+		}
+		if strings.TrimSpace(out) == "true false false" {
+			return false
+		}
+	}
+	return true
 }

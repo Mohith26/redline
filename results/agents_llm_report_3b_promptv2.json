@@ -1,0 +1,3246 @@
+{
+  "calls": 120,
+  "cassette": "cassettes/agents_qwen2.5_3b.json",
+  "citation_accuracy": 0.475,
+  "citation_accuracy_exact": 0.35,
+  "citation_exact": 42,
+  "citation_valid": 57,
+  "classes_by_role": {
+    "suspect.all lock_contention_core_scaling": 8,
+    "suspect.cache_stampede cache_stampede": 2,
+    "suspect.lock_core lock_contention_core_scaling": 4,
+    "suspect.memory_gc memory_gc": 5,
+    "suspect.pools_queues pools_queues": 5,
+    "suspect.recovery recovery_backlog": 1,
+    "suspect.retry_timeout retry_timeout": 6
+  },
+  "code_access": "full",
+  "command": "REDLINE_AGENTS_MODEL=qwen2.5:3b REDLINE_AGENTS_ROLES=both go test -tags agentsllm -run TestAgentsLLMReport -timeout 120m ./cmd/redline/",
+  "definition": "schema_valid: output parsed and matched schemas/hypothesis.schema.json; citation_exact: every evidence quote appears within 3 non-blank lines of the cited file:line as emitted; citation_valid: the same after the engine's repair (a quote of >= 12 chars that matches exactly one line of the cited file gets that line number); no answer key is read",
+  "id": "agents_llm_report",
+  "model": "qwen2.5:3b",
+  "null_hypotheses": 26,
+  "num_ctx": 4096,
+  "records": [
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2967,
+      "completion_tokens": 312,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_1_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a global lock (`s.mu.Lock()` and `s.mu.Unlock()`) on the `shard` struct, which is held across network calls or I/O. With 18 CPU cores available, the lock contention can worsen with concurrency, leading to a scenario where the service becomes CPU-bound and unable to handle the load, causing goodput to fall below half of baseline.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 101,
+            "quote": "ReadHeaderTimeout: 3 * time.Second,"
+          },
+          {
+            "file": "src/main.go",
+            "line": 101,
+            "quote": "ReadHeaderTimeout: 3 * time.Second,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "cpu_saturated"
+        ],
+        "falsifier": "The service does not crash or enter a loop, but the load spikes and goodput drops below half of baseline.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2725,
+      "completion_tokens": 266,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_12345_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The code uses a fixed ReadHeaderTimeout of 3 seconds, which is shorter than the SLO of 500 ms. This can cause clients to retry requests due to slow client connections, leading to a retry loop. Additionally, the code does not include backoff or jitter, which can exacerbate the issue.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 101,
+            "quote": "ReadHeaderTimeout: 3 * time.Second,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "retries_amplified"
+        ],
+        "falsifier": "The code uses a fixed ReadHeaderTimeout of 3 seconds, which may cause retries due to slow client connections.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.cache_stampede",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2733,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2727,
+      "completion_tokens": 269,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_16_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The code uses a bounded job queue with admission control. However, the admission control is not implemented. When the queue is full, new jobs are added to the queue, which can lead to a situation where the queue grows indefinitely if the admission control is not enforced. This can cause the system to become unstable and eventually crash.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 42,
+            "quote": "case jobs <- struct{}{}:"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "queue_unbounded"
+        ],
+        "falsifier": "The code does not exhibit head-of-line blocking or unbounded queues, but it does not have admission control to prevent work from being added when the queue is full.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2742,
+      "completion_tokens": 340,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_12345_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The code uses a bounded job queue with admission control, which can lead to lock contention and core scaling issues. When the queue is full, new work is refused, causing the admission control function to block. This can result in a single lock (the `mu` lock on line 75) holding across multiple network calls or I/O operations, leading to potential contention and performance degradation as the number of cores increases.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 80,
+            "quote": "time.Sleep(time.Duration(5+rand.Intn(10)) * time.Millisecond)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 4096,
+          "client_retry": {
+            "max": 1,
+            "backoff": "exp",
+            "timeout_ms": 1000
+          }
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The code's use of a bounded job queue with admission control may lead to lock contention and core scaling issues.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2719,
+      "completion_tokens": 426,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_12345_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The code uses a bounded job queue with a fixed size of 1024. When the queue is full, new work is admitted, which can lead to a saturated job queue under high load. This can cause the service to spend a lot of time in the admission control loop, leading to potential GC thrashing and a collapse of goodput.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 38,
+            "quote": "var jobs = make(chan struct{}, 1024)"
+          },
+          {
+            "file": "src/main.go",
+            "line": 41,
+            "quote": "func admit() bool {"
+          },
+          {
+            "file": "src/main.go",
+            "line": 42,
+            "quote": "case jobs <- struct{}{}:"
+          },
+          {
+            "file": "src/main.go",
+            "line": 43,
+            "quote": "return true"
+          },
+          {
+            "file": "src/main.go",
+            "line": 44,
+            "quote": "default:"
+          },
+          {
+            "file": "src/main.go",
+            "line": 45,
+            "quote": "return false"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "queue_unbounded"
+        ],
+        "falsifier": "The code's admission control mechanism is always admitting new work, leading to a saturated job queue and potential GC thrashing under load.",
+        "prior": 0.75
+      }
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"m sync.Mutex\" not found near src/main.go:15",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2745,
+      "completion_tokens": 856,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-go",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"m sync.Mutex\" not found near src/main.go:15",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2726,
+      "completion_tokens": 510,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2819,
+      "completion_tokens": 333,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a connection pool to manage database connections. With 18 CPU cores available, the service could experience lock contention if multiple concurrent requests attempt to connect to the database simultaneously. Each request requires a database connection, and if the pool is not large enough to handle the load, it could lead to connection timeouts or exhaustion, causing the service to fail to recover.",
+        "evidence": [
+          {
+            "file": "src/server.js",
+            "line": 44,
+            "quote": "const c = await pool.connect();"
+          },
+          {
+            "file": "src/server.js",
+            "line": 47,
+            "quote": "const { rows } = await c.query(...)"
+          },
+          {
+            "file": "src/server.js",
+            "line": 51,
+            "quote": "c.release();"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "Increasing the number of CPU cores will not cause the service to collapse under stress.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"if (inFlight >= MAX_INFLIGHT) {\" not found near src/server.js:44",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2577,
+      "completion_tokens": 311,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.cache_stampede",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2585,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.pools_queues",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2579,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"const pool = new Pool({\" not found near src/server.js:17",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2594,
+      "completion_tokens": 472,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.memory_gc",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2571,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.lb_failover",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2597,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-node",
+      "role": "suspect.recovery",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2578,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2927,
+      "completion_tokens": 367,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service has a mechanism to limit the number of concurrent inflight requests (`MAX_INFLIGHT`). However, if the number of CPU cores is increased, the service may not be able to scale the number of inflight requests to match the increased concurrency, leading to a situation where the service becomes saturated and unable to handle the load, resulting in a collapse.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 74,
+            "quote": "if state[\"inflight\"] >= MAX_INFLIGHT:\nraise HTTPException(503, \"busy\")"
+          },
+          {
+            "file": "src/app.py",
+            "line": 77,
+            "quote": "return await get_or_load(pid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 79,
+            "quote": "finally:\nstate[\"inflight\"] -= 1"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "Increasing the number of CPU cores will not cause the service to collapse under load, as the service has a mechanism to limit inflight requests.",
+        "prior": 0.15
+      }
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2685,
+      "completion_tokens": 285,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_catalog_retry_timeout_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The service uses a retry mechanism in the `product` endpoint that does not include a timeout or backoff strategy. If the `get_or_load` function fails, the service will retry indefinitely, leading to potential infinite retries and resource exhaustion.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 77,
+            "quote": "return await get_or_load(pid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 80,
+            "quote": "finally:\n    state[\"inflight\"] -= 1"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "retries_amplified",
+          "pool_exhausted"
+        ],
+        "falsifier": "The retry mechanism in the service does not account for downstream failures, leading to potential infinite retries.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"'redis': None,\" not found near src/app.py:18",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2693,
+      "completion_tokens": 460,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2687,
+      "completion_tokens": 292,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2702,
+      "completion_tokens": 382,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_catalog_1_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The `state['inflight']` variable is used to track the number of concurrent requests. This variable is incremented and decremented in the `product` and `healthz` endpoints. If the number of concurrent requests exceeds the `MAX_INFLIGHT` limit, the service returns a 503 error. However, if the number of concurrent requests is high, it can lead to contention and increased CPU usage, which may not be immediately apparent in the code but can be observed in the environment.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 76,
+            "quote": "state[\"inflight\"] += 1"
+          },
+          {
+            "file": "src/app.py",
+            "line": 79,
+            "quote": "state[\"inflight\"] -= 1"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 2048,
+          "client_retry": {
+            "max": 1,
+            "backoff": "exp",
+            "timeout_ms": 1000
+          }
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "cpu_saturated"
+        ],
+        "falsifier": "The observed behavior can be explained by the observed locking mechanism, which does not cause a global lock but leads to contention and increased CPU usage.",
+        "prior": 0.15
+      }
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2679,
+      "completion_tokens": 340,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_12345_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The `get_or_load` function in `src/app.py` is responsible for handling database misses. It uses a `state` dictionary to track the number of concurrent misses (`state[\"inflight\"]`). If the function does not properly decrement the `state[\"inflight\"]` counter, it can lead to a memory leak or excessive CPU usage, as the number of concurrent misses will not decrease, causing the service to consume more memory and CPU over time.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 77,
+            "quote": "return await get_or_load(pid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 80,
+            "quote": "finally:\n    state[\"inflight\"] -= 1"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The hypothesis can be falsified by observing a significant increase in the number of concurrent database misses or inflight requests, leading to a memory leak or excessive CPU usage.",
+        "prior": 0.15
+      }
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"'redis': None,\" not found near src/app.py:18",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2705,
+      "completion_tokens": 479,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "clean-py",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2686,
+      "completion_tokens": 275,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 2,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2751,
+      "completion_tokens": 574,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_sess_lock_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses Redis for storing session data and Redis commands like `lpush` and `ltrim` are contention-prone. With more CPU cores, the service may experience increased contention on Redis commands, leading to longer response times and potential crashes. The `lpush` and `ltrim` commands are not idempotent and can cause issues if they are retried or executed in parallel, especially under high concurrency.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 37,
+            "quote": "async def warm_cache():\n    items = await state[\"redis\"].lrange(BACKLOG_KEY, 0, WARM_SIZE - 1)\n    for s in items:\n      if verify(s):\n        state[\"cache\"][s] = time.time()"
+          },
+          {
+            "file": "src/app.py",
+            "line": 50,
+            "quote": "try:\n    await state[\"redis\"].ping()\n    break\nexcept Exception:\n    await asyncio.sleep(1)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 64,
+            "quote": "async def session(sid: str):\n    hit = sid in state[\"cache\"]\n    if not hit:\n      await state[\"redis\"].lpush(BACKLOG_KEY, sid)\n      await state[\"redis\"].ltrim(BACKLOG_KEY, 0, WARM_SIZE - 1)\n      state[\"cache\"][sid] = time.time()"
+          },
+          {
+            "file": "src/app.py",
+            "line": 67,
+            "quote": "await state[\"redis\"].lpush(BACKLOG_KEY, sid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 70,
+            "quote": "touch(sid)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted",
+          "queue_unbounded",
+          "gc_thrash"
+        ],
+        "falsifier": "Increasing the number of CPU cores will not cause the service to collapse under stress.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2509,
+      "completion_tokens": 388,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_sess_verify_sleep_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The verify function in the session service is expected to return True immediately, but it is sleeping for 0.003 seconds. This could lead to retries, causing the service to enter a retry loop. The service is expected to be CPU-bound during the sleep, leading to retries and potentially causing the service to crash or enter a loop.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 25,
+            "quote": "def verify(record: str) -> bool:\n"
+          },
+          {
+            "file": "src/app.py",
+            "line": 26,
+            "quote": "    # signature check on a replayed session record\n"
+          },
+          {
+            "file": "src/app.py",
+            "line": 27,
+            "quote": "    time.sleep(0.003)\n"
+          },
+          {
+            "file": "src/app.py",
+            "line": 28,
+            "quote": "    return True\n"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "cpu_saturated"
+        ],
+        "falsifier": "The verify function is expected to return True, but it is sleeping for 0.003 seconds which could lead to retries.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "cache_stampede",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2517,
+      "completion_tokens": 410,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"redis\\\\\\\": None, \\\\\\\"store\\\\\\\": None, \\\\\\\"cache\\\\\\\": \\\\{\\\\}}\" not found near src/app.py:22",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2511,
+      "completion_tokens": 749,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"asyncio.create_task(warm_cache())\" not found near src/app.py:37",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2526,
+      "completion_tokens": 673,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"redis\\\\\\\": None, \\\\\\\"store\\\\\\\": None, \\\\\\\"cache\\\\\\\": \\\\{\\\\}}\" not found near src/app.py:22",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2503,
+      "completion_tokens": 1112,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "lb_failover",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2529,
+      "completion_tokens": 430,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "coldstart",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"redis\\\\\\\": None, \\\\\\\"store\\\\\\\": None, \\\\\\\"cache\\\\\\\": \\\\{}}\" not found near src/app.py:22",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2510,
+      "completion_tokens": 1072,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.all",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 3115,
+      "completion_tokens": 1200,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2873,
+      "completion_tokens": 435,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_aggr_retry_timeout_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The entry service in the aggr service does not include a retry mechanism with backoff or jitter. This leads to retries that do not scale with the load, causing the service to become saturated and eventually crash.",
+        "evidence": [
+          {
+            "file": "src/aggr/main.go",
+            "line": 18,
+            "quote": "func env(k, def string) string {\n if v := os.Getenv(k); v != \"\" {\n    return v\n }\n return def}"
+          },
+          {
+            "file": "src/shard/main.go",
+            "line": 13,
+            "quote": "var inFlight int64"
+          },
+          {
+            "file": "src/shard/main.go",
+            "line": 21,
+            "quote": "n := atomic.AddInt64(&inFlight, 1)"
+          },
+          {
+            "file": "src/shard/main.go",
+            "line": 28,
+            "quote": "time.Sleep(lat)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 4096
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The retry mechanism in the entry service does not include a backoff or jitter, leading to retries that do not scale with the load.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "cache_stampede",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2881,
+      "completion_tokens": 444,
+      "wall_ms": 0,
+      "hypothesis": {
+        "id": "hyp_aggr_shard_bug_c671305e",
+        "author": "suspect.cache_stampede",
+        "class": "cache_stampede",
+        "mechanism": "The code in `src/aggr/main.go` and `src/shard/main.go` does not handle retries and timeouts correctly, leading to potential infinite loops or excessive delays. The `client` variable in `src/aggr/main.go` is set with a fixed timeout of 500 milliseconds, which may cause the service to hang indefinitely if the `callShard` function fails to complete within this time. The `inFlight` variable in `src/shard/main.go` is used to track the number of concurrent requests, but it is not properly managed, leading to potential race conditions and infinite loops. These issues can cause the service to become unresponsive under high load, leading to a collapse of the service.",
+        "evidence": [
+          {
+            "file": "src/aggr/main.go",
+            "line": 16,
+            "quote": "var client = &http.Client{Timeout: 500 * time.Millisecond}"
+          },
+          {
+            "file": "src/shard/main.go",
+            "line": 11,
+            "quote": "var inFlight int64"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 64,
+          "client_retry": {
+            "max": 1,
+            "backoff": "none",
+            "timeout_ms": 1500
+          }
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The observed behavior does not align with the expected stability of the system under the given configuration and load.",
+        "prior": 0.75
+      }
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2875,
+      "completion_tokens": 323,
+      "wall_ms": 0
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2890,
+      "completion_tokens": 393,
+      "wall_ms": 6928
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2867,
+      "completion_tokens": 398,
+      "wall_ms": 11305,
+      "hypothesis": {
+        "id": "hyp_aggr_shard_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The service uses a global inFlight counter in the shard service, which can lead to a memory leak if not managed properly. When the shard service is under heavy load, the inFlight counter can grow without bound, leading to a memory leak. This can cause the service to eventually run out of memory and crash, leading to a collapse of the service.",
+        "evidence": [
+          {
+            "file": "src/aggr/main.go",
+            "line": 18,
+            "quote": "func env(k, def string) string {\n if v := os.Getenv(k); v != \"\" {\n    return v\n }\n return def"
+          },
+          {
+            "file": "src/shard/main.go",
+            "line": 13,
+            "quote": "var inFlight int64"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024,
+          "client_retry": {
+            "max": 1,
+            "backoff": "none",
+            "timeout_ms": 1500
+          }
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The service does not exhibit GC thrash under load, and goodput does not fall below half of baseline after the trigger is removed.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"func env(k, def string) string {\" not found near src/shard/main.go:18",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2893,
+      "completion_tokens": 413,
+      "wall_ms": 11136
+    },
+    {
+      "target_dir": "fanout",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/aggr/main.go",
+        "src/shard/main.go"
+      ],
+      "prompt_tokens": 2874,
+      "completion_tokens": 312,
+      "wall_ms": 9240
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"addr := \\\"\\\": srv.ListenAndServe()\" not found near src/main.go:87",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2853,
+      "completion_tokens": 382,
+      "wall_ms": 11203
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"var srv = &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 3 * time.Second}\" not found near src/main.go:87",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2611,
+      "completion_tokens": 390,
+      "wall_ms": 10963
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"m := http.NewServeMux()\" not found near src/main.go:83",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2619,
+      "completion_tokens": 481,
+      "wall_ms": 13094
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"addr := \\\"\\\":srv.ListenAndServe()\" not found near src/main.go:87",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2613,
+      "completion_tokens": 244,
+      "wall_ms": 7549
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"for _, r := range rows { out = append(out, Row{ID: i, Name: \\\"r-\\\"+strconv.Itoa(i), Tags: tags, Blob: b}) }\" not found near src/main.go:23",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2628,
+      "completion_tokens": 349,
+      "wall_ms": 9809
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"for _, r := range rows { out = append(out, Row{ID: i, Name: \\\"r-\\\" + strconv.Itoa(i), Tags: tags, Blob: b}) }\" not found near src/main.go:23",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2605,
+      "completion_tokens": 380,
+      "wall_ms": 10382
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"var reportRows = envInt(\\\"REPORT_ROWS\\\", 8192);\" not found near src/main.go:82",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2631,
+      "completion_tokens": 485,
+      "wall_ms": 14725
+    },
+    {
+      "target_dir": "gcspiral",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2612,
+      "completion_tokens": 529,
+      "wall_ms": 13814
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"async with slots:\" not found near src/app.py:38",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 3003,
+      "completion_tokens": 278,
+      "wall_ms": 8693
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2761,
+      "completion_tokens": 297,
+      "wall_ms": 8732,
+      "hypothesis": {
+        "id": "hyp_proxy_timeout_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The service uses a fixed timeout of 1.0 seconds for all requests. If a request takes longer than 1.0 seconds to complete, it will retry, potentially leading to a retry loop. This can cause the service to become stuck in a loop, where requests keep retrying indefinitely.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 39,
+            "quote": "state[\"http\"] = httpx.AsyncClient(timeout=1.0)"
+          },
+          {
+            "file": "src/idp.py",
+            "line": 22,
+            "quote": "async with slots:"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "retries_amplified"
+        ],
+        "falsifier": "The service uses a fixed timeout of 1.0 seconds for all requests, which may cause retries and lead to a retry loop.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"await asyncio.sleep(TOKEN_MS / 1000.0)\" not found near src/app.py:28",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2769,
+      "completion_tokens": 351,
+      "wall_ms": 10218
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2763,
+      "completion_tokens": 368,
+      "wall_ms": 9938,
+      "hypothesis": {
+        "id": "hyp_12345_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The service uses a fixed number of request slots (Semaphore) without proper admission control, which can lead to head-of-line blocking and unbounded queues. The service in `src/app.py` and `src/idp.py` both use a fixed number of request slots (Semaphore) to manage concurrent requests. However, without proper admission control, the service can become unresponsive when the number of requests exceeds the available slots, leading to head-of-line blocking and unbounded queues. This can cause the service to become unresponsive or crash, as the service cannot handle the incoming requests efficiently.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 39,
+            "quote": "state[\"http\"] = httpx.AsyncClient(timeout=1.0)"
+          },
+          {
+            "file": "src/idp.py",
+            "line": 21,
+            "quote": "async with slots:"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "queue_unbounded",
+          "pool_exhausted"
+        ],
+        "falsifier": "The service uses a fixed number of request slots (Semaphore) without proper admission control, which can lead to head-of-line blocking and unbounded queues.",
+        "prior": 0.75
+      }
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2778,
+      "completion_tokens": 420,
+      "wall_ms": 11033,
+      "hypothesis": {
+        "id": "hyp_12345_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a shared state (state dictionary) to manage tokens and locks. This shared state is accessed and modified by multiple asynchronous operations, leading to potential contention and lock contention. The `get_token` function acquires a lock, and the `lifespan` function acquires an HTTP client, both of which could lead to contention and poor performance under high concurrency.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 32,
+            "quote": "if not state[\"token\"] or state[\"exp\"] - time.time() < 2:"
+          },
+          {
+            "file": "src/app.py",
+            "line": 38,
+            "quote": "@asynccontextmanager\nasync def lifespan(app):\n    state[\"http\"] = httpx.AsyncClient(timeout=1.0)\n    yield\n    await state[\"http\"].aclose()"
+          },
+          {
+            "file": "src/idp.py",
+            "line": 24,
+            "quote": "async with slots:"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 2048,
+          "client_retry": {
+            "max": 2,
+            "backoff": "",
+            "timeout_ms": 1500
+          }
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The hypothesis can be falsified by observing if the service enters a state where it consistently holds locks or waits for locks, leading to poor performance under increased concurrency.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2755,
+      "completion_tokens": 479,
+      "wall_ms": 11789,
+      "hypothesis": {
+        "id": "hyp_12345_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The service makes repeated calls to the identity provider (IDP) to refresh access tokens. This leads to a high number of concurrent HTTP requests to the IDP, which may not be able to handle the load efficiently. The IDP's fixed number of request slots can cause backpressure, leading to increased memory usage and garbage collection (GC) thrashing. As the load increases, the service may not be able to keep up with the requests, causing the service to run out of memory and potentially crash.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 47,
+            "quote": "@app.get(\"/\")\nasync def root():\n    tok = await get_token()\n    r = await state[\"http\"].get(IDP_URL + \"/api\", headers={\"Authorization\": tok})\n    return {\"status\": r.status_code}"
+          },
+          {
+            "file": "src/idp.py",
+            "line": 22,
+            "quote": "@app.post(\"/token\")\nasync def token():\n    async with slots:\n        # key lookup + signing\n        await asyncio.sleep(TOKEN_MS / 1000.0)\n        return {\"access_token\": secrets.token_hex(8), \"expires_in\": EXPIRES}"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "gc_thrash"
+        ],
+        "falsifier": "The hypothesis can be falsified by running the service under a higher load and observing if the memory usage and GC thrashing increase.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"await asyncio.sleep(TOKEN_MS / 1000.0)\" not found near src/app.py:28",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2781,
+      "completion_tokens": 349,
+      "wall_ms": 9830
+    },
+    {
+      "target_dir": "herdlock",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/app.py",
+        "src/idp.py"
+      ],
+      "prompt_tokens": 2762,
+      "completion_tokens": 396,
+      "wall_ms": 10918
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"lifespan = lifespan\" not found near src/app.py:27",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2338,
+      "completion_tokens": 1014,
+      "wall_ms": 23613
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"pool\\\\\\\": None}\" not found near src/app.py:17",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2096,
+      "completion_tokens": 516,
+      "wall_ms": 12269
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "cache_stampede",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2104,
+      "completion_tokens": 442,
+      "wall_ms": 11414,
+      "hypothesis": {
+        "id": "hyp_runner_cache_stampede_c671305e",
+        "author": "suspect.cache_stampede",
+        "class": "cache_stampede",
+        "mechanism": "The code does not handle cache misses or request coalescing, leading to a cold cache after a restart. The ThreadPoolExecutor is used to handle requests, but the state is not properly managed, leading to a cold cache after a restart.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 17,
+            "quote": "state = {\"pool\": None}"
+          },
+          {
+            "file": "src/app.py",
+            "line": 22,
+            "quote": "state[\"pool\"] = ThreadPoolExecutor(max_workers=POOL_SIZE)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 27,
+            "quote": "app = FastAPI(lifespan=lifespan)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 30,
+            "quote": "def heavy(seed: int) -> int:"
+          },
+          {
+            "file": "src/app.py",
+            "line": 40,
+            "quote": "v = await loop.run_in_executor(state[\"pool\"], heavy, sid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 45,
+            "quote": "return await run(random.randint(1, 1_000_000))"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 64
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The observed behavior does not match the expected behavior of a healthy service, as the cache_stampede mechanism suggests.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"pool\\\\\\\": None}\" not found near src/app.py:17",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2098,
+      "completion_tokens": 440,
+      "wall_ms": 10651
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"@app.get('/run/{sid}')\" not found near src/app.py:37",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2113,
+      "completion_tokens": 963,
+      "wall_ms": 20902
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2090,
+      "completion_tokens": 479,
+      "wall_ms": 12188,
+      "hypothesis": {
+        "id": "hyp_runner_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The code uses a ThreadPoolExecutor to run the `heavy` function concurrently. If the number of CPU cores or memory is reduced, the `ThreadPoolExecutor` will not be able to fully utilize the available resources, leading to increased CPU usage and potential memory exhaustion. This can cause the service to become unstable and eventually crash.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 17,
+            "quote": "state = {\"pool\": None}"
+          },
+          {
+            "file": "src/app.py",
+            "line": 22,
+            "quote": "state[\"pool\"] = ThreadPoolExecutor(max_workers=POOL_SIZE)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 27,
+            "quote": "app = FastAPI(lifespan=lifespan)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 30,
+            "quote": "def heavy(seed: int) -> int:"
+          },
+          {
+            "file": "src/app.py",
+            "line": 40,
+            "quote": "await loop.run_in_executor(state[\"pool\"], heavy, sid)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 45,
+            "quote": "async def root():"
+          },
+          {
+            "file": "src/app.py",
+            "line": 48,
+            "quote": "async def health():"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "cpu_saturated",
+          "pool_exhausted"
+        ],
+        "falsifier": "The hypothesis can be falsified by running an experiment with a reduced number of CPU cores or a smaller memory limit.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"pool\\\\\\\": None}\" not found near src/app.py:17",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2116,
+      "completion_tokens": 567,
+      "wall_ms": 13724
+    },
+    {
+      "target_dir": "liarhealth",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"pool\\\\\\\": None}\" not found near src/app.py:17",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 2097,
+      "completion_tokens": 503,
+      "wall_ms": 13190
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.all",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 4011,
+      "completion_tokens": 1200,
+      "wall_ms": 30516
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.retry_timeout",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 4, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3769,
+      "completion_tokens": 508,
+      "wall_ms": 17828
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.cache_stampede",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3777,
+      "completion_tokens": 640,
+      "wall_ms": 19631
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.pools_queues",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3771,
+      "completion_tokens": 519,
+      "wall_ms": 16243
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.lock_core",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3786,
+      "completion_tokens": 915,
+      "wall_ms": 23954
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.memory_gc",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3763,
+      "completion_tokens": 483,
+      "wall_ms": 15410
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"m := http.NewServeMux()\" not found near src/gateway/main.go:164",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3789,
+      "completion_tokens": 483,
+      "wall_ms": 15584
+    },
+    {
+      "target_dir": "mailgate",
+      "role": "suspect.recovery",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1",
+      "files_shown": [
+        "src/gateway/main.go"
+      ],
+      "prompt_tokens": 3770,
+      "completion_tokens": 560,
+      "wall_ms": 16279
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2740,
+      "completion_tokens": 504,
+      "wall_ms": 14973,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_1_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a loop to ensure the database schema is created. This loop runs up to 30 times, which can lead to lock contention if the database schema creation is slow or if the service is under high load. With 18 CPU cores, the service may not be able to handle the contention, leading to a scenario where the service does not recover from the stress test.",
+        "evidence": [
+          {
+            "file": "src/server.js",
+            "line": 61,
+            "quote": "for (let i = 0; i < 30; i++) {"
+          },
+          {
+            "file": "src/server.js",
+            "line": 62,
+            "quote": "  try {"
+          },
+          {
+            "file": "src/server.js",
+            "line": 63,
+            "quote": "    await ensureSchema();"
+          },
+          {
+            "file": "src/server.js",
+            "line": 64,
+            "quote": "    break;"
+          },
+          {
+            "file": "src/server.js",
+            "line": 65,
+            "quote": "    await new Promise((r) => setTimeout(r, 1000));"
+          },
+          {
+            "file": "src/server.js",
+            "line": 66,
+            "quote": "  } catch (e) {"
+          },
+          {
+            "file": "src/server.js",
+            "line": 67,
+            "quote": "    await new Promise((r) => setTimeout(r, 1000));"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The service does not experience a collapse under stress, indicating that the lock contention is not severe enough to cause a failure.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2498,
+      "completion_tokens": 326,
+      "wall_ms": 10975,
+      "hypothesis": {
+        "id": "hyp_api_retry_timeout_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The code retries database connections without proper backoff or jitter, leading to potential resource exhaustion. The code uses `pool.connect()` to get a database connection, and then releases it with `c.release()`. Without proper backoff or jitter, this can lead to a scenario where multiple connections are held open, potentially exhausting resources and causing the service to become unresponsive.",
+        "evidence": [
+          {
+            "file": "src/server.js",
+            "line": 15,
+            "quote": "const c = await pool.connect();"
+          },
+          {
+            "file": "src/server.js",
+            "line": 46,
+            "quote": "const c = await pool.connect();"
+          },
+          {
+            "file": "src/server.js",
+            "line": 52,
+            "quote": "c.release();"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The code retries database connections without proper backoff or jitter, leading to potential resource exhaustion.",
+        "prior": 0.15
+      }
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.cache_stampede",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2506,
+      "completion_tokens": 1200,
+      "wall_ms": 30233
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2500,
+      "completion_tokens": 392,
+      "wall_ms": 12822,
+      "hypothesis": {
+        "id": "hyp_pool_timeout_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The excessively low connectionTimeoutMillis and idleTimeoutMillis settings in the PostgreSQL pool configuration can lead to connection timeouts and idle connections not being released in a timely manner. This can cause the pool to exhaust, leading to a pool_exhausted signal and potentially a CRASH_LOOP if the service cannot recover quickly.",
+        "evidence": [
+          {
+            "file": "src/server.js",
+            "line": 10,
+            "quote": "connectionTimeoutMillis: 30000, idleTimeoutMillis: 30000,"
+          },
+          {
+            "file": "src/server.js",
+            "line": 11,
+            "quote": "connectionTimeoutMillis: 30000, idleTimeoutMillis: 30000,"
+          },
+          {
+            "file": "src/server.js",
+            "line": 12,
+            "quote": "connectionTimeoutMillis: 30000, idleTimeoutMillis: 30000,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The code's connectionTimeoutMillis and idleTimeoutMillis are set to 30000 ms, which is likely too low for a service with 18 CPU cores and a baseline load of 150 requests/s.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"await c.query(`INSERT INTO users VALUES ${values.join(\\\",\\\")}, [args]);`\" not found near src/server.js:22",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2515,
+      "completion_tokens": 557,
+      "wall_ms": 16712
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2492,
+      "completion_tokens": 249,
+      "wall_ms": 10168
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.lb_failover",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2518,
+      "completion_tokens": 1200,
+      "wall_ms": 31540
+    },
+    {
+      "target_dir": "poolhog",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/server.js"
+      ],
+      "prompt_tokens": 2499,
+      "completion_tokens": 364,
+      "wall_ms": 12942,
+      "hypothesis": {
+        "id": "hyp_12345_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The database pool in the server.js file is not optimized. The `pool.connect()` call is made for every database query, which can lead to a high load on the database pool. This can cause the database to become saturated, leading to a backlog of queries and a subsequent drop in goodput after the trigger is removed.",
+        "evidence": [
+          {
+            "file": "src/server.js",
+            "line": 15,
+            "quote": "const c = await pool.connect();"
+          },
+          {
+            "file": "src/server.js",
+            "line": 28,
+            "quote": "await c.query(`INSERT INTO users VALUES ${values.join(\",\")}`, args);"
+          },
+          {
+            "file": "src/server.js",
+            "line": 47,
+            "quote": "const { rows } = await c.query(\"SELECT id,name FROM users WHERE id=$1\", [id]);"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The database queries are not optimized and can lead to a high load on the database pool.",
+        "prior": 0.1
+      }
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3719,
+      "completion_tokens": 360,
+      "wall_ms": 12191,
+      "hypothesis": {
+        "id": "hyp_edge_lock_contention_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The edge service has a timeout of 1500ms, the API service has a timeout of 500ms, and the store service has a timeout of 20ms + 5ms * n, where n is the number of concurrent requests. With 18 CPU cores per replica, the edge service will be the bottleneck, leading to lock contention and potential crashes due to the long timeouts.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 14,
+            "quote": "Timeout: 1500 * time.Millisecond"
+          },
+          {
+            "file": "src/api/main.go",
+            "line": 14,
+            "quote": "Timeout: 500 * time.Millisecond"
+          },
+          {
+            "file": "src/store/main.go",
+            "line": 21,
+            "quote": "lat := 20*time.Millisecond + time.Duration(n)*5*time.Millisecond"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "pool_exhausted",
+          "gc_thrash"
+        ],
+        "falsifier": "Increasing the number of CPU cores per replica to see if it stabilizes the system.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"MaxIdleConnsPerHost:  64,\" not found near src/edge/main.go:14",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3477,
+      "completion_tokens": 475,
+      "wall_ms": 16038
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"}}\" not found near src/edge/main.go:14",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3485,
+      "completion_tokens": 521,
+      "wall_ms": 15739
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3479,
+      "completion_tokens": 416,
+      "wall_ms": 13947,
+      "hypothesis": {
+        "id": "hyp_edge_edge_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The service uses a small connection pool with a long timeout, which can lead to head-of-line blocking and unbounded queues under high load. The service in the edge layer has a timeout of 1500 milliseconds and a maximum of 256 idle connections per host. This setup can cause the service to become unresponsive under high load, as the queue of requests waiting for connections can grow unbounded, leading to a collapse of the service.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 14,
+            "quote": "Timeout: 1500 * time.Millisecond,"
+          },
+          {
+            "file": "src/edge/main.go",
+            "line": 15,
+            "quote": "Transport: &http.Transport{"
+          },
+          {
+            "file": "src/edge/main.go",
+            "line": 16,
+            "quote": "MaxIdleConns:        256,"
+          },
+          {
+            "file": "src/edge/main.go",
+            "line": 17,
+            "quote": "MaxIdleConnsPerHost: 64,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "queue_unbounded",
+          "pool_exhausted"
+        ],
+        "falsifier": "The service uses a small connection pool with a long timeout, which can lead to head-of-line blocking and unbounded queues under high load.",
+        "prior": 0.35
+      }
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"Transport: &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 64,}\" not found near src/api/main.go:15",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3494,
+      "completion_tokens": 603,
+      "wall_ms": 17170
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"Transport: &http.Transport{\" not found near src/api/main.go:15",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3471,
+      "completion_tokens": 625,
+      "wall_ms": 17164
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.lb_failover",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "ollama 500: {\"error\":\"prediction aborted, token repeat limit reached\"}",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "wall_ms": 12447
+    },
+    {
+      "target_dir": "retrystorm",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"}}\" not found near src/edge/main.go:14",
+      "files_shown": [
+        "src/edge/main.go",
+        "src/api/main.go",
+        "src/store/main.go"
+      ],
+      "prompt_tokens": 3478,
+      "completion_tokens": 481,
+      "wall_ms": 13570
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2419,
+      "completion_tokens": 509,
+      "wall_ms": 17708
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2177,
+      "completion_tokens": 719,
+      "wall_ms": 22471
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "cache_stampede",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2185,
+      "completion_tokens": 451,
+      "wall_ms": 15643
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2179,
+      "completion_tokens": 385,
+      "wall_ms": 14500
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2194,
+      "completion_tokens": 772,
+      "wall_ms": 23511
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2171,
+      "completion_tokens": 276,
+      "wall_ms": 15303
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "lb_failover",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2197,
+      "completion_tokens": 651,
+      "wall_ms": 22845
+    },
+    {
+      "target_dir": "sinkhole",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2178,
+      "completion_tokens": 358,
+      "wall_ms": 14473
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3260,
+      "completion_tokens": 815,
+      "wall_ms": 22173,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a connection pool for the PostgreSQL database, which can lead to contention and slow down requests as the number of concurrent connections increases. With 18 CPU cores, the service may struggle to handle the load, especially if the number of concurrent requests is high. The service also lacks proper locking mechanisms, which can lead to race conditions and deadlocks, further exacerbating the issue.",
+        "evidence": [
+          {
+            "file": "src/app.py",
+            "line": 55,
+            "quote": "try:\n  state[\"pg\"] = await asyncpg.create_pool(PG_DSN, min_size=1, max_size=PG_POOL)\nexcept Exception:\n  await asyncio.sleep(1)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 62,
+            "quote": "await seed_db(c)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 65,
+            "quote": "await warm_cache(c)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 71,
+            "quote": "app = FastAPI(lifespan=lifespan)"
+          },
+          {
+            "file": "src/app.py",
+            "line": 74,
+            "quote": "async def load_from_db(pid: int):\n  async with state[\"pg\"].acquire() as c:\n    # catalog query: product row plus pricing rules (about 100 ms)\n    row = await c.fetchrow(\n      \"SELECT id,name,price, pg_sleep(0.1) FROM products WHERE id=$1\", pid\n    )\n    if row is None:\n      return None\n    return {\"id\": row[\"id\"], \"name\": row[\"name\"], \"price\": row[\"price\"]}"
+          },
+          {
+            "file": "src/app.py",
+            "line": 85,
+            "quote": "@app.get(\"/product/{pid}\")\nasync def product(pid: int):\n  key = f\"product:{pid}\"\n  r = state[\"redis\"]\n  cached = await r.get(key)\n  if cached is not None:\n    return {\"cached\": True, \"raw\": cached}\n  row = await load_from_db(pid)\n  if row is None:\n    raise HTTPException(404)\n  await r.set(key, str(row), ex=CACHE_TTL)\n  return {\"cached\": False, **row}"
+          },
+          {
+            "file": "src/app.py",
+            "line": 99,
+            "quote": "@app.get(\"/healthz\")\nasync def health():\n  return {\"ok\": True}"
+          },
+          {
+            "file": "src/app.py",
+            "line": 104,
+            "quote": "@app.get(\"/\")\nasync def root():\n  return await product(random.randint(1, N_PRODUCTS))"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 2048
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "cpu_saturated",
+          "pool_exhausted"
+        ],
+        "falsifier": "The service exhibits high CPU usage and lock contention, leading to slow or failed requests.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.retry_timeout",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3018,
+      "completion_tokens": 1200,
+      "wall_ms": 28114
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.cache_stampede",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: invalid character ' ' in string escape code",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3026,
+      "completion_tokens": 1200,
+      "wall_ms": 31066
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"state = {\\\\\\\"pg\\\\\\\": None, \\\\\\\"redis\\\\\\\": None}\" not found near src/app.py:19",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3020,
+      "completion_tokens": 405,
+      "wall_ms": 11928
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"async with state[\\\"pg\\\"].acquire() as c:\" not found near src/app.py:85",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3035,
+      "completion_tokens": 459,
+      "wall_ms": 13557
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.memory_gc",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3012,
+      "completion_tokens": 1200,
+      "wall_ms": 30255
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.lb_failover",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3038,
+      "completion_tokens": 1200,
+      "wall_ms": 29342
+    },
+    {
+      "target_dir": "stampede",
+      "role": "suspect.recovery",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/app.py"
+      ],
+      "prompt_tokens": 3019,
+      "completion_tokens": 1200,
+      "wall_ms": 29194
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2758,
+      "completion_tokens": 290,
+      "wall_ms": 8054
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "retry_timeout",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2516,
+      "completion_tokens": 549,
+      "wall_ms": 14418
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "cache_stampede",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2524,
+      "completion_tokens": 426,
+      "wall_ms": 12827
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"const UPSTREAM_TIMEOUT_MS = parseInt(process.env.UPSTREAM_TIMEOUT_MS || \\\"150\\\", 10);\" not found near src/back/server.js:18",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2518,
+      "completion_tokens": 391,
+      "wall_ms": 11419
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2533,
+      "completion_tokens": 440,
+      "wall_ms": 12098,
+      "hypothesis": {
+        "id": "hyp_edge_back_lock_contention_core_scaling_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses Fastify, a popular Node.js framework, which can introduce lock contention, especially when multiple requests compete for resources like query slots and Fastify's internal state. In the provided code, the service acquires and releases query slots using a busy-waiting mechanism, which can lead to lock contention, especially under high concurrency. This mechanism does not scale well with more CPU cores, leading to a scenario where more cores exacerbate the problem rather than improving performance. Additionally, the service's reliance on Fastify's internal state and the use of a fixed number of query slots can lead to contention, particularly if the number of concurrent requests exceeds the available slots.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 4,
+            "quote": "const app = Fastify({ logger: false });"
+          },
+          {
+            "file": "src/edge/server.js",
+            "line": 15,
+            "quote": "const app = Fastify({ logger: false });"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024,
+          "client_retry": {
+            "max": 2,
+            "backoff": "none",
+            "timeout_ms": 1000
+          }
+        },
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "pool_exhausted"
+        ],
+        "falsifier": "The hypothesis can be falsified by observing if the service enters a state where goodput falls below half of the baseline after the trigger is removed, with the load still at the experiment load.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2510,
+      "completion_tokens": 556,
+      "wall_ms": 15522
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.lb_failover",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "lb_failover",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2536,
+      "completion_tokens": 445,
+      "wall_ms": 12648
+    },
+    {
+      "target_dir": "timeoutcascade",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/back/server.js",
+        "src/edge/server.js"
+      ],
+      "prompt_tokens": 2517,
+      "completion_tokens": 365,
+      "wall_ms": 10617
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.all",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": false,
+      "class": "lock_contention_core_scaling",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2857,
+      "completion_tokens": 388,
+      "wall_ms": 11064,
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_c152c053",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The service uses a global mutex (`q.mu`) to manage the queue of jobs. As the number of CPU cores increases, the contention for this mutex will worsen, leading to longer delays and potentially causing the service to crash or become unresponsive.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 40,
+            "quote": "var q = &Queue{}"
+          },
+          {
+            "file": "src/main.go",
+            "line": 23,
+            "quote": "func (q *Queue) Push(j *Job) { q.mu.Lock() q.items = append(q.items, j) q.mu.Unlock() }"
+          },
+          {
+            "file": "src/main.go",
+            "line": 30,
+            "quote": "func (q *Queue) Pop() *Job { q.mu.Lock() defer q.mu.Unlock() if len(q.items) == 0 { return nil } j := q.items[0] q.items = q.items[1:] return j }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ]
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "CRASH_LOOP",
+        "signals": [
+          "queue_unbounded",
+          "pool_exhausted",
+          "gc_thrash"
+        ],
+        "falsifier": "Increasing the number of CPU cores will not cause the service to collapse under stress.",
+        "prior": 0.85
+      }
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.retry_timeout",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2615,
+      "completion_tokens": 1200,
+      "wall_ms": 28201
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.cache_stampede",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"var q = &Queue{}\" not found near src/main.go:30",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2623,
+      "completion_tokens": 439,
+      "wall_ms": 11646
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "class": "pools_queues",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2617,
+      "completion_tokens": 362,
+      "wall_ms": 10063,
+      "hypothesis": {
+        "id": "hyp_unbounded_queue_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The code uses a simple append and slice operation to manage the queue. This can lead to unbounded growth if the queue fills up and the slice operation cannot keep up, causing the queue to grow indefinitely. This unbounded growth can lead to head-of-line blocking, where new requests are held until the front of the queue is processed, leading to increased latency and potentially causing the service to degrade or crash.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 25,
+            "quote": "q.items = append(q.items, j)"
+          },
+          {
+            "file": "src/main.go",
+            "line": 36,
+            "quote": "q.items = q.items[1:]"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 64
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "queue_unbounded",
+          "pool_exhausted"
+        ],
+        "falsifier": "The hypothesis can be falsified by observing a queue unbounded or pool exhausted condition.",
+        "prior": 0.25
+      }
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.lock_core",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: citation check: quote \"q.mu.Lock()\" not found near src/main.go:19",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2632,
+      "completion_tokens": 358,
+      "wall_ms": 9913
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "citation_repaired": 1,
+      "null_hypothesis": true,
+      "class": "memory_gc",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2609,
+      "completion_tokens": 354,
+      "wall_ms": 10375
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.lb_failover",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "citation_repaired": 0,
+      "null_hypothesis": false,
+      "error": "agents: output failed hypothesis schema: invalid JSON: unexpected end of JSON input",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2635,
+      "completion_tokens": 1200,
+      "wall_ms": 28930
+    },
+    {
+      "target_dir": "unboundq",
+      "role": "suspect.recovery",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "citation_repaired": 0,
+      "null_hypothesis": true,
+      "class": "recovery_backlog",
+      "files_shown": [
+        "src/main.go"
+      ],
+      "prompt_tokens": 2616,
+      "completion_tokens": 600,
+      "wall_ms": 16524
+    }
+  ],
+  "roles": "both",
+  "schema_valid": 96,
+  "schema_validity": 0.8,
+  "updated_at": "2026-11-30T18:39:53-05:00",
+  "prompt_version": "v2",
+  "note": "prompt v2 (class before evidence in decoding order); engine citation checks as of ws/detect commit with repair; superseded comparison baseline for prompt v3"
+}
