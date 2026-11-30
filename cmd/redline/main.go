@@ -68,10 +68,18 @@ func cmdBench(args []string) error { return cmdBenchImpl(args) }
 
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", "127.0.0.1:7070", "listen address")
+	addr := fs.String("addr", "127.0.0.1:7070", "listen address host:port")
+	port := fs.Int("port", 0, "listen port (overrides --addr when >0)")
+	host := fs.String("host", "127.0.0.1", "listen host (combined with --port)")
+	runsDir := fs.String("runs-dir", "", "directory containing per-investigation run bundles (served by /api/runs/<id>)")
+	rootDir := fs.String("root-dir", "", "repository root (defaults to cwd; used to locate bench/targets and results)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "redline serve: listening on http://%s\n", *addr)
-	return api.Start(*addr)
+	listen := *addr
+	if *port > 0 {
+		listen = fmt.Sprintf("%s:%d", *host, *port)
+	}
+	fmt.Fprintf(os.Stderr, "redline serve: listening on http://%s\n", listen)
+	return api.StartWith(listen, api.Options{RootDir: *rootDir, RunsDir: *runsDir})
 }

@@ -32,7 +32,7 @@ export function App() {
             bench
           </NavLink>
           <NavLink
-            to="/replay/demo"
+            to="/replay"
             className={({ isActive }) => (isActive ? 'active' : '')}
           >
             replay
