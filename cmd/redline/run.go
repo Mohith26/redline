@@ -6,17 +6,23 @@
 //
 // Design notes
 //
-//   - Each orch.State gets a StepFn closure that mutates a shared *runCtx.
-//   - BUILD/FLEET_UP shell out to `docker compose` (verified present as
-//     "Docker Compose version v5.1.3"). Compose containers are labeled with
-//     redline.investigation=<id> via a generated compose override file so the
-//     reaper picks them up.
-//   - BASELINE launches rl-load as a child process from this binary's own
-//     cmd/rl-load; we locate it next to the redline binary or on $PATH.
-//   - SUSPECT uses the cassette provider first; if there's no cassette entry,
-//     emits a deterministic hypothesis derived from intake knobs so the demo
-//     never fails to produce a finding. The report labels which path was used.
-//   - FIX applies bench/targets/<name>/fix.patch via internal/fixer.
+//   - Each orch.State gets a StepFn closure that mutates a shared *runCtx;
+//     resume.go persists the engine state after every step so --resume can
+//     continue after a crash (Section 10).
+//   - BUILD copies the target into runs/<inv>/worktree without any private
+//     file (internal/intake private filter: answer key, calibration notes,
+//     reference fix, .redline-private), then builds it with docker compose
+//     plus a generated override: internal project network (no outbound
+//     internet unless target.yaml opts in), investigation labels, and an
+//     rl-lb ingress on 127.0.0.1 as the only published port (fleet.go).
+//   - BASELINE and TEST run rl-load (found next to this binary or on $PATH)
+//     with the Section 8.1 protocol; hypotheses come from the agents, the
+//     search methods, or the generic extractor, never from the target name.
+//   - FIX asks the Fixer agent for a patch, applies it to the worktree, and
+//     rebuilds; VERIFY re-runs and re-traces on the fixed fleet.
+//   - --budget runs=N,tokens=M is recorded on the investigation and reported
+//     in runs/<inv>/budget.json; URL targets take the traffic-only path in
+//     urlmode.go (Section 6.5).
 //   - On exit (success OR failure) we Reap every Docker resource labeled with
 //     this investigation id.
 package main
