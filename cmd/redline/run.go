@@ -251,6 +251,17 @@ func (rc *runCtx) close() { _ = rc.store.Close() }
 // cleanup reaps every container and network carrying our investigation label.
 // It also runs `docker compose down -v` to catch any resource compose made.
 func (rc *runCtx) cleanup(ctx context.Context) {
+	// If FIX mutated the target source, restore it. Known-issue workaround
+	// (notes/decisions.md Mon Nov 30 03:46 EST 2026): stepFix should apply
+	// the patch to a working copy, but the bootstrap version mutates
+	// bench/targets/<name>/src/ in place. Restore from git so a re-run sees
+	// the planted bug.
+	if rc.fixApplied && rc.targetDir != "" {
+		// git checkout -- <targetDir>/src is best-effort; fine if the target is
+		// outside a git tree.
+		rest := exec.CommandContext(ctx, "git", "-C", rc.targetDir, "checkout", "--", "src")
+		_ = rest.Run()
+	}
 	// compose down first - gives compose a chance to remove its volumes cleanly.
 	if rc.composeFile != "" {
 		args := []string{"compose", "-f", rc.composeFile, "--project-name", rc.projectName}
