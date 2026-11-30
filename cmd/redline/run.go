@@ -480,12 +480,21 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	return nil
 }
 
-// isAnswerKey reports whether a path is a bench answer key or calibration
-// note. Such files are never copied into the worktree and never shown to
-// agents (spec 14.1: agents see the service code, never the answer key).
+// isAnswerKey reports whether a path is a bench answer key, calibration
+// note, or other default-private file (internal/intake.IsPrivateName), or
+// build junk. Such files are never copied into the worktree and never shown
+// to agents (spec 14.1: agents see the service code, never the answer key).
+// Per-target extra private paths come from .redline-private; see
+// isPrivateIn.
 func isAnswerKey(p string) bool {
 	b := strings.ToLower(filepath.Base(p))
-	return b == "truth"+".yaml" || b == "truth"+".yml" || b == "calibration.md" || b == "__pycache__" || strings.HasSuffix(b, ".pyc")
+	return intake.IsPrivateName(p) || b == "__pycache__" || strings.HasSuffix(b, ".pyc")
+}
+
+// isPrivateIn reports whether rel (relative to root) must stay out of the
+// worktree, the extractor, and every agent prompt.
+func isPrivateIn(f *intake.PrivateFilter, rel string) bool {
+	return isAnswerKey(rel) || f.IsPrivate(rel)
 }
 
 // copyDir recursively copies src to dst. Symlinks are copied as regular files
@@ -495,6 +504,7 @@ func copyDir(src, dst string) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
+	priv := intake.LoadPrivate(src)
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -506,7 +516,7 @@ func copyDir(src, dst string) error {
 		if rel == "." {
 			return nil
 		}
-		if isAnswerKey(rel) {
+		if isPrivateIn(priv, rel) {
 			// The answer key and calibration notes never enter the
 			// investigation's worktree, so nothing downstream can read them.
 			if info.IsDir() {
@@ -677,7 +687,13 @@ func (rc *runCtx) discoverFleet(ctx context.Context) (map[string][]*sandbox.Cont
 
 func (rc *runCtx) stepMap(ctx context.Context) error {
 	fmt.Println("[MAP] intake.Draft on target source")
-	sm, err := intake.Draft(rc.targetDir)
+	// The extractor reads the investigation's worktree when it exists: it is
+	// the copy with every private file already removed.
+	src := rc.targetDir
+	if rc.worktree != "" && fileExists(filepath.Join(rc.worktree, "compose.yaml")) {
+		src = rc.worktree
+	}
+	sm, err := intake.Draft(src)
 	if err != nil {
 		return fmt.Errorf("intake.Draft: %w", err)
 	}
@@ -716,6 +732,7 @@ func suspectFilesFromMap(sm types.ServiceMap) []string {
 // name; we scan everything we can see.
 func suspectFilesFallbackScan(targetDir string) []string {
 	var out []string
+	priv := intake.LoadPrivate(targetDir)
 	roots := []string{filepath.Join(targetDir, "src"), targetDir}
 	for _, root := range roots {
 		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
@@ -730,7 +747,7 @@ func suspectFilesFallbackScan(targetDir string) []string {
 				return nil
 			}
 			rel, err := filepath.Rel(targetDir, p)
-			if err != nil {
+			if err != nil || isPrivateIn(priv, rel) {
 				return nil
 			}
 			ext := filepath.Ext(rel)
@@ -1000,7 +1017,7 @@ var _ = gzip.NewWriter
 // readLine returns the contents of line `n` (1-indexed) of path. Used by the
 // Hypothesis citation validator inside agents.Runner.
 func readLine(path string, n int) (string, error) {
-	if isAnswerKey(path) {
+	if isAnswerKey(path) || intake.IsPrivatePath(path) {
 		return "", fmt.Errorf("%s is not readable by agents", filepath.Base(path))
 	}
 	data, err := os.ReadFile(path)
@@ -1053,8 +1070,9 @@ func ephemeralizeHostPorts(composePath string) error {
 // a single string with "// path\n<contents>\n" per file.
 func fileExcerpts(root string, rel []string) (string, error) {
 	var sb strings.Builder
+	priv := intake.LoadPrivate(root)
 	for _, r := range rel {
-		if isAnswerKey(r) {
+		if isPrivateIn(priv, r) || intake.IsPrivatePath(filepath.Join(root, r)) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(root, r))
