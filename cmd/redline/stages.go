@@ -1,0 +1,608 @@
+// stages.go holds BASELINE, SUSPECT, PLAN, TEST and REPORT.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Mohith26/redline/internal/agents"
+	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/levers"
+	"github.com/Mohith26/redline/internal/replay"
+	"github.com/Mohith26/redline/internal/sandbox"
+	"github.com/Mohith26/redline/internal/types"
+)
+
+type sandboxContainer = sandbox.Container
+
+// modelCall records one agent call, including failures (Section 0A.8: a
+// method's result counts only if the model actually ran).
+type modelCall struct {
+	Role       string `json:"role"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+	Hypothesis string `json:"hypothesis_id,omitempty"`
+	Dropped    string `json:"dropped,omitempty"`
+}
+
+// putArtifactAt is putArtifact for documents other code reads by path.
+func (rc *runCtx) putArtifactAt(ctx context.Context, name string, v any) error {
+	return rc.putArtifact(ctx, name, v)
+}
+
+// -------- BASELINE --------
+
+func (rc *runCtx) stepBaseline(ctx context.Context) error {
+	fmt.Println("[BASELINE] baseline trial (no levers)")
+	fleet, err := rc.discoverFleet(ctx)
+	if err != nil {
+		return err
+	}
+	rc.leversEnv = &leverEnvState{env: &levers.Env{Fleet: fleet, FlushCommands: rc.target.FlushCmds}}
+	h := types.Hypothesis{ID: "baseline", Trigger: types.Trigger{DurationS: 30}}
+	t, err := rc.runTrial(ctx, h, "baseline", false, 1)
+	if err != nil {
+		return err
+	}
+	rc.runsUsed-- // the baseline does not count against the TEST budget
+	rc.confirmBaselineGoodput = t.Verdict.Metrics.G0
+	rc.confirmBaselineP99MS = t.Verdict.Metrics.P0MS
+	fmt.Printf("[BASELINE] verdict=%s G0=%.3f P0=%.1fms\n", t.Verdict.Class, t.Verdict.Metrics.G0, t.Verdict.Metrics.P0MS)
+	return rc.putArtifact(ctx, "baseline_verdict.json", t.Verdict)
+}
+
+// -------- SUSPECT --------
+
+// fleetFacts is the agent-visible description of what Redline can actuate in
+// this fleet. It is derived from the running fleet and target.yaml traffic
+// config only (never from truth.yaml or the target's README).
+func (rc *runCtx) fleetFacts() string {
+	env := rc.leversEnv.env
+	var b strings.Builder
+	fmt.Fprintf(&b, "entry service: %s, running replicas: %d\n", rc.target.Entry, len(env.Fleet[rc.target.Entry]))
+	var svcs []string
+	for s := range env.Fleet {
+		svcs = append(svcs, s)
+	}
+	sort.Strings(svcs)
+	fmt.Fprintf(&b, "services: %s\n", strings.Join(svcs, ", "))
+	fmt.Fprintf(&b, "baseline load: %.0f requests/s, SLO %d ms, client retry max=%d backoff=%s timeout=%dms\n",
+		rc.target.Traffic.BaselineRPS, rc.target.Traffic.SLOMS, rc.target.Traffic.ClientRetry.Max,
+		rc.target.Traffic.ClientRetry.Backoff, rc.target.Traffic.ClientRetry.TimeoutMS)
+	if len(rc.target.FlushCmds) > 0 {
+		var fs []string
+		for k := range rc.target.FlushCmds {
+			fs = append(fs, k)
+		}
+		sort.Strings(fs)
+		fmt.Fprintf(&b, "cache flush available for: %s\n", strings.Join(fs, ", "))
+	} else {
+		b.WriteString("cache flush: not available\n")
+	}
+	if env.Toxiproxy == "" {
+		b.WriteString("network proxy: none (dep_latency_ms, dep_errors_pct, partition_edge cannot run)\n")
+	}
+	if len(env.Fleet[rc.target.Entry]) <= 1 {
+		b.WriteString("capacity_loss: not possible with one entry replica\n")
+	}
+	fmt.Fprintf(&b, "host CPU cores available: %.0f\n", rc.hostCPUs(context.Background()))
+	return b.String()
+}
+
+func (rc *runCtx) stepSuspect(ctx context.Context) error {
+	fmt.Printf("[SUSPECT] method=%s\n", rc.method)
+	switch rc.method {
+	case "random", "sweep":
+		// Search methods generate their points adaptively in TEST.
+	case "extractor":
+		for _, h := range agents.FromExtractor(rc.targetDir, rc.serviceMap) {
+			rc.candidates = append(rc.candidates, candidate{Hyp: h, Source: "deterministic.extractor"})
+		}
+	case "single_agent":
+		rc.callSuspects(ctx, []agents.Role{suspectRoleFromServiceMap(rc.serviceMap)}, "single_agent")
+	case "team":
+		rc.callSuspects(ctx, agents.SuspectRoles, "team")
+	}
+	for i := range rc.candidates {
+		rc.candidates[i].Hyp = rc.normalize(rc.candidates[i].Hyp)
+	}
+	fmt.Printf("[SUSPECT] %d candidate hypotheses\n", len(rc.candidates))
+	for _, c := range rc.candidates {
+		fmt.Printf("[SUSPECT]   %s class=%s source=%s prior=%.2f trigger=%+v\n", c.Hyp.ID, c.Hyp.Class, c.Source, c.Hyp.Prior, c.Hyp.Trigger)
+	}
+	if err := rc.putArtifact(ctx, "model_calls.json", rc.modelLog); err != nil {
+		return err
+	}
+	if len(rc.candidates) > 0 {
+		rc.hypothesis = rc.candidates[0].Hyp
+		rc.hypothesisSource = rc.candidates[0].Source
+		_ = rc.putArtifact(ctx, "hypothesis.json", rc.hypothesis)
+	}
+	return rc.putArtifact(ctx, "hypotheses.json", rc.candidates)
+}
+
+// callSuspects runs the given suspect roles. Hypotheses that fail the schema
+// or the citation check are dropped and logged (Section 11.2); there is no
+// fallback to the extractor, so a method's candidates are its own.
+func (rc *runCtx) callSuspects(ctx context.Context, roles []agents.Role, method string) {
+	p, err := rc.llmProvider()
+	if err != nil {
+		rc.modelLog = append(rc.modelLog, modelCall{Role: "provider", Error: err.Error()})
+		return
+	}
+	runner := &agents.Runner{
+		Provider: p,
+		Budget:   agents.NewBudget(400000, 0),
+		Prompts:  agents.DefaultPrompts(),
+		FileReader: func(ctx context.Context, file string, line int) (string, error) {
+			return readLine(filepath.Join(rc.targetDir, file), line)
+		},
+	}
+	files := suspectFilesFromMap(rc.serviceMap)
+	if len(files) == 0 {
+		files = suspectFilesFallbackScan(rc.targetDir)
+	}
+	smBytes, _ := json.Marshal(rc.serviceMap)
+	excerpts, _ := fileExcerpts(rc.targetDir, files)
+	facts := rc.fleetFacts()
+	for _, role := range roles {
+		raw, err := runner.Call(ctx, role, rc.model, map[string]any{
+			"ServiceMap":   string(smBytes),
+			"FileExcerpts": excerpts,
+			"FleetFacts":   facts,
+		})
+		mc := modelCall{Role: string(role)}
+		if err != nil {
+			mc.Error = err.Error()
+			if len(raw) > 0 {
+				mc.Dropped = "invalid output dropped (schema or citation check)"
+			}
+			rc.modelLog = append(rc.modelLog, mc)
+			continue
+		}
+		h, err := extractHypothesis(raw)
+		if err != nil {
+			mc.Error = err.Error()
+			rc.modelLog = append(rc.modelLog, mc)
+			continue
+		}
+		mc.OK = true
+		mc.Hypothesis = h.ID
+		if h.Class == "other" || strings.EqualFold(h.PredictedVerdict, "STABLE") || h.Prior < 0.1 {
+			mc.Dropped = "null hypothesis (agent found nothing)"
+			rc.modelLog = append(rc.modelLog, mc)
+			continue
+		}
+		rc.modelLog = append(rc.modelLog, mc)
+		if h.ID == "" {
+			h.ID = "hyp_" + string(role)
+		}
+		h.ID = fmt.Sprintf("%s_%s", h.ID, shortHashCmd(string(role)))
+		rc.candidates = append(rc.candidates, candidate{Hyp: h, Source: method + "." + rc.llmMode})
+	}
+}
+
+// normalize clamps a hypothesis into the Section 7.3 lever ranges so a model
+// typo (load 140 instead of 1.4) cannot crash a trial. It never adds levers.
+func (rc *runCtx) normalize(h types.Hypothesis) types.Hypothesis {
+	t := h.Trigger
+	if t.Load > 4 && t.Load <= 400 {
+		t.Load = t.Load / 100 // percent written as a number
+	}
+	t.Load = math.Max(0, math.Min(4, t.Load))
+	if t.DurationS <= 0 {
+		t.DurationS = 20
+	}
+	if t.DurationS > 120 {
+		t.DurationS = 120
+	}
+	if t.CapacityLoss != nil && t.CapacityLoss.N <= 0 {
+		t.CapacityLoss = nil
+	}
+	if t.RestartWave < 0 {
+		t.RestartWave = 0
+	}
+	h.Trigger = t
+	if h.PredictedVerdict == "" {
+		h.PredictedVerdict = string(judge.Metastable)
+	}
+	return h
+}
+
+// -------- PLAN --------
+
+// stepPlan is the deterministic Planner (Section 11.1.3): dedupe by class,
+// evidence and trigger, drop nothing else, order by prior.
+func (rc *runCtx) stepPlan(ctx context.Context) error {
+	seen := map[string]bool{}
+	var out []candidate
+	for _, c := range rc.candidates {
+		ev := ""
+		if len(c.Hyp.Evidence) > 0 {
+			ev = fmt.Sprintf("%s:%d", c.Hyp.Evidence[0].File, c.Hyp.Evidence[0].Line)
+		}
+		tb, _ := json.Marshal(c.Hyp.Trigger)
+		eb, _ := json.Marshal(c.Hyp.Env)
+		k := c.Hyp.Class + "|" + ev + "|" + string(tb) + "|" + string(eb)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Hyp.Prior > out[j].Hyp.Prior })
+	rc.candidates = out
+	fmt.Printf("[PLAN] %d candidates after dedupe; run budget %d\n", len(out), rc.runBudget)
+	return rc.putArtifact(ctx, "plan.json", map[string]any{"method": rc.method, "run_budget": rc.runBudget, "candidates": out})
+}
+
+// -------- TEST --------
+
+func (rc *runCtx) stepTest(ctx context.Context) error {
+	fmt.Printf("[TEST] method=%s budget=%d runs\n", rc.method, rc.runBudget)
+	if rc.method == "random" || rc.method == "sweep" {
+		if err := rc.runSearch(ctx); err != nil {
+			return err
+		}
+	} else {
+		for _, c := range rc.candidates {
+			if rc.budgetLeft() <= 0 {
+				rc.outcomes = append(rc.outcomes, hypOutcome{Candidate: c, Effective: c.Hyp, Status: StatusUnresolved, Reason: "not tested: run budget exhausted"})
+				continue
+			}
+			if rc.finding != nil && rc.finding.Status == StatusConfirmed {
+				rc.outcomes = append(rc.outcomes, hypOutcome{Candidate: c, Effective: c.Hyp, Status: StatusUnresolved, Reason: "not tested: an earlier candidate was confirmed"})
+				continue
+			}
+			o, err := rc.processCandidate(ctx, c, nil)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("[TEST] %s -> %s (%s)\n", c.Hyp.ID, o.Status, o.Reason)
+			rc.outcomes = append(rc.outcomes, o)
+			rc.pickFinding()
+		}
+	}
+	rc.pickFinding()
+	if rc.finding != nil {
+		rc.hypothesis = rc.finding.Effective
+		rc.hypothesisSource = rc.finding.Candidate.Source
+		rc.triggerLoadMultiplier = rc.finding.Effective.Trigger.Load
+		rc.confirmVerdictCount = 2
+		rc.confirmControlStable = rc.finding.ControlStable
+		fmt.Printf("[TEST] FINDING %s %s: %s\n", rc.finding.Status, rc.finding.Effective.ID, rc.finding.Reason)
+	} else {
+		fmt.Println("[TEST] no hypothesis confirmed")
+	}
+	if err := rc.putArtifact(ctx, "test_outcomes.json", rc.outcomes); err != nil {
+		return err
+	}
+	return rc.putArtifact(ctx, "levers_applied.json", rc.leverRecord())
+}
+
+// pickFinding prefers CONFIRMED over CONFIRMED_UNEXPLAINED, earliest first.
+func (rc *runCtx) pickFinding() {
+	for _, want := range []string{StatusConfirmed, StatusConfirmedUnexplained} {
+		for i := range rc.outcomes {
+			if rc.outcomes[i].Status == want {
+				o := rc.outcomes[i]
+				rc.finding = &o
+				if rc.firstConfirmRun == 0 {
+					rc.firstConfirmRun = rc.runsUsed
+				}
+				return
+			}
+		}
+	}
+}
+
+// leverRecord summarizes every lever action across trials.
+func (rc *runCtx) leverRecord() map[string]any {
+	type row struct {
+		Trial int          `json:"trial"`
+		Kind  string       `json:"kind"`
+		Hyp   string       `json:"hypothesis_id"`
+		Ev    []leverEvent `json:"events"`
+	}
+	var rows []row
+	applied := map[string]int{}
+	skipped := map[string]string{}
+	for _, t := range rc.trials {
+		rows = append(rows, row{t.N, t.Kind, t.HypID, t.Events})
+		for _, e := range t.Events {
+			switch e.Action {
+			case "apply", "rate":
+				if e.OK {
+					applied[e.ID+" "+e.Name]++
+				}
+			case "skip":
+				skipped[e.ID+" "+e.Name] = e.Detail
+			}
+		}
+	}
+	return map[string]any{"applied_counts": applied, "skipped": skipped, "trials": rows}
+}
+
+// -------- REPORT --------
+
+func (rc *runCtx) stepReport(ctx context.Context) error {
+	fmt.Println("[REPORT] writing summary, finding, repro and replay bundle")
+	sum := rc.summary()
+	if rc.finding != nil {
+		if err := rc.writeFinding(ctx, sum); err != nil {
+			fmt.Fprintf(os.Stderr, "[REPORT] finding: %v\n", err)
+		}
+	}
+	sum["finding_path"] = rc.findingPath
+	sum["replay_path"] = rc.replayPath
+	return rc.putArtifact(ctx, "summary.json", sum)
+}
+
+func (rc *runCtx) summary() map[string]any {
+	outs := []map[string]any{}
+	for _, o := range rc.outcomes {
+		outs = append(outs, map[string]any{
+			"hypothesis_id": o.Candidate.Hyp.ID, "class": o.Candidate.Hyp.Class, "source": o.Candidate.Source,
+			"status": o.Status, "reason": o.Reason, "own_bad": o.Own.Bad, "own_runs": o.Own.Runs,
+			"escalation_bad": badOf(o.Escalation), "escalation_runs": runsOf(o.Escalation),
+			"control_stable": o.ControlStable, "control_runs": o.ControlRuns, "signals": o.Signals,
+		})
+	}
+	verdicts := []map[string]any{}
+	for _, t := range rc.trials {
+		verdicts = append(verdicts, map[string]any{"n": t.N, "kind": t.Kind, "hypothesis_id": t.HypID, "seed": t.Seed,
+			"verdict": t.Verdict.Class, "g0": round3(t.Verdict.Metrics.G0), "min_g_trigger": round3(t.Verdict.Metrics.MinGTrigger),
+			"g_rec": round3(t.Verdict.Metrics.GRec), "surge": t.Surge, "trigger_s": t.TriggerS, "wall_s": t.WallS})
+	}
+	status := "NO_FINDING"
+	var fhyp any
+	if rc.finding != nil {
+		status = rc.finding.Status
+		fhyp = rc.finding.Effective
+	}
+	return map[string]any{
+		"investigation_id":           rc.invID,
+		"target":                     rc.targetName,
+		"method":                     rc.method,
+		"llm":                        rc.llmMode,
+		"model":                      rc.model,
+		"profile":                    rc.profile,
+		"seed":                       rc.seed,
+		"status":                     status,
+		"finding_hypothesis":         fhyp,
+		"candidates":                 len(rc.candidates),
+		"model_calls":                rc.modelLog,
+		"llm_calls":                  rc.llmCalls,
+		"llm_tokens":                 rc.llmTokens,
+		"llm_errors":                 rc.llmErrors,
+		"test_runs_used":             rc.runsUsed,
+		"run_budget":                 rc.runBudget,
+		"runs_to_first_confirmation": rc.firstConfirmRun,
+		"total_trials":               len(rc.trials),
+		"wall_s":                     math.Round(time.Since(rc.startedAt).Seconds()),
+		"outcomes":                   outs,
+		"trials":                     verdicts,
+		"redline_tuple":              rc.tuple,
+		"safe_neighbor":              rc.safeNeighbor,
+		"edge_map":                   rc.edgeMapPath,
+		"fix":                        rc.fixRec,
+		"verify":                     rc.verifyRec,
+		"thresholds":                 rc.thresholds,
+		"thresholds_source":          rc.thresholdsSrc,
+	}
+}
+
+func badOf(l *levelResult) int {
+	if l == nil {
+		return 0
+	}
+	return l.Bad
+}
+
+func round3(x float64) float64 { return math.Round(x*1000) / 1000 }
+
+func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
+	o := rc.finding
+	h := o.Effective
+	findingID := "find_" + rc.invID
+	rc.findingID = findingID
+	// Confirming trials.
+	lvl := o.Own
+	if o.ConfirmedAt == "escalation" && o.Escalation != nil {
+		lvl = *o.Escalation
+	}
+	var conf []map[string]any
+	var best *trialResult
+	for i := range rc.trials {
+		t := &rc.trials[i]
+		for _, n := range lvl.Trials {
+			if t.N == n && isBadFor(t.Verdict.Class, h.PredictedVerdict) {
+				conf = append(conf, map[string]any{"run_id": fmt.Sprintf("%s/trial/%d", rc.invID, t.N), "verdict_class": t.Verdict.Class, "seed": t.Seed, "timeseries": t.Path})
+				if best == nil {
+					best = t
+				}
+			}
+		}
+	}
+	reproPath := filepath.Join(rc.runsDir, "repro.json")
+	if err := rc.writeRepro(reproPath, h, best); err != nil {
+		return err
+	}
+	headline := rc.headline(h)
+	finding := map[string]any{
+		"id":                   findingID,
+		"investigation_id":     rc.invID,
+		"hypothesis_id":        h.ID,
+		"status":               o.Status,
+		"confirmed":            true,
+		"mechanism_attributed": o.Status == StatusConfirmed,
+		"confirmed_at":         o.ConfirmedAt,
+		"confirmations":        conf,
+		"control_stable":       o.ControlStable,
+		"control_runs":         o.ControlRuns,
+		"signals":              o.Signals,
+		"headline":             headline,
+		"redline_tuple":        rc.tuple,
+		"safe_neighbor":        rc.safeNeighbor,
+		"edge_trace":           rc.edges,
+		"repro_scenario":       reproPath,
+		"edge_map":             rc.edgeMapPath,
+		"fix":                  rc.fixRec,
+		"verify":               rc.verifyRec,
+		"hypothesis":           h,
+		"hypothesis_source":    o.Candidate.Source,
+		"mechanism_paragraph":  h.Mechanism,
+		"method":               rc.method,
+	}
+	rc.findingPath = filepath.Join(rc.runsDir, "finding-"+findingID+".json")
+	if err := writeJSON(rc.findingPath, finding); err != nil {
+		return err
+	}
+	fb, _ := json.Marshal(finding)
+	_ = rc.store.PutArtifact(ctx, rc.invID, "finding."+findingID, "application/json", fb)
+	if best != nil {
+		b := rc.replayBundle(best)
+		rc.replayPath = filepath.Join(rc.runsDir, "finding-"+findingID+".replay.json.gz")
+		f, err := os.Create(rc.replayPath)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err := replay.Write(f, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// headline renders the redline sentence from tuple numbers only.
+func (rc *runCtx) headline(h types.Hypothesis) string {
+	var parts []string
+	keys := []string{"load", "duration_s", "capacity_loss", "restart_wave", "cpu_cores", "client_retry_max", "cache_flush"}
+	for _, k := range keys {
+		v, ok := rc.tuple[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "load":
+			parts = append(parts, fmt.Sprintf("a %.2fx load surge", v))
+		case "duration_s":
+			parts = append(parts, fmt.Sprintf("held %.0f s", v))
+		case "capacity_loss":
+			parts = append(parts, fmt.Sprintf("%.0f replicas lost", v))
+		case "restart_wave":
+			parts = append(parts, fmt.Sprintf("%.0f replicas restarted at once", v))
+		case "cpu_cores":
+			parts = append(parts, fmt.Sprintf("%v cores", v))
+		case "client_retry_max":
+			parts = append(parts, fmt.Sprintf("clients retrying up to %v times", v))
+		case "cache_flush":
+			parts = append(parts, "a cache flush")
+		}
+	}
+	verdict := map[bool]string{true: "does not recover after the trigger ends", false: "collapses"}[strings.HasPrefix(strings.ToUpper(h.PredictedVerdict), "METASTABLE")]
+	return fmt.Sprintf("%s %s with %s.", rc.targetName, verdict, strings.Join(parts, ", "))
+}
+
+// writeRepro writes the repro: the rl-load scenario at baseline plus the
+// exact trigger schedule and lever settings of a confirming trial.
+func (rc *runCtx) writeRepro(path string, h types.Hypothesis, t *trialResult) error {
+	g := rc.genFor(h)
+	ph := rc.phasePlan(h.Trigger.DurationS)
+	routes := []map[string]any{}
+	for _, r := range rc.target.Traffic.Mix {
+		routes = append(routes, map[string]any{"method": r.Method, "path": r.Path, "weight": r.Weight})
+	}
+	seed := int64(11)
+	if t != nil {
+		seed = t.Seed
+	}
+	doc := map[string]any{
+		"scenario": map[string]any{
+			"target":        "http://127.0.0.1:<entry port>",
+			"duration":      fmt.Sprintf("%ds", ph.Warmup+ph.Baseline+ph.Trigger+ph.Recovery),
+			"rate":          map[string]any{"kind": "constant", "start": rc.target.Traffic.BaselineRPS},
+			"mix":           map[string]any{"routes": routes},
+			"client_retry":  map[string]any{"max": g.RetryMax, "backoff": g.RetryBackoff, "timeout_ms": g.RetryTimeoutMS},
+			"slo_ms":        rc.target.Traffic.SLOMS,
+			"arrival_seed":  seed,
+			"template_seed": seed ^ 0xdead,
+		},
+		"schedule": map[string]any{
+			"trigger_on_at_s":   ph.Warmup + ph.Baseline,
+			"trigger_off_at_s":  ph.Warmup + ph.Baseline + ph.Trigger,
+			"surge_rate_rps":    rc.target.Traffic.BaselineRPS * leversFromHypothesis(h, rc.target).Generator.LoadMultiplier,
+			"recovery_rate_rps": rc.target.Traffic.BaselineRPS,
+			"profile":           rc.profile,
+		},
+		"env":              h.Env,
+		"trigger":          h.Trigger,
+		"expected_verdict": h.PredictedVerdict,
+		"confirming_trial": t,
+		"how_to_rerun":     fmt.Sprintf("redline run %s --profile %s --method %s (the trigger above is applied by TEST)", rc.targetDir, rc.profile, rc.method),
+	}
+	return writeJSON(path, doc)
+}
+
+// replayBundle builds the replay bundle from a real confirming trial: one
+// frame per second with measured per-container CPU, goodput series, and the
+// lever events as bands.
+func (rc *runCtx) replayBundle(t *trialResult) *replay.Bundle {
+	top := replay.Topology{Nodes: []replay.Node{{ID: "gen", Service: "rl-load", Role: "generator"}}, Edges: []replay.Edge{}}
+	ids := map[string]string{}
+	for _, c := range t.containers {
+		id := c.Service
+		if _, dup := ids[id]; dup {
+			id = fmt.Sprintf("%s-%d", c.Service, len(ids))
+		}
+		ids[id] = c.Service
+		role := "dependency"
+		if c.Entry {
+			role = "entry"
+		}
+		top.Nodes = append(top.Nodes, replay.Node{ID: id, Service: c.Service, Role: role})
+	}
+	top.Edges = append(top.Edges, replay.Edge{From: "gen", To: rc.target.Entry, Proto: "http"})
+	for _, e := range rc.serviceMap.Edges {
+		top.Edges = append(top.Edges, replay.Edge{From: e.From, To: e.To, Proto: e.Proto})
+	}
+	var frames []replay.Frame
+	var gp [][]float64
+	for i, tk := range t.ts.Ticks {
+		f := replay.Frame{T: float64(i), Nodes: map[string]replay.NodeState{}, Edges: map[string]replay.EdgeState{}}
+		for j, c := range t.containers {
+			id := top.Nodes[j+1].ID
+			if i < len(c.CPUPct) {
+				v := math.Round(c.CPUPct[i]*10) / 10
+				f.Nodes[id] = replay.NodeState{State: "up", CPU: &v}
+			}
+		}
+		flow := tk.CompletedRPS
+		lat := tk.P99MS
+		er := math.Round(tk.ErrorRate*1000) / 10
+		f.Edges["gen->"+rc.target.Entry] = replay.EdgeState{Flow: &flow, LatencyMS: &lat, ErrPct: &er}
+		frames = append(frames, f)
+		gp = append(gp, []float64{float64(i), round3(tk.Goodput)})
+	}
+	var evs []replay.Event
+	p := t.proto
+	evs = append(evs, replay.Event{T: p.VulnerableEnd, Kind: "trigger_on", BandEndT: p.TriggerEnd, Label: fmt.Sprintf("surge %.2fx for %d s", t.Surge, t.TriggerS)})
+	evs = append(evs, replay.Event{T: p.TriggerEnd, Kind: "trigger_off"})
+	if p.HysteresisStart > 0 {
+		evs = append(evs, replay.Event{T: p.HysteresisStart, Kind: "hysteresis_probe", BandEndT: p.HysteresisEnd, Label: "load dropped to 0.5x then back"})
+	}
+	for _, e := range t.Events {
+		if e.Action == "apply" && e.OK {
+			evs = append(evs, replay.Event{T: e.AtS, Kind: "lever", Label: e.ID + " " + e.Name})
+		}
+	}
+	return &replay.Bundle{Version: 1, RunID: rc.invID, Topology: top, TickHz: 1, Frames: frames, Goodput: gp, Events: evs}
+}

@@ -31,6 +31,16 @@ type targetTraffic struct {
 	BaselineRPS float64
 	SLOMS       int
 	Mix         []targetTrafficRoute
+	// ClientRetry is the target's normal client policy (spec 6.4
+	// traffic.client_retry). It is the default for every experiment; a
+	// hypothesis's env.client_retry (L11) overrides it.
+	ClientRetry clientRetryCfg
+}
+
+type clientRetryCfg struct {
+	Max       int
+	Backoff   string
+	TimeoutMS int
 }
 
 type targetTrafficRoute struct {
@@ -45,7 +55,8 @@ func readTargetYAML(path string) (targetYAML, error) {
 	ty := targetYAML{
 		Port:     8080,
 		Replicas: 1,
-		Traffic:  targetTraffic{BaselineRPS: 100, SLOMS: 500},
+		Traffic: targetTraffic{BaselineRPS: 100, SLOMS: 500,
+			ClientRetry: clientRetryCfg{Max: 0, Backoff: "none", TimeoutMS: 1000}},
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -82,6 +93,17 @@ func readTargetYAML(path string) (targetYAML, error) {
 			ty.Traffic.BaselineRPS, _ = strconv.ParseFloat(valAfter(trim, "baseline_rps:"), 64)
 		case section == "traffic" && strings.HasPrefix(trim, "slo_ms:"):
 			ty.Traffic.SLOMS, _ = strconv.Atoi(valAfter(trim, "slo_ms:"))
+		case section == "traffic" && strings.HasPrefix(trim, "client_retry:"):
+			ty.Traffic.ClientRetry = parseInlineRetry(valAfter(trim, "client_retry:"))
+		case section == "flush_commands" && indent > 0 && strings.Contains(trim, ":"):
+			k, v, _ := strings.Cut(trim, ":")
+			cmd := parseInlineList(strings.TrimSpace(v))
+			if len(cmd) > 0 {
+				if ty.FlushCmds == nil {
+					ty.FlushCmds = map[string][]string{}
+				}
+				ty.FlushCmds[strings.TrimSpace(k)] = cmd
+			}
 		case section == "traffic" && strings.HasPrefix(trim, "mix:"):
 			// handled by the "- {...}" lines below
 		case section == "traffic" && strings.HasPrefix(trim, "- "):
@@ -102,6 +124,24 @@ func readTargetYAML(path string) (targetYAML, error) {
 		ty.Traffic.Mix = []targetTrafficRoute{{Method: "GET", Path: "/", Weight: 1.0}}
 	}
 	return ty, nil
+}
+
+// parseInlineRetry: "{max: 3, backoff: none, timeout_ms: 1000}".
+func parseInlineRetry(s string) clientRetryCfg {
+	c := clientRetryCfg{Backoff: "none", TimeoutMS: 1000}
+	s = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "{"), "}")
+	for _, m := range inlinePairRe.FindAllStringSubmatch(s, -1) {
+		v := strings.Trim(strings.TrimSpace(m[2]), `"`)
+		switch m[1] {
+		case "max":
+			c.Max, _ = strconv.Atoi(v)
+		case "backoff":
+			c.Backoff = v
+		case "timeout_ms":
+			c.TimeoutMS, _ = strconv.Atoi(v)
+		}
+	}
+	return c
 }
 
 func countLead(s string) int {

@@ -170,4 +170,9 @@ func monotonicRise(s []float64) bool {
 	return rises >= len(s)*3/4 && s[len(s)-1] > s[0]*2
 }
 
-func min_(a, b int) int { if a < b { return a }; return b }
+func min_(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

@@ -153,10 +153,10 @@ func loadCells(path string) ([]harness.Cell, error) {
 
 func saveCells(path string, cells []harness.Cell) error {
 	type wrap struct {
-		Study string          `json:"study"`
-		Title string          `json:"title"`
-		Cells []harness.Cell  `json:"cells"`
-		TS    string          `json:"ts"`
+		Study string         `json:"study"`
+		Title string         `json:"title"`
+		Cells []harness.Cell `json:"cells"`
+		TS    string         `json:"ts"`
 	}
 	b, err := json.MarshalIndent(wrap{Study: "S1", Title: "Main bench table (cells)", Cells: cells, TS: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
 	if err != nil {
