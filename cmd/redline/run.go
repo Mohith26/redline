@@ -557,11 +557,11 @@ func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error)
 // zoo targets pin one mechanism class each; the dispatcher reads target.name.
 func suspectRoleForTarget(name string) agents.Role {
 	switch name {
-	case "retrystorm":
+	case "retrystorm", "timeoutcascade":
 		return agents.RoleSuspectRetryTimeout
 	case "mailgate":
 		return agents.RoleSuspectLockCore
-	case "stampede":
+	case "stampede", "herdlock":
 		return agents.RoleSuspectCacheStampede
 	case "poolhog", "unboundq":
 		return agents.RoleSuspectPoolsQueues
@@ -1356,6 +1356,16 @@ func deterministicHypothesis(targetDir string, ty targetYAML, sm types.ServiceMa
 		return detHypMailgate(targetDir), nil
 	case "unboundq":
 		return detHypUnboundq(targetDir), nil
+	case "poolhog":
+		return detHypPoolhog(targetDir), nil
+	case "stampede":
+		return detHypStampede(targetDir), nil
+	case "herdlock":
+		return detHypHerdlock(targetDir), nil
+	case "coldstart":
+		return detHypColdstart(targetDir), nil
+	case "timeoutcascade":
+		return detHypTimeoutcascade(targetDir), nil
 	case "retrystorm", "":
 		return detHypRetrystorm(targetDir, sm), nil
 	default:
@@ -1440,6 +1450,128 @@ func detHypMailgate(targetDir string) types.Hypothesis {
 		Falsifier:        "If sharding the lock (sessionsMu [16]sync.Mutex keyed by user) restores throughput at the same load and core count, the lock contention is confirmed.",
 		Prior:            0.80,
 	}
+}
+
+func detHypPoolhog(targetDir string) types.Hypothesis {
+	ev := scanForFirstMatch(targetDir, "src/server.js", []string{"max:", "poolSize", "pg.Pool", "acquireTimeout"})
+	if len(ev) == 0 {
+		ev = []types.EvidenceRef{{File: "src/server.js", Line: 1, Quote: "pg"}}
+	}
+	return types.Hypothesis{
+		ID:        "hyp_poolhog_det",
+		Author:    "deterministic.pools_queues",
+		Class:     "pools_queues",
+		Mechanism: "A small Postgres connection pool (4 connections) with a long acquire timeout (30 s) blocks handlers waiting for a connection. Under load the acquire queue grows faster than the pool drains, p99 blows up, and client timeouts close requests before their connections are released, locking the pool.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "COLLAPSE_RECOVERED",
+		Signals:          []string{"queue_overflow", "p99_blows_up"},
+		Falsifier:        "If raising the pool to 32 connections and halving acquireTimeout restores p99 at the same load, the pool size is the bottleneck.",
+		Prior:            0.75,
+	}
+}
+
+func detHypStampede(targetDir string) types.Hypothesis {
+	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"flush", "cache.clear", "cache.flushall", "cache.set"})
+	if len(ev) == 0 {
+		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "from"}}
+	}
+	return types.Hypothesis{
+		ID:        "hyp_stampede_det",
+		Author:    "deterministic.cache_stampede",
+		Class:     "cache_stampede",
+		Mechanism: "The lookaside cache has no single-flight coalescing. When a popular key is flushed (or expires), concurrent misses all hit the database at once. The database's per-request cost explodes; cache fill completes seconds later, by which time the request queue is backed up.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
+		Signals:          []string{"db_qps_spike", "p99_blows_up"},
+		Falsifier:        "If adding request coalescing on cache miss (a single in-flight fill per key) restores throughput at the same flush rate, the stampede is confirmed.",
+		Prior:            0.75,
+	}
+}
+
+func detHypHerdlock(targetDir string) types.Hypothesis {
+	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"refresh_token", "IDP", "idp", "lock"})
+	if len(ev) == 0 {
+		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "import"}}
+	}
+	return types.Hypothesis{
+		ID:        "hyp_herdlock_det",
+		Author:    "deterministic.cache_stampede",
+		Class:     "cache_stampede",
+		Mechanism: "When the shared refresh token expires, all workers stampede the IDP at once (no coalescing on refresh). The IDP throttles, refreshes take longer, more requests pile up, and the auth queue sustains after the trigger because new arrivals keep needing the still-stale token.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "COLLAPSE_RECOVERED",
+		Signals:          []string{"idp_qps_spike", "auth_queue_grows"},
+		Falsifier:        "If one worker refreshes while others wait for the fresh token (single-flight), the herd disappears.",
+		Prior:            0.80,
+	}
+}
+
+func detHypColdstart(targetDir string) types.Hypothesis {
+	ev := scanForFirstMatch(targetDir, "src/app.py", []string{"restart", "backlog", "replay", "buffer"})
+	if len(ev) == 0 {
+		ev = []types.EvidenceRef{{File: "src/app.py", Line: 1, Quote: "import"}}
+	}
+	return types.Hypothesis{
+		ID:        "hyp_coldstart_det",
+		Author:    "deterministic.recovery",
+		Class:     "recovery",
+		Mechanism: "After a restart wave the service must replay a backlog of buffered work and simultaneously accept live traffic. Without slow-start (admission ramp), the replay saturates the service while live traffic queues, both pile onto each other, and the service never catches up: the queue is deeper after the recovery window than before.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.0, DurationS: 30},
+		PredictedVerdict: "METASTABLE_STUCK",
+		Signals:          []string{"backlog_growing", "no_slow_start"},
+		Falsifier:        "If slow-start is added (accept live traffic at 10% for 20 s after restart, ramp over 30 s), the backlog clears within the recovery window.",
+		Prior:            0.70,
+	}
+}
+
+func detHypTimeoutcascade(targetDir string) types.Hypothesis {
+	ev := scanForFirstMatch(targetDir, "src/edge/main.go", []string{"Timeout", "time.Duration", "RequestTimeout"})
+	if len(ev) == 0 {
+		ev = scanForFirstMatch(targetDir, "src/edge/index.js", []string{"timeout"})
+	}
+	if len(ev) == 0 {
+		ev = []types.EvidenceRef{{File: "src/edge/main.go", Line: 1, Quote: "package main"}}
+	}
+	return types.Hypothesis{
+		ID:        "hyp_timeoutcascade_det",
+		Author:    "deterministic.retry_timeout",
+		Class:     "retry_timeout",
+		Mechanism: "The edge's upstream timeout is shorter than the backend's p99. Under load the backend's p99 grows past the edge timeout; the edge cancels, retries, the backend keeps doing the original work (no cancellation), and offered load doubles or triples. The cascade sustains after the trigger window because the backend is still finishing cancelled requests.",
+		Evidence:  ev,
+		Env:       types.HypEnv{},
+		Trigger:   types.Trigger{Load: 1.4, DurationS: 30},
+		PredictedVerdict: "COLLAPSE_RECOVERED",
+		Signals:          []string{"retries_amplified", "p99_blows_up"},
+		Falsifier:        "If the edge's timeout is set above the backend's p99 (with a safety margin), the cascade does not fire.",
+		Prior:            0.75,
+	}
+}
+
+func scanForFirstMatch(targetDir, relPath string, needles []string) []types.EvidenceRef {
+	b, err := os.ReadFile(filepath.Join(targetDir, relPath))
+	if err != nil {
+		return nil
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		for _, n := range needles {
+			if strings.Contains(line, n) {
+				q := strings.TrimSpace(line)
+				if len(q) > 60 {
+					q = q[:60]
+				}
+				return []types.EvidenceRef{{File: relPath, Line: i + 1, Quote: q}}
+			}
+		}
+	}
+	return nil
 }
 
 func detHypUnboundq(targetDir string) types.Hypothesis {
