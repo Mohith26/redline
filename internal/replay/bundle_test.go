@@ -6,34 +6,8 @@ import (
 	"testing"
 )
 
-func TestDemoBundleValidates(t *testing.T) {
-	b := DemoBundle()
-	if err := validate(b); err != nil {
-		t.Fatalf("demo bundle fails schema: %v", err)
-	}
-	if len(b.Frames) != 31 {
-		t.Fatalf("expected 31 frames (30 s @ 1 Hz + start), got %d", len(b.Frames))
-	}
-	if len(b.Goodput) != len(b.Frames) {
-		t.Fatalf("goodput length %d != frames %d", len(b.Goodput), len(b.Frames))
-	}
-	if len(b.Topology.Nodes) != 6 {
-		t.Fatalf("expected 6 nodes, got %d", len(b.Topology.Nodes))
-	}
-	// one cache_flush event
-	var flushes int
-	for _, e := range b.Events {
-		if e.Kind == "cache_flush" {
-			flushes++
-		}
-	}
-	if flushes != 1 {
-		t.Fatalf("expected 1 cache_flush event, got %d", flushes)
-	}
-}
-
 func TestRoundTripGzip(t *testing.T) {
-	orig := DemoBundle()
+	orig := realBundle(t)
 	var buf bytes.Buffer
 	if err := Write(&buf, orig); err != nil {
 		t.Fatalf("Write: %v", err)
@@ -51,7 +25,7 @@ func TestRoundTripGzip(t *testing.T) {
 }
 
 func TestRoundTripJSON(t *testing.T) {
-	orig := DemoBundle()
+	orig := realBundle(t)
 	var buf bytes.Buffer
 	if err := WriteJSON(&buf, orig); err != nil {
 		t.Fatalf("WriteJSON: %v", err)

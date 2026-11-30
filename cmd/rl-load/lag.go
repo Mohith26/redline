@@ -6,7 +6,9 @@ import (
 	"time"
 )
 
-// LagCounter is a ScheduleLagRecorder based on a configurable per-sample
+// LagCounter keeps whole-run lag statistics (mean, peak) for the final
+// summary and supplies the per-arrival lateness threshold. Per-tick lag
+// fractions are computed by the Aggregator. It is based on a configurable per-sample
 // threshold. For each sample it compares the delay to the threshold (which
 // may be a function of the current target rate) and increments either the
 // total or the hit counter.
@@ -52,16 +54,6 @@ func (c *LagCounter) Observe(delay time.Duration) {
 		c.peak = delay
 	}
 	c.mu.Unlock()
-}
-
-// ScheduleLagPct returns the fraction of late arrivals in the current window.
-// It is read once per second and then Reset is called.
-func (c *LagCounter) ScheduleLagPct() float64 {
-	total := c.total.Load()
-	if total == 0 {
-		return 0
-	}
-	return float64(c.hits.Load()) / float64(total)
 }
 
 // MeanAbsLag returns the mean absolute delay (debug).

@@ -13,7 +13,9 @@ import (
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "r.db"))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { s.Close() })
 	return s
 }
@@ -23,7 +25,9 @@ func newInv(t *testing.T, s *store.Store, id string) {
 	if err := s.CreateInvestigation(context.Background(), store.Investigation{
 		ID: id, TargetJSON: "{}", Profile: "fast", Seed: 1, BudgetJSON: "{}",
 		State: string(StateIntake), CreatedAt: time.Now(),
-	}); err != nil { t.Fatal(err) }
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestLinearProgression(t *testing.T) {
@@ -32,8 +36,12 @@ func TestLinearProgression(t *testing.T) {
 	o := &Orchestrator{Store: s, Holder: "orch-A"}
 	// With no step handlers each state advances trivially.
 	final, err := o.RunToDone(context.Background(), "inv_x", 50)
-	if err != nil { t.Fatal(err) }
-	if final != StateDone { t.Fatalf("final=%s want DONE", final) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final != StateDone {
+		t.Fatalf("final=%s want DONE", final)
+	}
 }
 
 func TestStepHandlerCalledOnce(t *testing.T) {
@@ -45,19 +53,29 @@ func TestStepHandlerCalledOnce(t *testing.T) {
 	}}
 	// First pass runs BUILD.
 	cur, err := o.Resume(context.Background(), "inv_y")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	for cur != StateDone && cur != StateFailed {
 		cur, err = o.RunOnce(context.Background(), "inv_y")
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if calls != 1 { t.Fatalf("BUILD handler called %d times, want 1", calls) }
+	if calls != 1 {
+		t.Fatalf("BUILD handler called %d times, want 1", calls)
+	}
 
 	// Resume a second time: the same investigation is DONE, handler not re-run.
 	calls = 0
 	o2 := &Orchestrator{Store: s, Holder: "orch-B", Steps: o.Steps}
 	cur, _ = o2.Resume(context.Background(), "inv_y")
-	if cur != StateDone { t.Fatalf("expected DONE on resume, got %s", cur) }
-	if calls != 0 { t.Fatalf("handler re-run on resume: calls=%d", calls) }
+	if cur != StateDone {
+		t.Fatalf("expected DONE on resume, got %s", cur)
+	}
+	if calls != 0 {
+		t.Fatalf("handler re-run on resume: calls=%d", calls)
+	}
 }
 
 // Simulates a crash in the middle of BUILD and a fresh process resuming.
@@ -77,28 +95,52 @@ func TestResumeAfterCrashReRunsIncompleteStep(t *testing.T) {
 		},
 	}}
 	_, err := o1.RunToDone(context.Background(), "inv_z", 50)
-	if err == nil { t.Fatal("expected failure on crashing BUILD") }
-	if buildCalls != 1 { t.Fatalf("expected first attempt to call BUILD once, got %d", buildCalls) }
+	if err == nil {
+		t.Fatal("expected failure on crashing BUILD")
+	}
+	if buildCalls != 1 {
+		t.Fatalf("expected first attempt to call BUILD once, got %d", buildCalls)
+	}
 
 	// Repair: reset state to BUILD (as a human or launcher might do after
 	// inspecting failure), then resume with a working handler.
-	if err := s.UpdateState(context.Background(), "inv_z", string(StateBuild)); err != nil { t.Fatal(err) }
+	if err := s.UpdateState(context.Background(), "inv_z", string(StateBuild)); err != nil {
+		t.Fatal(err)
+	}
 	o2 := &Orchestrator{Store: s, Holder: "orch-B", Steps: map[State]StepFn{StateBuild: buildFn}}
 	final, err := o2.RunToDone(context.Background(), "inv_z", 50)
-	if err != nil { t.Fatal(err) }
-	if final != StateDone { t.Fatalf("final=%s want DONE", final) }
-	if buildCalls != 2 { t.Fatalf("expected re-run to call BUILD again, total=%d (want 2)", buildCalls) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final != StateDone {
+		t.Fatalf("final=%s want DONE", final)
+	}
+	if buildCalls != 2 {
+		t.Fatalf("expected re-run to call BUILD again, total=%d (want 2)", buildCalls)
+	}
 }
 
 func TestStepID(t *testing.T) {
 	got := StepID("inv_x", StateBuild, 0)
-	if got != "inv_x/BUILD/0" { t.Fatalf("got %s", got) }
+	if got != "inv_x/BUILD/0" {
+		t.Fatalf("got %s", got)
+	}
 }
 
 func TestStateValidation(t *testing.T) {
-	if !StateIntake.Valid() { t.Fatal("INTAKE should be valid") }
-	if State("NOPE").Valid() { t.Fatal("NOPE should not be valid") }
-	if StateIntake.Next() != StateBuild { t.Fatal("INTAKE->BUILD") }
-	if StateReport.Next() != StateDone { t.Fatal("REPORT->DONE") }
-	if StateDone.Next() != StateDone { t.Fatal("DONE idempotent") }
+	if !StateIntake.Valid() {
+		t.Fatal("INTAKE should be valid")
+	}
+	if State("NOPE").Valid() {
+		t.Fatal("NOPE should not be valid")
+	}
+	if StateIntake.Next() != StateBuild {
+		t.Fatal("INTAKE->BUILD")
+	}
+	if StateReport.Next() != StateDone {
+		t.Fatal("REPORT->DONE")
+	}
+	if StateDone.Next() != StateDone {
+		t.Fatal("DONE idempotent")
+	}
 }

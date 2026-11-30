@@ -43,55 +43,101 @@ const defaultCmdTimeout = 30 * time.Second
 // DockerBin is the docker CLI path. Overridable in tests.
 var DockerBin = "docker"
 
-// Sandbox is a per-investigation Docker environment: one bridge network plus
-// the containers launched inside it. Create one per investigation; Destroy
-// cleans up every labeled resource.
+// Sandbox is a per-investigation Docker environment (spec Section 7.1).
+//
+// Network layout:
+//   - NetworkName (rl-<id>) is created with --internal unless the target
+//     opted in to outbound access (Options.AllowEgress, from target.yaml).
+//     Every container joins it; on an internal network containers can reach
+//     each other but have no route to the internet.
+//   - IngressNetworkName (rl-<id>-ingress) is an ordinary bridge used only
+//     by containers that publish a host port (the rl-lb entry port and the
+//     toxiproxy admin port). Docker cannot publish ports from a container
+//     attached only to an internal network, so those two containers join
+//     both networks; published ports always bind to 127.0.0.1.
+//
+// Target containers therefore never sit on a network with a route out.
 type Sandbox struct {
-	InvestigationID string
-	NetworkName     string
+	InvestigationID    string
+	NetworkName        string
+	IngressNetworkName string
+	Options            Options
 }
 
-// New returns a Sandbox for investigation id invID. It does not create the
-// network until Create is called.
+// Options configures a sandbox.
+type Options struct {
+	// AllowEgress makes the main sandbox network a normal bridge, so target
+	// containers can reach the internet. Off by default; only a target.yaml
+	// opt-in (network.egress: true) should set it.
+	AllowEgress bool
+}
+
+// New returns a Sandbox for investigation id invID with default options
+// (no outbound internet). It does not create networks until Create is called.
 func New(invID string) *Sandbox {
+	return NewWithOptions(invID, Options{})
+}
+
+// NewWithOptions is New with explicit options.
+func NewWithOptions(invID string, opts Options) *Sandbox {
 	return &Sandbox{
-		InvestigationID: invID,
-		NetworkName:     NamePrefix + invID,
+		InvestigationID:    invID,
+		NetworkName:        NamePrefix + invID,
+		IngressNetworkName: NamePrefix + invID + "-ingress",
+		Options:            opts,
 	}
 }
 
-// Create creates the labeled Docker network. Idempotent: if the network already
-// exists with the same investigation label it returns nil; if it exists
-// unlabeled or labeled for a different investigation it returns an error.
+// Create creates the labeled sandbox network (internal unless AllowEgress).
+// Idempotent: if the network already exists with the same investigation
+// label it returns nil; if it exists unlabeled or labeled for a different
+// investigation it returns an error. The ingress network is created lazily
+// by the first Launch that publishes a port.
 func (s *Sandbox) Create(ctx context.Context) error {
-	existing, err := s.networkInvestigation(ctx)
+	return s.ensureNetwork(ctx, s.NetworkName, !s.Options.AllowEgress)
+}
+
+// NetworkCreateArgs returns the docker CLI args used to create the main
+// sandbox network. Exposed for tests.
+func (s *Sandbox) NetworkCreateArgs() []string {
+	return s.networkCreateArgs(s.NetworkName, !s.Options.AllowEgress)
+}
+
+func (s *Sandbox) networkCreateArgs(name string, internal bool) []string {
+	args := []string{"network", "create", "--driver", "bridge"}
+	if internal {
+		args = append(args, "--internal")
+	}
+	return append(args,
+		"--label", fmt.Sprintf("%s=%s", LabelInvestigation, s.InvestigationID),
+		"--label", fmt.Sprintf("%s=true", LabelManaged),
+		name,
+	)
+}
+
+func (s *Sandbox) ensureNetwork(ctx context.Context, name string, internal bool) error {
+	existing, err := s.networkInvestigation(ctx, name)
 	if err == nil {
 		if existing == s.InvestigationID {
 			return nil
 		}
-		return fmt.Errorf("network %s already exists with investigation=%q", s.NetworkName, existing)
+		return fmt.Errorf("network %s already exists with investigation=%q", name, existing)
 	}
 	if !errors.Is(err, errNotFound) {
 		return err
 	}
-	args := []string{"network", "create",
-		"--driver", "bridge",
-		"--label", fmt.Sprintf("%s=%s", LabelInvestigation, s.InvestigationID),
-		"--label", fmt.Sprintf("%s=true", LabelManaged),
-		s.NetworkName,
-	}
-	_, err = runDocker(ctx, 0, args...)
+	_, err = runDocker(ctx, 0, s.networkCreateArgs(name, internal)...)
 	return err
 }
 
-// networkInvestigation returns the investigation label on the sandbox network.
+// networkInvestigation returns the investigation label on a network.
 // Returns errNotFound if the network does not exist.
 var errNotFound = errors.New("not found")
 
-func (s *Sandbox) networkInvestigation(ctx context.Context) (string, error) {
+func (s *Sandbox) networkInvestigation(ctx context.Context, name string) (string, error) {
 	out, err := runDocker(ctx, 0, "network", "inspect",
 		"--format", fmt.Sprintf("{{ index .Labels %q }}", LabelInvestigation),
-		s.NetworkName,
+		name,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "No such network") || strings.Contains(err.Error(), "not found") {
@@ -139,9 +185,11 @@ type LaunchSpec struct {
 	CpusetCPUs string
 	// MemoryMB sets --memory in megabytes. Zero means unset.
 	MemoryMB int
-	// Ports publishes "hostPort:containerPort" pairs on 127.0.0.1 only.
-	// Keep this empty for in-sandbox containers; only use for the LB or
-	// toxiproxy admin.
+	// Ports publishes "hostPort:containerPort" pairs on 127.0.0.1 only
+	// (hostPort may be empty for a random port: ":8080"). Keep this empty
+	// for target containers; only Redline's own rl-lb entry and toxiproxy
+	// admin publish. A container with Ports also joins the ingress bridge,
+	// which has a route out, so never set Ports on a target container.
 	Ports []string
 	// Readiness is the health check.
 	Readiness ReadinessCheck
@@ -176,9 +224,19 @@ func (s *Sandbox) Launch(ctx context.Context, spec LaunchSpec) (*Container, erro
 	if alias == "" {
 		alias = spec.Name
 	}
-	args := []string{"run", "-d",
+	// Ingress containers start on the ingress bridge (so -p publishing works)
+	// and are attached to the internal network before they start.
+	ingress := len(spec.Ports) > 0
+	primary := s.NetworkName
+	if ingress {
+		if err := s.ensureNetwork(ctx, s.IngressNetworkName, false); err != nil {
+			return nil, err
+		}
+		primary = s.IngressNetworkName
+	}
+	args := []string{"create",
 		"--name", name,
-		"--network", s.NetworkName,
+		"--network", primary,
 		"--network-alias", alias,
 		"--label", fmt.Sprintf("%s=%s", LabelInvestigation, s.InvestigationID),
 		"--label", fmt.Sprintf("%s=true", LabelManaged),
@@ -215,9 +273,19 @@ func (s *Sandbox) Launch(ctx context.Context, spec LaunchSpec) (*Container, erro
 	args = append(args, spec.Cmd...)
 	out, err := runDocker(ctx, 0, args...)
 	if err != nil {
-		return nil, fmt.Errorf("docker run %s: %w", name, err)
+		return nil, fmt.Errorf("docker create %s: %w", name, err)
 	}
 	id := strings.TrimSpace(out)
+	if ingress {
+		if _, err := runDocker(ctx, 0, "network", "connect", "--alias", alias, s.NetworkName, id); err != nil {
+			_, _ = runDocker(context.Background(), 0, "rm", "-f", id)
+			return nil, fmt.Errorf("connect %s to %s: %w", name, s.NetworkName, err)
+		}
+	}
+	if _, err := runDocker(ctx, 0, "start", id); err != nil {
+		_, _ = runDocker(context.Background(), 0, "rm", "-f", id)
+		return nil, fmt.Errorf("docker start %s: %w", name, err)
+	}
 	return &Container{ID: id, Name: name, Alias: alias}, nil
 }
 

@@ -1,5 +1,5 @@
 notes/
-runs/
+/runs/
 .claude/
 CLAUDE.md
 .DS_Store
@@ -16,3 +16,7 @@ internal/api/dist/assets/
 .env
 .env.*
 bench/external/osdi22-src/
+/rl-load
+/rl-lb
+/redline
+internal/api/dist/bundles/

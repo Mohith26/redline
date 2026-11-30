@@ -1,153 +1,127 @@
-// EdgeMap is the 2D region plot on the Finding page. Columns are load
-// multipliers (0.8x .. 1.6x by default), rows are capacity_loss (0 to 4).
-// Each cell is colour-coded by verdict (stable/recovering/collapsed) and
-// labelled with the compact verdict glyph. Drawn in SVG so it scales
-// cleanly inside the finding article without a canvas resize dance.
-//
-// Why a region plot? The spec's Section 4.3 wants a reader to see at a
-// glance "where the service lives" on the load x fault plane. Rectangles
-// with a consistent legend are the smallest shape that communicates it.
+// EdgeMap renders edge_map.json exactly: one cell per grid entry, colored
+// by the verdict the judge recorded there. Cells without a recorded verdict
+// are drawn as "unmeasured". grid[i][j]: i indexes axes[0] (x), j axes[1] (y).
 
-import type { Finding } from '../lib/api';
+import type { EdgeMapData } from '../lib/api';
 
-export type Verdict = 'stable' | 'recovering' | 'collapsed';
+export type CellKind = 'stable' | 'recovering' | 'collapsed' | 'inconclusive' | 'unmeasured';
 
-export interface EdgeMapCell {
-  load: number;
-  capacity_loss: number;
-  verdict: Verdict;
-  // Optional reference to a run id so clicking opens that run.
-  run_id?: string;
+export function cellKind(v: string | null | undefined): CellKind {
+  if (!v) return 'unmeasured';
+  const s = v.toUpperCase();
+  if (s === 'STABLE') return 'stable';
+  if (s.startsWith('METASTABLE') || s === 'CRASH_LOOP') return 'collapsed';
+  if (s === 'COLLAPSE_RECOVERED' || s === 'DEGRADED_RECOVERED') return 'recovering';
+  if (s === 'INCONCLUSIVE') return 'inconclusive';
+  return 'unmeasured';
 }
 
-export interface EdgeMapProps {
-  cells: EdgeMapCell[];
-  highlight?: { load: number; capacity_loss: number };
-  // If present, draw a crosshair at this (load, capacity_loss).
-  onCellClick?: (cell: EdgeMapCell) => void;
-}
+const fill: Record<CellKind, string> = {
+  stable: 'var(--green-soft)',
+  recovering: 'var(--amber-soft)',
+  collapsed: 'var(--red-soft)',
+  inconclusive: 'url(#hatch)',
+  unmeasured: 'transparent',
+};
+const stroke: Record<CellKind, string> = {
+  stable: 'var(--green)',
+  recovering: 'var(--amber)',
+  collapsed: 'var(--red)',
+  inconclusive: 'var(--line-strong)',
+  unmeasured: 'var(--line-strong)',
+};
 
-const DEFAULT_LOADS = [0.8, 1.0, 1.2, 1.4, 1.6];
-const DEFAULT_CAPLOSS = [0, 1, 2, 3, 4];
-
-export function EdgeMap({ cells, highlight, onCellClick }: EdgeMapProps) {
-  const loads = Array.from(new Set(cells.map((c) => c.load))).sort((a, b) => a - b);
-  const capLosses = Array.from(new Set(cells.map((c) => c.capacity_loss))).sort((a, b) => a - b);
-  const xs = loads.length ? loads : DEFAULT_LOADS;
-  const ys = capLosses.length ? capLosses : DEFAULT_CAPLOSS;
-  const W = 340;
-  const H = 220;
-  const padL = 36, padR = 8, padT = 8, padB = 28;
-  const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
-  const cellW = innerW / xs.length;
-  const cellH = innerH / ys.length;
-
-  const lookup = new Map<string, EdgeMapCell>();
-  for (const c of cells) lookup.set(`${c.load}:${c.capacity_loss}`, c);
-
+export function EdgeMap({ data, onRun }: { data: EdgeMapData; onRun?: (run: string) => void }) {
+  const [ax, ay] = data.axes;
+  const xs = ax?.values ?? [];
+  const ys = ay?.values ?? [];
+  const W = 640;
+  const H = 360;
+  const L = 70;
+  const B = 50;
+  const T = 14;
+  const R = 14;
+  const cw = (W - L - R) / Math.max(1, xs.length);
+  const ch = (H - T - B) / Math.max(1, ys.length);
+  const counts: Record<CellKind, number> = { stable: 0, recovering: 0, collapsed: 0, inconclusive: 0, unmeasured: 0 };
+  xs.forEach((_, i) => ys.forEach((_, j) => counts[cellKind(data.grid?.[i]?.[j])]++));
+  let frontierX: number | null = null;
+  if (data.frontier_load != null && xs.length > 1) {
+    const f = data.frontier_load;
+    for (let i = 0; i < xs.length - 1; i++) {
+      if (f >= xs[i] && f <= xs[i + 1]) {
+        frontierX = L + cw * (i + 0.5 + (f - xs[i]) / (xs[i + 1] - xs[i]));
+      }
+    }
+  }
   return (
-    <svg className="edge-map-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="load vs capacity loss edge map">
-      {/* row labels (capacity_loss) */}
-      {ys.map((y, i) => (
-        <text key={`ry-${y}`} x={padL - 6} y={padT + (ys.length - 1 - i) * cellH + cellH / 2 + 3} textAnchor="end" fontSize="10" fill="var(--fg-muted)">
-          -{y}
-        </text>
-      ))}
-      {/* col labels (load) */}
-      {xs.map((x, i) => (
-        <text key={`cx-${x}`} x={padL + i * cellW + cellW / 2} y={H - padB + 14} textAnchor="middle" fontSize="10" fill="var(--fg-muted)">
-          {x.toFixed(1)}x
-        </text>
-      ))}
-      {/* axis titles */}
-      <text x={padL + innerW / 2} y={H - 4} textAnchor="middle" fontSize="10" fill="var(--fg-dim)">
-        load multiplier
-      </text>
-      <text x={10} y={padT + innerH / 2} textAnchor="middle" fontSize="10" fill="var(--fg-dim)" transform={`rotate(-90 10 ${padT + innerH / 2})`}>
-        capacity loss
-      </text>
-      {/* cells */}
-      {ys.map((y, yi) =>
-        xs.map((x, xi) => {
-          const cell = lookup.get(`${x}:${y}`);
-          const verdict = cell?.verdict ?? 'stable';
-          const cx = padL + xi * cellW;
-          const cy = padT + (ys.length - 1 - yi) * cellH;
-          return (
-            <g key={`c-${x}-${y}`} onClick={() => cell && onCellClick?.(cell)} style={{ cursor: cell && onCellClick ? 'pointer' : 'default' }}>
-              <rect x={cx + 1} y={cy + 1} width={cellW - 2} height={cellH - 2} rx={3} className={`edge-cell-svg v-${verdict}`} />
-              <text x={cx + cellW / 2} y={cy + cellH / 2 + 3} textAnchor="middle" fontSize="11" className={`edge-glyph v-${verdict}`}>
-                {glyphFor(verdict)}
-              </text>
-            </g>
-          );
-        }),
-      )}
-      {/* highlight crosshair */}
-      {highlight && (() => {
-        const xi = xs.indexOf(nearest(highlight.load, xs));
-        const yi = ys.indexOf(nearest(highlight.capacity_loss, ys));
-        if (xi < 0 || yi < 0) return null;
-        const cx = padL + xi * cellW + cellW / 2;
-        const cy = padT + (ys.length - 1 - yi) * cellH + cellH / 2;
-        return (
+    <div className="plot" data-testid="edge-map">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`edge map over ${ax?.lever} and ${ay?.lever}`}>
+        <defs>
+          <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="7" height="7" fill="var(--surface-2)" />
+            <line x1="0" y1="0" x2="0" y2="7" stroke="var(--line-strong)" strokeWidth="2" />
+          </pattern>
+        </defs>
+        {xs.map((xv, i) =>
+          ys.map((yv, j) => {
+            const k = cellKind(data.grid?.[i]?.[j]);
+            const x = L + i * cw;
+            const y = T + (ys.length - 1 - j) * ch;
+            const run = data.runs?.[i]?.[j] ?? null;
+            return (
+              <g key={`${i}-${j}`} data-kind={k}>
+                <rect x={x + 3} y={y + 3} width={cw - 6} height={ch - 6} rx={8} fill={fill[k]} stroke={stroke[k]} strokeOpacity={k === 'unmeasured' ? 0.8 : 0.55} strokeDasharray={k === 'unmeasured' ? '4 4' : undefined}>
+                  <title>{`${ax.lever}=${xv}, ${ay.lever}=${yv}: ${data.grid?.[i]?.[j] || 'unmeasured'}`}</title>
+                </rect>
+                {k !== 'unmeasured' && (
+                  <circle
+                    className="dot"
+                    cx={x + cw / 2}
+                    cy={y + ch / 2}
+                    r={5}
+                    fill={k === 'inconclusive' ? 'var(--text-3)' : stroke[k]}
+                    onClick={() => run && onRun?.(run)}
+                    style={{ cursor: run ? 'pointer' : 'default' }}
+                  />
+                )}
+              </g>
+            );
+          }),
+        )}
+        {frontierX != null && (
           <g>
-            <circle cx={cx} cy={cy} r={Math.min(cellW, cellH) * 0.42} fill="none" stroke="var(--accent)" strokeWidth={2} />
-            <line x1={cx - 10} y1={cy} x2={cx + 10} y2={cy} stroke="var(--accent)" strokeWidth={1.5} />
-            <line x1={cx} y1={cy - 10} x2={cx} y2={cy + 10} stroke="var(--accent)" strokeWidth={1.5} />
+            <line x1={frontierX} x2={frontierX} y1={T} y2={H - B} stroke="var(--red)" strokeWidth={2} />
+            <text className="tick" x={frontierX + 6} y={T + 12} style={{ fill: 'var(--red-ink)' }}>
+              traced frontier {data.frontier_load!.toFixed(2)}x
+            </text>
           </g>
-        );
-      })()}
-    </svg>
+        )}
+        {xs.map((xv, i) => (
+          <text key={i} className="tick" x={L + i * cw + cw / 2} y={H - B + 18} textAnchor="middle">
+            {xv}
+            {ax.lever === 'load' ? 'x' : ''}
+          </text>
+        ))}
+        {ys.map((yv, j) => (
+          <text key={j} className="tick" x={L - 12} y={T + (ys.length - 1 - j) * ch + ch / 2 + 4} textAnchor="end">
+            {yv}
+          </text>
+        ))}
+        <text className="axis-title" x={L + (W - L - R) / 2} y={H - 8} textAnchor="middle">
+          {ax?.lever?.replace(/_/g, ' ')}
+        </text>
+        <text className="axis-title" transform={`translate(16 ${T + (H - T - B) / 2}) rotate(-90)`} textAnchor="middle">
+          {ay?.lever?.replace(/_/g, ' ')}
+        </text>
+      </svg>
+      <div className="legend">
+        <span><i style={{ background: 'var(--green-soft)', border: '1px solid var(--green)' }} />stable {counts.stable}</span>
+        <span><i style={{ background: 'var(--amber-soft)', border: '1px solid var(--amber)' }} />recovering {counts.recovering}</span>
+        <span><i style={{ background: 'var(--red-soft)', border: '1px solid var(--red)' }} />collapsed, stays down {counts.collapsed}</span>
+        <span><i style={{ background: 'var(--surface-3)' }} />inconclusive {counts.inconclusive}</span>
+        <span><i style={{ border: '1px dashed var(--line-strong)' }} />unmeasured {counts.unmeasured}</span>
+      </div>
+    </div>
   );
-}
-
-function glyphFor(v: Verdict): string {
-  switch (v) {
-    case 'stable': return '.';
-    case 'recovering': return '~';
-    case 'collapsed': return 'X';
-  }
-}
-
-function nearest(value: number, choices: number[]): number {
-  let best = choices[0];
-  let bestD = Infinity;
-  for (const c of choices) {
-    const d = Math.abs(c - value);
-    if (d < bestD) { bestD = d; best = c; }
-  }
-  return best;
-}
-
-// buildDemoCells is used by the Finding page when no real edge map is
-// attached. It makes the collapse frontier visible: as you move right
-// (more load) or down (more fault) the service moves through stable ->
-// recovering -> collapsed. The anchor cell is picked from the finding's
-// edge metadata so the highlight sits on the known failure point.
-export function buildDemoCells(finding: Finding): EdgeMapCell[] {
-  const loads = [0.8, 1.0, 1.2, 1.4, 1.6];
-  const caps = [0, 1, 2, 3, 4];
-  const out: EdgeMapCell[] = [];
-  for (const load of loads) {
-    for (const capacity_loss of caps) {
-      // Score increases with both axes; higher score -> worse verdict.
-      const score = (load - 0.8) * 1.0 + capacity_loss * 0.5;
-      let verdict: Verdict = 'stable';
-      if (score >= 1.8) verdict = 'collapsed';
-      else if (score >= 0.9) verdict = 'recovering';
-      out.push({ load, capacity_loss, verdict });
-    }
-  }
-  // Nudge: the finding knows its own observed verdict; make sure the
-  // anchor cell is at least recovering, since the finding exists.
-  const anchorLoad = Number(finding.edge?.load ?? 1.4);
-  const anchorCap = Number(finding.edge?.capacity_loss ?? 2);
-  for (const c of out) {
-    if (Math.abs(c.load - anchorLoad) < 0.05 && c.capacity_loss === anchorCap) {
-      c.verdict = 'collapsed';
-    }
-  }
-  return out;
 }

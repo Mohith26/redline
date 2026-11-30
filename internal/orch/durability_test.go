@@ -113,8 +113,12 @@ func TestS5_MidStepCrashIsReRun(t *testing.T) {
 	o2 := &Orchestrator{Store: s, Holder: "B", Steps: o1.Steps}
 	final, err := o2.RunToDone(context.Background(), "inv_mid", 50)
 	must(t, err)
-	if final != StateDone { t.Fatalf("final=%s", final) }
-	if buildCalls != 2 { t.Fatalf("BUILD calls = %d, want 2 (first crash + re-run)", buildCalls) }
+	if final != StateDone {
+		t.Fatalf("final=%s", final)
+	}
+	if buildCalls != 2 {
+		t.Fatalf("BUILD calls = %d, want 2 (first crash + re-run)", buildCalls)
+	}
 }
 
 // --- helpers ---
@@ -122,22 +126,33 @@ func TestS5_MidStepCrashIsReRun(t *testing.T) {
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "r.db"))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { s.Close() })
 	return s
 }
 
-func must(t *testing.T, err error) { t.Helper(); if err != nil { t.Fatal(err) } }
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func done(t *testing.T, s *store.Store, id string) bool {
 	t.Helper()
 	inv, err := s.GetInvestigation(context.Background(), id)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return State(inv.State).IsTerminal()
 }
 
 func itoa(i int) string {
-	if i == 0 { return "0" }
+	if i == 0 {
+		return "0"
+	}
 	var buf [20]byte
 	n := len(buf)
 	for i > 0 {

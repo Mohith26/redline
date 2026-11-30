@@ -1,177 +1,151 @@
-// StartPage is the home screen: a single input ("paste a GitHub repo
-// or path to compose.yaml"), three example chips sourced from the
-// server's /api/examples endpoint (which scans bench/targets so the
-// server never hard-codes a target name), and a "watch a recorded
-// investigation" fallback.
-//
-// On submit we POST to /api/investigations which returns the new id,
-// then route to /investigation/<id>. The orchestrator is not wired in
-// yet; the live view falls back to the demo SSE stream for the created
-// id. That matches the existing behaviour so the UI chain always works.
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { api, type Example, type Investigation } from '../lib/api';
+import type { ReplayBundle } from '../types/replay';
+import { ReplayPlayer } from '../components/ReplayPlayer';
+import { fmtDate, fmtLoad, fmtPct, goodputColor, shortRun } from '../lib/format';
 
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-
-import {
-  createInvestigation,
-  getExamples,
-  listInvestigations,
-} from '../lib/api';
-import type { Example, InvestigationSummary } from '../lib/api';
-import { formatRelative } from '../lib/format';
+// Example chips: Section 17.2 names these three; any that are not on disk
+// are replaced by other discovered targets.
+const PREFERRED = ['mailgate', 'retrystorm', 'stampede'];
 
 export function StartPage() {
   const nav = useNavigate();
-  const [link, setLink] = useState('');
-  const [profile, setProfile] = useState('fast');
+  const [target, setTarget] = useState('');
+  const [profile, setProfile] = useState<'fast' | 'standard'>('fast');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
   const [examples, setExamples] = useState<Example[]>([]);
-  const [examplesLoading, setExamplesLoading] = useState(true);
-  const [recent, setRecent] = useState<InvestigationSummary[]>([]);
+  const [invs, setInvs] = useState<Investigation[] | null>(null);
+  const [featured, setFeatured] = useState<{ id: string; reason: string } | null>(null);
+  const [featuredInv, setFeaturedInv] = useState<Investigation | null>(null);
+  const [bundle, setBundle] = useState<ReplayBundle | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    getExamples()
-      .then((es) => {
-        if (!cancelled) setExamples(es);
+    api.examples().then((r) => setExamples(r.examples)).catch(() => setExamples([]));
+    api.investigations().then((r) => setInvs(r.investigations)).catch(() => setInvs([]));
+    api
+      .featured()
+      .then(async (f) => {
+        setFeatured(f);
+        const [inv, b] = await Promise.all([api.investigation(f.id), api.replay(f.id)]);
+        setFeaturedInv(inv.investigation);
+        setBundle(b);
       })
-      .catch(() => {
-        // Non-fatal; just hide the chips if the server isn't up.
-      })
-      .finally(() => {
-        if (!cancelled) setExamplesLoading(false);
-      });
-    listInvestigations()
-      .then((xs) => {
-        if (!cancelled) setRecent(xs);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+      .catch(() => setFeatured(null));
   }, []);
 
-  // Pick three "featured" examples for the chip row. Prefer ones with a
-  // non-empty description so we don't surface placeholder dirs.
-  const featured = useMemo(() => {
-    const scored = examples.map((e) => ({ ...e, score: e.description ? 1 : 0 }));
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 3);
-  }, [examples]);
+  const chips = [
+    ...PREFERRED.map((n) => examples.find((e) => e.name === n)).filter(Boolean),
+    ...examples.filter((e) => !PREFERRED.includes(e.name) && !e.name.startsWith('clean')),
+  ].slice(0, 3) as Example[];
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const target = link.trim();
-    if (!target) return;
-    await launch(target);
-  }
-
-  async function launch(target: string) {
-    setBusy(true);
+  const start = async () => {
     setErr(null);
+    setBusy(true);
     try {
-      const inv = await createInvestigation(target, profile);
-      nav(`/investigation/${encodeURIComponent(inv.id)}?target=${encodeURIComponent(target)}`);
+      const r = await api.start(target, profile);
+      nav(`/investigation/${r.id}`);
     } catch (e) {
-      // Even if the POST fails (e.g. the server isn't up) still route
-      // to the demo investigation so the user can see the UI.
       setErr((e as Error).message);
-      nav(`/investigation/demo?target=${encodeURIComponent(target)}`);
     } finally {
       setBusy(false);
     }
-  }
+  };
+
+  const kr = featuredInv?.runs.find((r) => r.id === featuredInv.key_run);
 
   return (
-    <div className="narrow start-hero">
-      <h1>Find what makes it collapse, then what keeps it there.</h1>
-      <p className="sub">
-        Paste a GitHub repo, image, or compose file. Redline will build it, drive it, and
-        hunt for the conditions that take it down and keep it down.
-      </p>
-      <form className="start-input" onSubmit={submit}>
-        <input
-          type="text"
-          placeholder="github.com/you/your-service, an image, or path/to/compose.yaml"
-          value={link}
-          onChange={(e) => setLink(e.target.value)}
-          aria-label="paste a link"
-          disabled={busy}
-        />
-        <select
-          value={profile}
-          onChange={(e) => setProfile(e.target.value)}
-          aria-label="profile"
-          className="profile-select"
-          disabled={busy}
+    <div className="page">
+      <section className="start-hero">
+        <h1 className="h-display">Find the load that breaks your service, and the reason it stays broken.</h1>
+        <p className="lede" style={{ marginTop: 18 }}>
+          Redline builds the service in a local sandbox, drives open-loop traffic at a small fleet, and tests each suspected mechanism against the
+          running system. Only the deterministic judge can confirm a collapse.
+        </p>
+        <form
+          className="start-input"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void start();
+          }}
         >
-          <option value="fast">fast (10 m)</option>
-          <option value="thorough">thorough (30 m)</option>
-          <option value="deep">deep (2 h)</option>
-        </select>
-        <button type="submit" className="primary" disabled={busy || !link.trim()}>
-          {busy ? 'starting' : 'start'}
-        </button>
-      </form>
-      {err && (
-        <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
-          server not reachable: {err}. Routed to the demo investigation instead.
-        </div>
-      )}
-      <div className="chips" aria-label="example targets">
-        {examplesLoading && <span className="chip chip-loading">loading examples</span>}
-        {!examplesLoading && featured.length === 0 && (
-          <span className="chip chip-empty">no examples found; run from the project root</span>
-        )}
-        {featured.map((ex) => (
-          <button
-            key={ex.name}
-            type="button"
-            className="chip"
-            onClick={() => launch(ex.path)}
-            disabled={busy}
-            title={ex.description}
-          >
-            {ex.name}
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--text-3)" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+            <path d="M7.5 10.5l3-3M6 8.5L4.6 9.9a2.5 2.5 0 003.5 3.5L9.5 12M12 9.5l1.4-1.4a2.5 2.5 0 00-3.5-3.5L8.5 6" />
+          </svg>
+          <input
+            aria-label="target"
+            placeholder="Paste a GitHub repo, image, or compose file"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+          />
+          <div className="seg" role="group" aria-label="profile">
+            {(['fast', 'standard'] as const).map((p) => (
+              <button type="button" key={p} className={profile === p ? 'on' : ''} onClick={() => setProfile(p)}>
+                {p === 'fast' ? 'Fast' : 'Standard'}
+              </button>
+            ))}
+          </div>
+          <button className="btn primary" type="submit" disabled={busy || !target.trim()}>
+            {busy ? 'Starting' : 'Start'}
           </button>
-        ))}
-      </div>
-      <div className="watch">
-        <button type="button" className="button" onClick={() => nav('/replay/demo')}>
-          watch a recorded investigation
-        </button>
-      </div>
-      {examples.length > featured.length && (
-        <section className="examples-all" aria-label="all examples">
-          <h3>all bench targets</h3>
-          <ul>
-            {examples.map((ex) => (
-              <li key={ex.name}>
-                <button type="button" onClick={() => launch(ex.path)} disabled={busy}>
-                  <strong>{ex.name}</strong>
-                  {ex.description && <span className="desc muted"> &middot; {ex.description}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
+        </form>
+        {err && (
+          <div className="error-box" role="alert" style={{ marginTop: 14 }}>
+            Could not start: {err}
+          </div>
+        )}
+        <div className="start-row">
+          {chips.map((c) => (
+            <button key={c.name} type="button" className="ex-chip" onClick={() => setTarget(c.path)} title={c.description}>
+              {c.name}
+            </button>
+          ))}
+          <span style={{ flex: 1 }} />
+          {featured && (
+            <Link className="btn ghost" to={`/investigation/${featured.id}`}>
+              Watch a recorded investigation
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 3l4 4-4 4" /></svg>
+            </Link>
+          )}
+        </div>
+      </section>
+
+      {bundle && featuredInv && kr && (
+        <section className="start-stage">
+          <div className="stage-caption">
+            <div>
+              <span style={{ fontWeight: 600 }}>{featuredInv.target}</span>
+              <span className="muted"> at {fmtLoad(kr.load_x)} of its baseline, recorded {fmtDate(featuredInv.created_at)}</span>
+            </div>
+            <Link to={`/finding/${featuredInv.id}`} className="small muted">Open finding</Link>
+          </div>
+          <ReplayPlayer bundle={bundle} topoHeight={300} speeds={[1, 4]} compact />
         </section>
       )}
-      {recent.length > 0 && (
-        <section className="recent" aria-label="recent investigations">
-          <h3>recent investigations</h3>
-          <ul>
-            {recent.slice(0, 6).map((inv) => (
-              <li key={inv.id}>
-                <button type="button" onClick={() => nav(`/investigation/${inv.id}`)}>
-                  <strong>{inv.target?.ref ?? inv.id}</strong>
-                  <span className="dim"> &middot; {inv.state}</span>
-                  <span className="dim"> &middot; {formatRelative(inv.created_at)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+
+      <section className="inv-list">
+        <div className="stage-caption">
+          <h2 className="h-section">Investigations on disk</h2>
+          <span className="faint small">{invs ? `${invs.length} found` : ''}</span>
+        </div>
+        {invs && invs.length === 0 && <div className="empty">No investigations in the runs directory yet. Start one above.</div>}
+        {invs?.map((inv) => {
+          const k = inv.runs.find((r) => r.id === inv.key_run);
+          return (
+            <Link key={inv.id} to={inv.finding_id ? `/finding/${inv.id}` : `/investigation/${inv.id}`} className="inv-row">
+              <span className="tgt">{inv.target}</span>
+              <span className="muted small hide-n" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {inv.headline ?? inv.target_ref}
+              </span>
+              <span className="small hide-n num" style={{ color: k ? goodputColor(k.stats.goodput_tail) : undefined }}>
+                {k ? `${shortRun(k.id, k.started_at).replace(/ at .*/, '')}: ${fmtPct(k.stats.goodput_tail)} at ${fmtLoad(k.load_x)}` : ''}
+              </span>
+              <span className="faint small num" style={{ textAlign: 'right' }}>{fmtDate(inv.created_at)}</span>
+            </Link>
+          );
+        })}
+      </section>
     </div>
   );
 }

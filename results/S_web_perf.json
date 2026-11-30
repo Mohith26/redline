@@ -1,0 +1,23 @@
+{
+  "study": "S_web_perf",
+  "title": "Topology canvas frame rate with 200 particles (Section 17.3)",
+  "measured_at": "2026-11-30T13:28:00Z",
+  "command": "redline serve --port 7086 --runs-dir /tmp/rl-web2/runs --root-dir <repo>; open http://127.0.0.1:7086/lab/perf?particles=200&seconds=8 at a 1440x900 viewport; read window.__redlinePerf",
+  "method": "requestAnimationFrame timestamps over 8 s after a 1 s warmup, while TopologyCanvas holds exactly 200 particles alive on the topology of a recorded retrystorm run (canvas 2D, devicePixelRatio 2)",
+  "bundle": "/bundles/retrystorm-agg-100-1796031468067608000.replay.json.gz",
+  "browser": "Chrome 158 on macOS (Aside browser), display refresh 120 Hz",
+  "viewport": "1440x900",
+  "dpr": 2,
+  "particles": 200,
+  "seconds": 8.0082,
+  "frames": 958,
+  "fps_mean": 119.63,
+  "frame_ms_p50": 8.3,
+  "frame_ms_p95": 9.3,
+  "frame_ms_p99": 9.3,
+  "frame_ms_max": 33.6,
+  "frames_over_20ms": 1,
+  "target_fps": 60,
+  "meets_target": true,
+  "note": "The browser runs at the 120 Hz display refresh, so 60 fps is a floor, not a cap. One frame over 20 ms in 958."
+}

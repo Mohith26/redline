@@ -1,44 +1,54 @@
-// Small formatting helpers used across pages. Shared so numbers look
-// the same everywhere (budget rails, bench cells, before/after table).
+// Number formatting. Inputs are always measured values; these helpers only
+// choose precision and units.
 
-export function formatSeconds(s: number | null | undefined): string {
-  if (s == null || !Number.isFinite(s)) return '-';
-  if (s < 60) return `${Math.round(s)}s`;
+export function fmtPct(x: number): string {
+  if (!Number.isFinite(x)) return 'n/a';
+  const p = x * 100;
+  return `${p >= 99.95 || p < 0.05 ? p.toFixed(0) : p.toFixed(1)}%`;
+}
+
+export function fmtNum(x: number, digits = 0): string {
+  if (!Number.isFinite(x)) return 'n/a';
+  return x.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+}
+
+export function fmtLoad(x: number | undefined): string {
+  if (x == null || !Number.isFinite(x)) return 'n/a';
+  return `${x.toFixed(2)}x`;
+}
+
+export function fmtDuration(s: number): string {
+  if (!Number.isFinite(s) || s < 0) return 'n/a';
+  if (s < 60) return `${s.toFixed(0)} s`;
   const m = Math.floor(s / 60);
-  const sec = Math.round(s - m * 60);
-  return `${m}m ${sec.toString().padStart(2, '0')}s`;
+  const r = Math.round(s % 60);
+  if (m < 60) return `${m} m ${r.toString().padStart(2, '0')} s`;
+  return `${Math.floor(m / 60)} h ${(m % 60).toString().padStart(2, '0')} m`;
 }
 
-export function formatPercent(p: number | null | undefined, digits = 0): string {
-  if (p == null || !Number.isFinite(p)) return '-';
-  return `${(p * 100).toFixed(digits)}%`;
+export function fmtDate(iso?: string): string {
+  if (!iso) return 'n/a';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-export function formatCount(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n)) return '-';
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(Math.round(n));
+// shortRun turns "agg-100-1796031468067608000" into "run 100 @ 09:37:48".
+export function shortRun(id: string, startedAt?: string): string {
+  const m = /^agg-(-?\d+)-(\d+)$/.exec(id);
+  if (!m) return id;
+  const when = startedAt ? new Date(startedAt) : new Date(Number(BigInt(m[2]) / 1000000n));
+  const hh = when.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return `run ${m[1]} at ${hh}`;
 }
 
-export function formatMoney(usd: number | null | undefined): string {
-  if (usd == null || !Number.isFinite(usd)) return '-';
-  if (usd < 0.01) return '$0.00';
-  return `$${usd.toFixed(2)}`;
+export function humanClass(c: string | undefined): string {
+  if (!c) return '';
+  return c.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (s) => s.toUpperCase());
 }
 
-export function formatRelative(iso: string | null | undefined, now = new Date()): string {
-  if (!iso) return '-';
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return '-';
-  const dt = Math.max(0, (now.getTime() - t) / 1000);
-  if (dt < 60) return `${Math.round(dt)}s ago`;
-  if (dt < 3600) return `${Math.round(dt / 60)}m ago`;
-  if (dt < 86400) return `${Math.round(dt / 3600)}h ago`;
-  return `${Math.round(dt / 86400)}d ago`;
-}
-
-// clamp returns v bounded to [lo, hi]. Shared to avoid Math.min/max
-// chains that get hard to read in canvas code.
-export function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
+export function goodputColor(g: number): string {
+  if (g >= 0.9) return 'var(--green)';
+  if (g >= 0.5) return 'var(--amber)';
+  return 'var(--red)';
 }
