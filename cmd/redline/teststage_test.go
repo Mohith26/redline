@@ -11,7 +11,7 @@ type typesTrigger = types.Trigger
 
 // Section 8.3 decision table.
 func TestDecideStatus(t *testing.T) {
-	esc0 := &levelResult{Bad: 0, Runs: 2}
+	esc0 := &levelResult{Bad: 0, Runs: 3, Conclusive: 3}
 	cases := []struct {
 		name        string
 		own         levelResult
@@ -20,7 +20,9 @@ func TestDecideStatus(t *testing.T) {
 		sig, budget bool
 		want, at    string
 	}{
-		{"0/3 own, 0 at escalation -> REFUTED", levelResult{Bad: 0, Runs: 3}, esc0, 0, 0, false, false, StatusRefuted, ""},
+		{"0/3 own, 0/3 at escalation -> REFUTED", levelResult{Bad: 0, Runs: 3, Conclusive: 3}, esc0, 0, 0, false, false, StatusRefuted, ""},
+		{"0/2 own, 0/3 at escalation -> UNRESOLVED (8.3 needs 0 of 3)", levelResult{Bad: 0, Runs: 2, Conclusive: 2}, esc0, 0, 0, false, false, StatusUnresolved, ""},
+		{"0/3 own with one INCONCLUSIVE -> UNRESOLVED", levelResult{Bad: 0, Runs: 3, Conclusive: 2, Inconclusive: 1}, esc0, 0, 0, false, false, StatusUnresolved, ""},
 		{"1/3 own, 0 at escalation -> UNRESOLVED", levelResult{Bad: 1, Runs: 3}, esc0, 0, 0, false, false, StatusUnresolved, ""},
 		{"1/3 own, 1/3 at escalation -> UNRESOLVED", levelResult{Bad: 1, Runs: 3}, &levelResult{Bad: 1, Runs: 3}, 0, 0, false, false, StatusUnresolved, ""},
 		{"2/2 own, controls 2/2 stable, signal -> CONFIRMED", levelResult{Bad: 2, Runs: 2}, nil, 2, 2, true, false, StatusConfirmed, "own"},

@@ -51,9 +51,11 @@ type candidate struct {
 
 // levelResult is the tally at one trigger level.
 type levelResult struct {
-	Bad    int   `json:"bad"`
-	Runs   int   `json:"runs"`
-	Trials []int `json:"trials"`
+	Bad          int   `json:"bad"`
+	Runs         int   `json:"runs"`
+	Conclusive   int   `json:"conclusive"` // runs whose verdict was not INCONCLUSIVE
+	Inconclusive int   `json:"inconclusive"`
+	Trials       []int `json:"trials"`
 }
 
 // hypOutcome is the TEST result for one candidate.
@@ -121,11 +123,13 @@ func decideStatus(own levelResult, esc *levelResult, ctrlStable, ctrlRuns int, s
 		}
 		return StatusUnresolved, "", fmt.Sprintf("trigger reproduced but control STABLE only %d/%d", ctrlStable, ctrlRuns)
 	}
-	if budgetHit && (own.Runs < 2 || esc == nil) {
+	if budgetHit && (own.Conclusive < 3 || esc == nil || esc.Conclusive < 3) && own.Bad < 2 && escBad < 2 {
 		return StatusUnresolved, "", "run budget ended before the candidate was decided"
 	}
-	if own.Bad == 0 && esc != nil && escBad == 0 {
-		return StatusRefuted, "", fmt.Sprintf("bad 0/%d at own trigger and 0/%d at escalation", own.Runs, esc.Runs)
+	// Section 8.3: REFUTED needs the bad verdict in 0 of 3 conclusive repeats
+	// at the hypothesis's own trigger AND 0 of 3 at one escalation step.
+	if own.Bad == 0 && own.Conclusive >= 3 && esc != nil && escBad == 0 && esc.Conclusive >= 3 {
+		return StatusRefuted, "", fmt.Sprintf("bad 0/%d at own trigger and 0/%d at escalation", own.Conclusive, esc.Conclusive)
 	}
 	return StatusUnresolved, "", fmt.Sprintf("bad %d/%d at own trigger, %d/%d at escalation", own.Bad, own.Runs, escBad, runsOf(esc))
 }
@@ -197,37 +201,50 @@ func (rc *runCtx) entryReplicas() int {
 
 func (rc *runCtx) budgetLeft() int { return rc.runBudget - rc.runsUsed }
 
-// repeatLevel runs up to len(seeds) trigger trials with early stopping.
-// pre holds results already measured for this level (e.g. a sweep screen).
+// repeatLevel runs up to 3 conclusive trigger trials (distinct seeds) at one
+// level. It stops early only when the outcome is already decided: 2 bad
+// (reproduced), or 1 bad with no way left to reach 2 (neither reproduced nor
+// refutable). With 0 bad it runs all 3, because REFUTED needs 0 of 3
+// (Section 8.3). An INCONCLUSIVE trial counts for nothing and is replaced by
+// one extra seed (at most 2 extras). pre holds results already measured for
+// this level (e.g. a sweep screen).
 func (rc *runCtx) repeatLevel(ctx context.Context, h types.Hypothesis, kind string, seeds []int64, pre []trialResult) (levelResult, bool, error) {
 	var lr levelResult
-	for _, t := range pre {
+	tally := func(t trialResult) {
 		lr.Runs++
 		lr.Trials = append(lr.Trials, t.N)
+		if t.Verdict.Class == judge.Inconclusive {
+			lr.Inconclusive++
+			return
+		}
+		lr.Conclusive++
 		if isBadFor(t.Verdict.Class, h.PredictedVerdict) {
 			lr.Bad++
 		}
 	}
-	for i := len(pre); i < len(seeds); i++ {
-		if lr.Bad >= 2 || lr.Bad+(len(seeds)-i) < 2 {
+	for _, t := range pre {
+		tally(t)
+	}
+	extra := int64(0)
+	for i := len(pre); ; i++ {
+		left := 3 - lr.Conclusive
+		if lr.Bad >= 2 || left <= 0 || (lr.Bad > 0 && lr.Bad+left < 2) || lr.Inconclusive > 2 {
 			break
 		}
 		if rc.budgetLeft() <= 0 {
 			return lr, true, nil
 		}
-		t, err := rc.runTrial(ctx, h, kind, true, seeds[i])
+		seed := seeds[len(seeds)-1] + 10 + extra
+		if i < len(seeds) {
+			seed = seeds[i]
+		} else {
+			extra++
+		}
+		t, err := rc.runTrial(ctx, h, kind, true, seed)
 		if err != nil {
 			return lr, false, err
 		}
-		lr.Runs++
-		lr.Trials = append(lr.Trials, t.N)
-		if t.Verdict.Class == judge.Inconclusive {
-			// INCONCLUSIVE never counts; it also does not refute.
-			continue
-		}
-		if isBadFor(t.Verdict.Class, h.PredictedVerdict) {
-			lr.Bad++
-		}
+		tally(t)
 	}
 	return lr, false, nil
 }
