@@ -57,14 +57,14 @@ type Config struct {
 type configAlias Config
 
 type configWire struct {
-	ListenAddr      string            `json:"listen_addr"`
-	StatsAddr       string            `json:"stats_addr"`
-	Upstreams       []string          `json:"upstreams"`
-	Policy          Policy            `json:"policy"`
-	UpstreamTimeout string            `json:"upstream_timeout"`
-	OutlierEjection outlierEjectWire  `json:"outlier_ejection"`
-	ActiveHealth    activeHealthWire  `json:"active_health"`
-	Retry           Retry             `json:"retry"`
+	ListenAddr      string           `json:"listen_addr"`
+	StatsAddr       string           `json:"stats_addr"`
+	Upstreams       []string         `json:"upstreams"`
+	Policy          Policy           `json:"policy"`
+	UpstreamTimeout string           `json:"upstream_timeout"`
+	OutlierEjection outlierEjectWire `json:"outlier_ejection"`
+	ActiveHealth    activeHealthWire `json:"active_health"`
+	Retry           Retry            `json:"retry"`
 }
 
 type outlierEjectWire struct {
