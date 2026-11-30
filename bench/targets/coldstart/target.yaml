@@ -4,9 +4,9 @@ port: 8080
 replicas: 6
 dependencies: [cache]
 traffic:
-  baseline_rps: 400
+  baseline_rps: 60
   mix:
-    - {method: GET, path: "/session/s{int:1:3000}", weight: 1.0}
+    - {method: GET, path: "/session/s{user}", weight: 1.0}
   slo_ms: 300
   client_retry: {max: 2, backoff: none, timeout_ms: 1000}
 flush_commands: []

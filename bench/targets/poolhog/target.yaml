@@ -4,9 +4,9 @@ port: 8080
 replicas: 6
 dependencies: [db]
 traffic:
-  baseline_rps: 200
+  baseline_rps: 30
   mix:
-    - {method: GET, path: "/user/{int:1:2000}", weight: 1.0}
+    - {method: GET, path: "/user/{user}", weight: 1.0}
   slo_ms: 500
   client_retry: {max: 1, backoff: none, timeout_ms: 2000}
 flush_commands: []

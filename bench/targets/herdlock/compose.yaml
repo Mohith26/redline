@@ -14,5 +14,5 @@ services:
     environment:
       PORT: "8081"
       APP_MODULE: "idp"
-      IDP_CONCURRENCY: "2"
-      TOKEN_TTL: "15"
+      IDP_CONCURRENCY: "1"
+      TOKEN_TTL: "3"

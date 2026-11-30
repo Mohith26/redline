@@ -46,8 +46,12 @@ app = FastAPI(lifespan=lifespan)
 
 
 async def load_from_db(pid: int):
-    # mild latency so cache hits are visibly cheaper than DB hits
+    # Modeled DB work. The real cost is small; the planted bug is that
+    # concurrent misses do not coalesce, so after FLUSHALL every in-flight
+    # request hits the pool at once. The 100 ms per-query cost here makes
+    # the pool saturate quickly under the trigger's cache-flush event.
     async with state["pg"].acquire() as c:
+        await asyncio.sleep(0.1)
         row = await c.fetchrow("SELECT id,name,price FROM products WHERE id=$1", pid)
     if row is None:
         return None
