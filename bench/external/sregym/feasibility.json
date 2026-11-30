@@ -1,0 +1,20 @@
+{
+ "fits": true,
+ "docker_vm_total_mib": 7934,
+ "docker_vm_available_mib_before_cluster": 5012,
+ "budget_mib": 3584,
+ "kind_node_limits": {"memory_mib": 3584, "memory_swap_mib": 3584, "cpus": 4, "how": "docker update on rl-sregym-control-plane right after kind create"},
+ "kind_version": "v0.32.0", "node_image": "kindest/node:v1.36.1",
+ "empty_cluster_node_mem_mib_docker_stats": 873,
+ "app_deployed_node_mem_gib_docker_stats": 2.17,
+ "app_deployed_node_cgroup_anon_bytes": 1484939264,
+ "app_deployed_node_cgroup_file_bytes": 1860866048,
+ "app_deployed_container_working_set_total_mib": 1135.7,
+ "largest_containers_mib": {"kube-apiserver": 225.8, "each of 6 mongod": "95-116", "kube-controller-manager": 69.2, "etcd": 41.0, "each Go service": "4-11", "each memcached": "3-4"},
+ "pods": 17,
+ "skipped": "jaeger all-in-one (services dial otel-collector.observe, which is not deployed, so jaeger is unused)",
+ "images": "ghcr.io/sregym/blueprint-hotel:20260913-* are multi-arch (amd64 + arm64), so they run natively on Apple Silicon",
+ "capacity_probe_warm_drill_config": "rl-load ramp 200 to 4000 rps from a container on the kind network: goodput 1.0 up to about 1120 rps, collapse (all requests time out at the 1 s client timeout) from about 1350 rps (out/ramp2.jsonl, not committed)",
+ "overload_memory_note": "under a collapsed retry storm the frontend process RSS grew to 1.86 GB and the node reached its 3.5 GiB cap (3.48 GiB), the apiserver stopped answering, and at ZERO offered load the node stayed at 4+ cores of CPU for more than 10 minutes until the frontend process was killed. The memory cap protected the shared VM but is part of the observed dynamics.",
+ "host_port_mapping_note": "driving load through the kind extraPortMapping (Docker Desktop port proxy on 127.0.0.1:18480) wedged the proxy at about 1300 rps (empty replies while the NodePort answered inside the node), so all trials run rl-load in a container on the kind network instead"
+}

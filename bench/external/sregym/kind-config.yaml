@@ -1,0 +1,14 @@
+# Single-node kind cluster for the SREGym retry-storm drill.
+# Only the frontend NodePort is published, bound to 127.0.0.1.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: rl-sregym
+nodes:
+- role: control-plane
+  labels:
+    redline.managed: "true"
+  extraPortMappings:
+  - containerPort: 30080
+    hostPort: 18480
+    listenAddress: "127.0.0.1"
+    protocol: TCP
