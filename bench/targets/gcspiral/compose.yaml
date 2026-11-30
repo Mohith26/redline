@@ -1,0 +1,10 @@
+services:
+  report:
+    build: {context: ., dockerfile: Dockerfile}
+    labels: {redline.managed: "true"}
+    environment:
+      PORT: "8080"
+      REPORT_SIZE: "256"
+      GOMEMLIMIT: "128MiB"
+    ports: ["8080:8080"]
+    mem_limit: 160m
