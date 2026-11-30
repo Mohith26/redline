@@ -681,8 +681,8 @@ func parseHostPort(s string) int {
 // Format:
 //
 //	scenarios:
-//	  - name: retrystorm_repro
-//	    target_dir: bench/targets/retrystorm
+//	  - name: example_repro
+//	    target_dir: bench/targets/example
 //	    expect_verdict: STABLE
 //	    baseline_rps: 50
 //	    load: 1.6

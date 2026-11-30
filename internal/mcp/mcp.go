@@ -264,7 +264,7 @@ func WireWithVerifier(s *Server, e Engine, v safety.Verifier) {
 		Name:        "redline_start",
 		Description: "Start a Redline investigation (detached `redline run`). Returns the investigation id. URL targets need an ownership_token (Section 6.5).",
 		InputSchema: objSchema(map[string]any{
-			"target":          strProp("target directory (for example bench/targets/retrystorm) or an owned https URL"),
+			"target":          strProp("absolute path of a target directory, or an owned https URL"),
 			"profile":         map[string]any{"type": "string", "enum": []string{"fast", "standard"}, "description": "experiment profile (default fast)"},
 			"budget":          map[string]any{"type": "integer", "description": "experiment run budget"},
 			"budget_runs":     map[string]any{"type": "integer", "description": "alias of budget"},
