@@ -17,7 +17,11 @@ if ! wget -q -O /dev/null "$API/api/v1/memos/m999"; then
     ( n=$((w*100)); end=$((n+100))
       while [ $n -lt $end ]; do
         word=$(echo $words | cut -d' ' -f$((n % 18 + 1)))
-        post "/api/v1/memos?memoId=m$n" "{\"content\":\"memo $n about #$word and some text\",\"visibility\":\"PUBLIC\"}" "$TOKEN" >/dev/null
+        t=0
+        until post "/api/v1/memos?memoId=m$n" "{\"content\":\"memo $n about #$word and some text\",\"visibility\":\"PUBLIC\"}" "$TOKEN" >/dev/null \
+            || wget -q -O /dev/null "$API/api/v1/memos/m$n"; do
+          t=$((t+1)); [ $t -ge 5 ] && exit 1; echo "retry m$n"; sleep 1
+        done
         n=$((n+1))
       done ) &
     pids="$pids $!"

@@ -9,6 +9,8 @@ services:
       MEMOS_DRIVER: postgres
       MEMOS_DSN: "postgres://memos:memos@db:5432/memos?sslmode=disable"
       MEMOS_PORT: "5230"
+      MEMOS_RATE_LIMIT: "false"
+    volumes: ["./config:/etc/secrets:ro"]
     ports: ["5230:5230"]
     cpus: 1.0
     mem_limit: 192m
@@ -23,7 +25,8 @@ services:
       MEMOS_DRIVER: postgres
       MEMOS_DSN: "postgres://memos:memos@db:5432/memos?sslmode=disable"
       MEMOS_PORT: "5230"
-    volumes: ["./seed:/seed:ro"]
+      MEMOS_RATE_LIMIT: "false"
+    volumes: ["./seed:/seed:ro", "./config:/etc/secrets:ro"]
     depends_on:
       db: {condition: service_healthy}
   db:
