@@ -1,3 +1,5 @@
+<!-- inputs: architecture_layers=3, tiers=2, agent_roles=5, ticks_hz=1, section_count=6, max_lookback_s=3 -->
+
 # Redline Design
 
 This document describes how Redline investigates a service, from paste to verified fix. See notes/SPEC.md for the fuller specification.
@@ -15,9 +17,13 @@ link/image -> Intake (clone, build, ServiceMap draft)
                  -> Reporter + Replay bundle
 ```
 
+<!-- inputs: confirm_repeats=3, confirm_minimum=2 -->
+
 ## 2. The deterministic judge is the only thing that confirms
 
 Agents propose; the judge confirms. The judge classifies each run into one of STABLE, DEGRADED_RECOVERED, COLLAPSE_RECOVERED, METASTABLE (plus LOAD_RECOVERABLE or STUCK variants), CRASH_LOOP, or INCONCLUSIVE. Confirmation requires 2 of 3 repeat runs with the predicted bad verdict AND a matching control that is STABLE in 2 of 3.
+
+<!-- inputs: open_loop_section=4 -->
 
 ## 3. Open-loop load matters
 

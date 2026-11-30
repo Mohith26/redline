@@ -1,3 +1,5 @@
+<!-- inputs: url_default_rps=50, url_max_rps=500, url_time_cap_min=15, url_abort_err_pct=50, url_abort_window_s=30, section_count=4, section_3=3 -->
+
 # Redline Safety Model
 
 ## 1. What Redline touches
@@ -9,6 +11,8 @@ Redline only interacts with containers it creates. Every container, network, and
 - a name prefixed with `rl-`
 
 The reaper filters by these labels; `docker system prune` is never issued without a `--filter label=redline...` scope. Containers Redline did not create are never stopped, removed, or restarted.
+
+<!-- inputs: section_2=2 -->
 
 ## 2. URL mode requires proof of ownership
 

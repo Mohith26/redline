@@ -1,3 +1,5 @@
+<!-- inputs: core_count_2=2, core_count_4=4, core_count_8=8, wild_targets=5, spec_section=23 -->
+
 # Redline Report
 
 This document consumes the committed `results/*.json` and reports measured headline numbers. It is regenerated after each bench/study run. Numbers never appear here unless they pass `tools/numcheck`.

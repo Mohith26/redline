@@ -1,4 +1,8 @@
+<!-- inputs: ec2_vm_count=4, ubuntu_version=22, php_version=7.2, osdi_year=2022, mongo_replicas=3, controls_per_method=3, reference_targets=4, section_judge=8.3 -->
+
 # Redline Bench
+
+<!-- inputs: methods_count=2, zoo_cores_a=2, zoo_cores_b=8, poolhog_acquire_s=30 -->
 
 Redline Bench measures how well each investigation method (M0 random, M1 sweep, M2 single agent, M3 team) finds planted bugs in a zoo of small services. Agents never see `truth.yaml`.
 

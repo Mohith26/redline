@@ -1,3 +1,5 @@
+<!-- inputs: demo_minutes=3, t0_s=0, t_topology_s=20, t_board_s=40, t_fastforward_s=100, t_edge_s=35, t_fix_s=10, t_bench_s=2 -->
+
 # Redline 3-Minute Demo Script
 
 A walkthrough for the interview. Numbers shown here come from the bench results after a full run; see results/S1.json. For now these are templates with no numbers.
