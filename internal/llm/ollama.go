@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 )
 
@@ -58,11 +60,18 @@ func (o *OllamaProvider) Generate(ctx context.Context, req Request) (Response, e
 	}
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: 120 * time.Second}
+		// A local model may have to wait for Ollama to load it (or for another
+		// model's runner to go idle) before the first token, so the default
+		// timeout is generous; REDLINE_LLM_TIMEOUT_S overrides it.
+		to := 900 * time.Second
+		if v, err := strconv.Atoi(os.Getenv("REDLINE_LLM_TIMEOUT_S")); err == nil && v > 0 {
+			to = time.Duration(v) * time.Second
+		}
+		client = &http.Client{Timeout: to}
 	}
 	body := ollamaGenReq{
 		Model: model, Prompt: req.User, System: req.System, Stream: false,
-		Options: map[string]any{"temperature": req.Temperature},
+		Options: map[string]any{"temperature": req.Temperature, "num_ctx": numCtx()},
 	}
 	if req.Seed != 0 {
 		body.Options["seed"] = req.Seed
@@ -108,4 +117,15 @@ func (o *OllamaProvider) Generate(ctx context.Context, req Request) (Response, e
 		Usd:     0,
 		Elapsed: time.Since(start).Milliseconds(),
 	}, nil
+}
+
+// numCtx is the context window requested from Ollama. Ollama's default (4096)
+// silently drops the start of a long prompt, which is where the system
+// instructions live; 8192 fits a suspect prompt plus a few source files.
+// REDLINE_LLM_NUM_CTX overrides it.
+func numCtx() int {
+	if v, err := strconv.Atoi(os.Getenv("REDLINE_LLM_NUM_CTX")); err == nil && v >= 2048 {
+		return v
+	}
+	return 8192
 }

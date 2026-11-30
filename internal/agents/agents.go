@@ -32,10 +32,12 @@ const (
 	RoleSuspectMemoryGC      Role = "suspect.memory_gc"
 	RoleSuspectLBFailover    Role = "suspect.lb_failover"
 	RoleSuspectRecovery      Role = "suspect.recovery"
-	RolePlanner              Role = "planner"
-	RoleAnalyst              Role = "analyst"
-	RoleFixer                Role = "fixer"
-	RoleReporter             Role = "reporter"
+	// RoleSuspectAll is the M2 single agent: one call covering every class.
+	RoleSuspectAll Role = "suspect.all"
+	RolePlanner    Role = "planner"
+	RoleAnalyst    Role = "analyst"
+	RoleFixer      Role = "fixer"
+	RoleReporter   Role = "reporter"
 )
 
 // Suspect roles enumeration for round-robin fanning out.

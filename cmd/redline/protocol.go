@@ -1,14 +1,26 @@
 // protocol.go runs ONE experiment ("trial") under the Section 8.1 protocol:
 //
 //	warmup (discarded) -> baseline window at baseline load (G0, P0)
-//	-> trigger window: trigger levers ON and load surged to surge x baseline
+//	-> vulnerable window: environment levers set, load at L
+//	-> trigger window: trigger levers ON for T seconds (load at L, or a
+//	   surge of the baseline when load is the only trigger lever)
 //	-> recovery window W = max(60 s, 4T): trigger levers OFF, load held at L
-//	-> hysteresis probe (only if G_rec < 0.5 x G0): 0.5 x L for 30 s, then
-//	   back to L for 60 s.
+//	-> hysteresis probe (only if G_rec < 0.5 x G0): 0.5 x baseline for 30 s,
+//	   then back to L for 60 s.
 //
-// The fast profile scales every duration by 0.4. L (the vulnerable load) is
-// the baseline load: hypotheses express load as a trigger-window surge
-// (Section 7.3 "L1 surges"), so the recovery window returns to baseline.
+// L, the experiment load (Section 8.1 step 3), is the hypothesis's
+// trigger.load when the trigger has at least one applicable lever other than
+// load: the load is raised to L before the trigger and held at L after the
+// trigger is removed, which is exactly the metastability question ("does it
+// recover at the same load once the trigger is gone?"). When load is the only
+// trigger lever, trigger.load is an L1 surge during the trigger window and L
+// is the baseline load. The matching control trial runs the same env and the
+// same L with the trigger levers off.
+//
+// The fast profile scales the protocol windows (warmup, baseline, vulnerable,
+// recovery, hysteresis) by 0.4. The trigger duration T is a lever value of
+// the experiment, so it is applied as stated and never scaled: an edge tuple
+// that says "20 s" means 20 s were applied.
 //
 // Environment levers (L3 cores, L4 memory, L11 client retry, L12 LB policy)
 // are set before the warmup, so G0 is measured with them already in place;
@@ -46,10 +58,10 @@ import (
 
 // phases holds the protocol window lengths in whole seconds.
 type phases struct {
-	Warmup, Baseline, Trigger, Recovery int
-	RecoveryTail                        int
-	HystLow, HystBack                   int
-	Scale                               float64
+	Warmup, Baseline, Vulnerable, Trigger, Recovery int
+	RecoveryTail                                    int
+	HystLow, HystBack                               int
+	Scale                                           float64
 }
 
 func (rc *runCtx) phasePlan(triggerDurS int) phases {
@@ -71,16 +83,12 @@ func (rc *runCtx) phasePlan(triggerDurS int) phases {
 		}
 		return v
 	}
-	trig := sc(float64(T))
-	if trig < 3 {
-		trig = 3
-	}
 	W := 4 * float64(T)
 	if W < 60 {
 		W = 60
 	}
 	return phases{
-		Warmup: sc(30), Baseline: sc(30), Trigger: trig, Recovery: sc(W),
+		Warmup: sc(30), Baseline: sc(30), Vulnerable: sc(30), Trigger: T, Recovery: int(math.Ceil(W * scale)),
 		RecoveryTail: sc(30), HystLow: sc(30), HystBack: sc(60), Scale: scale,
 	}
 }
@@ -88,12 +96,14 @@ func (rc *runCtx) phasePlan(triggerDurS int) phases {
 // leverEvent records one lever action inside a trial, with its offset from
 // the start of the load stream.
 type leverEvent struct {
-	AtS    float64 `json:"at_s"`
-	ID     string  `json:"id"`
-	Name   string  `json:"name"`
-	Action string  `json:"action"` // apply | revert | skip | rate
-	OK     bool    `json:"ok"`
-	Detail string  `json:"detail,omitempty"`
+	AtS     float64 `json:"at_s"`
+	Wall    string  `json:"wall_time"` // RFC3339Nano wall clock of the action
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Action  string  `json:"action"` // apply | revert | skip | rate
+	OK      bool    `json:"ok"`
+	Detail  string  `json:"detail,omitempty"`
+	Detail2 string  `json:"error,omitempty"`
 }
 
 // trialResult is one experiment run: what was applied, the verdict, and where
@@ -105,6 +115,9 @@ type trialResult struct {
 	Seed        int64                `json:"seed"`
 	TriggerOn   bool                 `json:"trigger_on"`
 	Surge       float64              `json:"surge"`
+	LoadL       float64              `json:"load_L"`
+	StartedAt   string               `json:"started_at"`
+	LoadT0      string               `json:"load_t0"`
 	TriggerS    int                  `json:"trigger_s"`
 	Trigger     types.Trigger        `json:"trigger"`
 	Env         types.HypEnv         `json:"env"`
@@ -119,6 +132,7 @@ type trialResult struct {
 	ts         *judge.Timeseries
 	proto      judge.Protocol
 	containers []judge.ContainerSeries
+	lbUps      []judge.UpstreamSeries
 	restarted  bool
 }
 
@@ -129,6 +143,7 @@ type trialFile struct {
 	Protocol   judge.Protocol          `json:"protocol"`
 	Ticks      []judge.Tick            `json:"ticks"`
 	Containers []judge.ContainerSeries `json:"containers"`
+	LB         []judge.UpstreamSeries  `json:"lb_upstreams,omitempty"`
 }
 
 // genFor returns the generator config for a hypothesis: the target's normal
@@ -156,7 +171,8 @@ func (rc *runCtx) genFor(h types.Hypothesis) genConfig {
 func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string, triggerOn bool, seed int64) (trialResult, error) {
 	started := time.Now()
 	rc.trialSeq++
-	tr := trialResult{N: rc.trialSeq, Kind: kind, HypID: h.ID, Seed: seed, TriggerOn: triggerOn, Trigger: h.Trigger, Env: h.Env}
+	tr := trialResult{N: rc.trialSeq, Kind: kind, HypID: h.ID, Seed: seed, TriggerOn: triggerOn, Trigger: h.Trigger, Env: h.Env,
+		StartedAt: started.UTC().Format(time.RFC3339Nano)}
 	ph := rc.phasePlan(h.Trigger.DurationS)
 	tr.TriggerS = ph.Trigger
 	plan := leversFromHypothesis(h, rc.target)
@@ -168,13 +184,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		}
 	}
 	gen := rc.genFor(h)
-	surge := plan.Generator.LoadMultiplier
-	if !triggerOn {
-		surge = 1.0
-	}
-	tr.Surge = surge
 	baseRPS := rc.target.Traffic.BaselineRPS
-	const L = 1.0
 
 	// 1. Fresh fleet.
 	if err := rc.resetFleet(ctx); err != nil {
@@ -186,13 +196,21 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	}
 	env := rc.leverEnv(ctx, fleet)
 	restartsBefore := rc.entryRestartCount(ctx, fleet)
+	L, surge := experimentLoad(h, plan, env)
+	if !triggerOn {
+		surge = 1.0
+	}
+	tr.Surge = surge
+	tr.LoadL = L
 
 	var evMu sync.Mutex
 	t0 := time.Now()
 	addEv := func(e leverEvent) {
 		evMu.Lock()
 		defer evMu.Unlock()
-		e.AtS = math.Round(time.Since(t0).Seconds()*10) / 10
+		now := time.Now()
+		e.AtS = math.Round(now.Sub(t0).Seconds()*10) / 10
+		e.Wall = now.UTC().Format(time.RFC3339Nano)
 		tr.Events = append(tr.Events, e)
 	}
 
@@ -216,7 +234,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	stats := rc.startStats(statsCtx, fleet)
 
 	// 4. Load stream with control endpoint.
-	total := ph.Warmup + ph.Baseline + ph.Trigger + ph.Recovery
+	total := ph.Warmup + ph.Baseline + ph.Vulnerable + ph.Trigger + ph.Recovery
 	aggPath := filepath.Join(rc.runsDir, "trials", fmt.Sprintf("%03d-%s-a.jsonl", tr.N, kind))
 	_ = os.MkdirAll(filepath.Dir(aggPath), 0o755)
 	ctl, err := freeLocalAddr()
@@ -225,7 +243,9 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		return tr, err
 	}
 	t0 = time.Now()
+	tr.LoadT0 = t0.UTC().Format(time.RFC3339Nano)
 	stats.setT0(t0)
+	lbPoll := startLBPoll(statsCtx, env.LBControlURL, t0)
 	proc, err := rc.startLoad(ctx, baseRPS, total, gen, seed, aggPath, ctl)
 	if err != nil {
 		stopStats()
@@ -234,20 +254,29 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	_ = waitControl(ctx, ctl, 5*time.Second)
 
 	// 5. Window switches.
-	trigStart := time.Duration(ph.Warmup+ph.Baseline) * time.Second
+	vulnStart := time.Duration(ph.Warmup+ph.Baseline) * time.Second
+	trigStart := vulnStart + time.Duration(ph.Vulnerable)*time.Second
 	trigEnd := trigStart + time.Duration(ph.Trigger)*time.Second
 	done := make(chan struct{})
 	var swWG sync.WaitGroup
 	swWG.Add(1)
 	go func() {
 		defer swWG.Done()
+		if !sleepUntil(ctx, done, t0.Add(vulnStart)) {
+			return
+		}
+		if L != 1.0 {
+			err := postRate(ctl, baseRPS*L)
+			addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: err == nil, Detail: fmt.Sprintf("L %.2fx (vulnerable window)", L), Detail2: errStr(err)})
+		}
 		if !sleepUntil(ctx, done, t0.Add(trigStart)) {
 			return
 		}
 		var applyWG sync.WaitGroup
 		if triggerOn {
-			if err := postRate(ctl, baseRPS*surge); err == nil {
-				addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: true, Detail: fmt.Sprintf("%.2fx", surge)})
+			if surge != 1.0 {
+				err := postRate(ctl, baseRPS*L*surge)
+				addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: err == nil, Detail: fmt.Sprintf("surge %.2fx", L*surge), Detail2: errStr(err)})
 			}
 			for _, l := range plan.Trigger {
 				l := l
@@ -273,8 +302,10 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 				err := plan.Trigger[i].Revert(context.Background(), env)
 				addEv(leverEvent{ID: plan.Trigger[i].ID(), Name: plan.Trigger[i].Name(), Action: "revert", OK: err == nil, Detail: errStr(err)})
 			}
-			_ = postRate(ctl, baseRPS*L)
-			addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: true, Detail: fmt.Sprintf("%.2fx", L)})
+			if surge != 1.0 {
+				err := postRate(ctl, baseRPS*L)
+				addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: err == nil, Detail: fmt.Sprintf("back to L %.2fx", L), Detail2: errStr(err)})
+			}
 		}
 	}()
 	loadErr := proc.Wait()
@@ -293,8 +324,8 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	p := judge.Protocol{
 		WarmupEnd:      float64(ph.Warmup),
 		BaselineEnd:    float64(ph.Warmup + ph.Baseline),
-		VulnerableEnd:  float64(ph.Warmup + ph.Baseline),
-		TriggerEnd:     float64(ph.Warmup + ph.Baseline + ph.Trigger),
+		VulnerableEnd:  float64(ph.Warmup + ph.Baseline + ph.Vulnerable),
+		TriggerEnd:     float64(ph.Warmup + ph.Baseline + ph.Vulnerable + ph.Trigger),
 		RecoveryEnd:    float64(total),
 		LoadMultiplier: L,
 		RecoveryTailS:  float64(ph.RecoveryTail),
@@ -309,7 +340,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		ctl2, err := freeLocalAddr()
 		if err == nil {
 			hs := len(ticks)
-			proc2, err := rc.startLoad(ctx, baseRPS*0.5*L, ph.HystLow+ph.HystBack, gen, seed+7919, aggB, ctl2)
+			proc2, err := rc.startLoad(ctx, baseRPS*0.5, ph.HystLow+ph.HystBack, gen, seed+7919, aggB, ctl2)
 			if err == nil {
 				tB := time.Now()
 				addEv(leverEvent{ID: "L1", Name: "load", Action: "rate", OK: true, Detail: "hysteresis 0.50x"})
@@ -350,12 +381,14 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	tr.ts = ts
 	tr.proto = p
 	tr.containers = stats.series(fleet, rc.target.Entry, len(ts.Ticks))
+	tr.lbUps = lbPoll.series(len(ts.Ticks))
 	tr.WallS = math.Round(time.Since(started).Seconds())
 	rc.runsUsed++
 
 	path := filepath.Join(rc.runsDir, "trials", fmt.Sprintf("%03d-%s.json", tr.N, kind))
 	tr.Path = path
-	_ = writeJSON(path, trialFile{trialResult: tr, Phases: ph, Protocol: p, Ticks: ts.Ticks, Containers: tr.containers})
+	_ = writeJSON(path, trialFile{trialResult: tr, Phases: ph, Protocol: p, Ticks: ts.Ticks, Containers: tr.containers, LB: tr.lbUps})
+	rc.appendExperiment(tr)
 	fmt.Printf("[RUN %d] %s hyp=%s seed=%d surge=%.2fx T=%ds -> %s G0=%.3f minG=%.3f G_rec=%.3f%s (%.0fs)\n",
 		tr.N, kind, h.ID, seed, surge, ph.Trigger, v.Class, v.Metrics.G0, v.Metrics.MinGTrigger, v.Metrics.GRec,
 		map[bool]string{true: " +hysteresis", false: ""}[tr.Hysteresis], tr.WallS)
@@ -899,4 +932,162 @@ func (rc *runCtx) hostCPUs(ctx context.Context) float64 {
 		}
 	}
 	return 1
+}
+
+// experimentLoad returns the experiment load L and the trigger-window surge
+// (both multiples of baseline load) for hypothesis h in this fleet, per the
+// rule in the file comment: a trigger with at least one applicable non-load
+// lever holds L = trigger.load from the vulnerable window through recovery
+// (surge 1); a load-only trigger is a surge of trigger.load over L = 1.
+func experimentLoad(h types.Hypothesis, plan leverPlan, env *levers.Env) (L, surge float64) {
+	other := false
+	for _, l := range plan.Trigger {
+		if env == nil || skipReason(l, env) == "" {
+			other = true
+		}
+	}
+	if !other {
+		return 1.0, plan.Generator.LoadMultiplier
+	}
+	L = h.Trigger.Load
+	if L < 0.25 {
+		L = 1.0
+	}
+	return L, 1.0
+}
+
+// --- rl-lb per-upstream counters (Section 7.5 "rl-lb per-upstream in-flight
+// counts"), polled once per second during a trial ---
+
+type lbSample struct {
+	at   float64
+	reqs map[string]float64
+	errs map[string]float64
+}
+
+type lbPoller struct {
+	mu      sync.Mutex
+	samples []lbSample
+	order   []string
+}
+
+func startLBPoll(ctx context.Context, base string, t0 time.Time) *lbPoller {
+	p := &lbPoller{}
+	if base == "" {
+		return p
+	}
+	cl := &http.Client{Timeout: 800 * time.Millisecond}
+	go func() {
+		tk := time.NewTicker(time.Second)
+		defer tk.Stop()
+		for {
+			var st struct {
+				Upstreams []struct {
+					URL  string  `json:"url"`
+					Reqs float64 `json:"total_requests"`
+					Errs float64 `json:"total_errors"`
+				} `json:"upstreams"`
+			}
+			if resp, err := cl.Get(base + "/_lb/stats"); err == nil {
+				if json.NewDecoder(resp.Body).Decode(&st) == nil {
+					sm := lbSample{at: time.Since(t0).Seconds(), reqs: map[string]float64{}, errs: map[string]float64{}}
+					p.mu.Lock()
+					for _, u := range st.Upstreams {
+						if _, ok := sm.reqs[u.URL]; !ok && len(p.samples) == 0 {
+							p.order = append(p.order, u.URL)
+						}
+						sm.reqs[u.URL], sm.errs[u.URL] = u.Reqs, u.Errs
+					}
+					p.samples = append(p.samples, sm)
+					p.mu.Unlock()
+				}
+				resp.Body.Close()
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+			}
+		}
+	}()
+	return p
+}
+
+// series turns cumulative counters into per-second deltas aligned to tick
+// indexes [0, n) (tick i covers seconds [i, i+1) after t0).
+func (p *lbPoller) series(n int) []judge.UpstreamSeries {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.samples) < 2 || n <= 0 {
+		return nil
+	}
+	// cumulative value at time x: last sample at or before x
+	at := func(name string, x float64, errs bool) float64 {
+		v := 0.0
+		for _, s := range p.samples {
+			if s.at > x {
+				break
+			}
+			if errs {
+				v = s.errs[name]
+			} else {
+				v = s.reqs[name]
+			}
+		}
+		return v
+	}
+	var out []judge.UpstreamSeries
+	for _, name := range p.order {
+		u := judge.UpstreamSeries{Upstream: name, Reqs: make([]float64, n), Errs: make([]float64, n)}
+		for i := 0; i < n; i++ {
+			u.Reqs[i] = math.Max(0, at(name, float64(i+1), false)-at(name, float64(i), false))
+			u.Errs[i] = math.Max(0, at(name, float64(i+1), true)-at(name, float64(i), true))
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// experimentRecord is the compact per-experiment record appended to
+// runs/<inv>/experiments.jsonl after every trial (Section 9.4 Experiment +
+// Verdict): lever settings, lever on/off times, seeds, verdict and metrics.
+type experimentRecord struct {
+	InvestigationID string         `json:"investigation_id"`
+	N               int            `json:"n"`
+	Kind            string         `json:"kind"`
+	HypothesisID    string         `json:"hypothesis_id"`
+	Seed            int64          `json:"seed"`
+	ArrivalSeed     int64          `json:"arrival_seed"`
+	TemplateSeed    int64          `json:"template_seed"`
+	TriggerOn       bool           `json:"trigger_on"`
+	Env             types.HypEnv   `json:"env"`
+	Trigger         types.Trigger  `json:"trigger"`
+	LoadL           float64        `json:"load_L"`
+	Surge           float64        `json:"surge"`
+	TriggerS        int            `json:"trigger_s"`
+	Profile         string         `json:"profile"`
+	StartedAt       string         `json:"started_at"`
+	LoadT0          string         `json:"load_t0"`
+	WallS           float64        `json:"wall_s"`
+	Events          []leverEvent   `json:"lever_events"`
+	Verdict         judge.Verdict  `json:"verdict"`
+	Protocol        judge.Protocol `json:"protocol"`
+	Timeseries      string         `json:"timeseries"`
+}
+
+func (rc *runCtx) appendExperiment(tr trialResult) {
+	rec := experimentRecord{InvestigationID: rc.invID, N: tr.N, Kind: tr.Kind, HypothesisID: tr.HypID, Seed: tr.Seed,
+		ArrivalSeed: tr.Seed, TemplateSeed: tr.Seed ^ 0xdead, TriggerOn: tr.TriggerOn, Env: tr.Env, Trigger: tr.Trigger,
+		LoadL: tr.LoadL, Surge: tr.Surge, TriggerS: tr.TriggerS, Profile: rc.profile, StartedAt: tr.StartedAt,
+		LoadT0: tr.LoadT0, WallS: tr.WallS, Events: tr.Events, Verdict: tr.Verdict, Protocol: tr.proto, Timeseries: tr.Path}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(rc.runsDir, "experiments.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
 }

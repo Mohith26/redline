@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mohith26/redline/internal/agents"
@@ -67,21 +68,81 @@ func (rc *runCtx) llmProvider() (llm.Provider, error) {
 	return rc.provider, nil
 }
 
-// countingProvider tallies calls and tokens for the run summary.
+// countingProvider tallies calls and tokens for the run summary and keeps a
+// per-call ledger (role, tokens, wall time) that REPORT writes to
+// llm_calls.json. USD is 0 for local models.
 type countingProvider struct {
 	inner llm.Provider
 	rc    *runCtx
+	mu    sync.Mutex
+	calls []llmCallRec
+}
+
+// llmCallRec is one model call as persisted for the web app and the bench.
+type llmCallRec struct {
+	Seq              int     `json:"seq"`
+	Role             string  `json:"role"`
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	StartedAt        string  `json:"started_at"`
+	WallMS           int64   `json:"wall_ms"`
+	ModelMS          int64   `json:"model_ms"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	USD              float64 `json:"usd"`
+	OK               bool    `json:"ok"`
+	Error            string  `json:"error,omitempty"`
+}
+
+type roleKey struct{}
+
+// withRole tags a context with the agent role making the next model call.
+func withRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, roleKey{}, role)
 }
 
 func (c *countingProvider) Name() string { return c.inner.Name() }
 func (c *countingProvider) Generate(ctx context.Context, req llm.Request) (llm.Response, error) {
+	start := time.Now()
 	r, err := c.inner.Generate(ctx, req)
 	c.rc.llmCalls++
 	c.rc.llmTokens += r.Tokens.Total
 	if err != nil {
 		c.rc.llmErrors++
 	}
+	role, _ := ctx.Value(roleKey{}).(string)
+	c.mu.Lock()
+	c.calls = append(c.calls, llmCallRec{
+		Seq: len(c.calls) + 1, Role: role, Provider: c.inner.Name(), Model: req.Model,
+		StartedAt: start.UTC().Format(time.RFC3339Nano), WallMS: time.Since(start).Milliseconds(), ModelMS: r.Elapsed,
+		PromptTokens: r.Tokens.Prompt, CompletionTokens: r.Tokens.Completion, TotalTokens: r.Tokens.Total,
+		USD: r.Usd, OK: err == nil, Error: errStr(err),
+	})
+	c.mu.Unlock()
 	return r, err
+}
+
+// llmLedger returns the per-call ledger and its totals.
+func (rc *runCtx) llmLedger() ([]llmCallRec, map[string]any) {
+	var calls []llmCallRec
+	if cp, ok := rc.provider.(*countingProvider); ok {
+		cp.mu.Lock()
+		calls = append(calls, cp.calls...)
+		cp.mu.Unlock()
+	}
+	var tok, ptok, ctok int
+	var wall int64
+	usd := 0.0
+	for _, c := range calls {
+		tok += c.TotalTokens
+		ptok += c.PromptTokens
+		ctok += c.CompletionTokens
+		wall += c.WallMS
+		usd += c.USD
+	}
+	return calls, map[string]any{"calls": len(calls), "prompt_tokens": ptok, "completion_tokens": ctok,
+		"total_tokens": tok, "wall_ms": wall, "usd": usd}
 }
 
 func (rc *runCtx) stepFix(ctx context.Context) error {
@@ -135,7 +196,7 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	rec := fixRecord{Source: "llm." + rc.llmMode, Files: paths}
 	prevErr := ""
 	for attempt := 1; attempt <= 2; attempt++ {
-		fp, tok, err := agents.ProposeFix(ctx, p, rc.model, h, orig, prevErr)
+		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.model, h, orig, prevErr)
 		at := fixAttempt{N: attempt, Rationale: fp.Rationale, Edits: fp.Edits, Tokens: tok.Total}
 		if err != nil {
 			at.Error = err.Error()

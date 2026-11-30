@@ -91,6 +91,11 @@ func (rc *runCtx) fleetFacts() string {
 	if len(env.Fleet[rc.target.Entry]) <= 1 {
 		b.WriteString("capacity_loss: not possible with one entry replica\n")
 	}
+	if env.LBControlURL != "" {
+		fmt.Fprintf(&b, "load balancer: rl-lb in front of the %d entry replicas, policy round_robin by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\n", len(env.Fleet[rc.target.Entry]))
+	} else {
+		b.WriteString("load balancer: none (env.lb_policy cannot run)\n")
+	}
 	fmt.Fprintf(&b, "host CPU cores available: %.0f\n", rc.hostCPUs(context.Background()))
 	return b.String()
 }
@@ -105,7 +110,8 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 			rc.candidates = append(rc.candidates, candidate{Hyp: h, Source: "deterministic.extractor"})
 		}
 	case "single_agent":
-		rc.callSuspects(ctx, []agents.Role{suspectRoleFromServiceMap(rc.serviceMap)}, "single_agent")
+		// Section 12.1 M2: one call plays every suspect class at once.
+		rc.callSuspects(ctx, []agents.Role{agents.RoleSuspectAll}, "single_agent")
 	case "team":
 		rc.callSuspects(ctx, agents.SuspectRoles, "team")
 	}
@@ -144,15 +150,12 @@ func (rc *runCtx) callSuspects(ctx context.Context, roles []agents.Role, method 
 			return readLine(filepath.Join(rc.targetDir, file), line)
 		},
 	}
-	files := suspectFilesFromMap(rc.serviceMap)
-	if len(files) == 0 {
-		files = suspectFilesFallbackScan(rc.targetDir)
-	}
 	smBytes, _ := json.Marshal(rc.serviceMap)
-	excerpts, _ := fileExcerpts(rc.targetDir, files)
+	excerpts, files := numberedExcerpts(rc.targetDir, suspectFilesFromMap(rc.serviceMap), excerptBudget)
+	_ = rc.putArtifact(ctx, "agent_context.json", map[string]any{"files_shown": files, "excerpt_bytes": len(excerpts), "fleet_facts": rc.fleetFacts()})
 	facts := rc.fleetFacts()
 	for _, role := range roles {
-		raw, err := runner.Call(ctx, role, rc.model, map[string]any{
+		raw, err := runner.Call(withRole(ctx, string(role)), role, rc.model, map[string]any{
 			"ServiceMap":   string(smBytes),
 			"FileExcerpts": excerpts,
 			"FleetFacts":   facts,
@@ -237,6 +240,17 @@ func (rc *runCtx) normalize(h types.Hypothesis) types.Hypothesis {
 func (rc *runCtx) stepPlan(ctx context.Context) error {
 	seen := map[string]bool{}
 	var out []candidate
+	for i := range rc.candidates {
+		if rc.candidates[i].PlannerAdded != nil {
+			continue // already completed (resume)
+		}
+		h, added := rc.completeLevers(rc.candidates[i].Hyp)
+		rc.candidates[i].Hyp = h
+		rc.candidates[i].PlannerAdded = append([]string{}, added...)
+		if len(added) > 0 {
+			fmt.Printf("[PLAN] %s: planner filled %s\n", h.ID, strings.Join(added, ", "))
+		}
+	}
 	for _, c := range rc.candidates {
 		ev := ""
 		if len(c.Hyp.Evidence) > 0 {
@@ -353,6 +367,8 @@ func (rc *runCtx) leverRecord() map[string]any {
 func (rc *runCtx) stepReport(ctx context.Context) error {
 	fmt.Println("[REPORT] writing summary, finding, repro and replay bundle")
 	sum := rc.summary()
+	calls, tot := rc.llmLedger()
+	_ = rc.putArtifact(ctx, "llm_calls.json", map[string]any{"investigation_id": rc.invID, "totals": tot, "calls": calls})
 	if rc.finding != nil {
 		if err := rc.writeFinding(ctx, sum); err != nil {
 			fmt.Fprintf(os.Stderr, "[REPORT] finding: %v\n", err)
@@ -386,6 +402,7 @@ func (rc *runCtx) summary() map[string]any {
 			"verdict": t.Verdict.Class, "g0": round3(t.Verdict.Metrics.G0), "min_g_trigger": round3(t.Verdict.Metrics.MinGTrigger),
 			"g_rec": round3(t.Verdict.Metrics.GRec), "surge": t.Surge, "trigger_s": t.TriggerS, "wall_s": t.WallS})
 	}
+	_, llmTot := rc.llmLedger()
 	status := "NO_FINDING"
 	var fhyp any
 	if rc.finding != nil {
@@ -404,6 +421,7 @@ func (rc *runCtx) summary() map[string]any {
 		"finding_hypothesis":         fhyp,
 		"candidates":                 len(rc.candidates),
 		"model_calls":                rc.modelLog,
+		"llm_totals":                 llmTot,
 		"llm_calls":                  rc.llmCalls,
 		"llm_tokens":                 rc.llmTokens,
 		"llm_errors":                 rc.llmErrors,
@@ -674,4 +692,73 @@ func (rc *runCtx) writeScenarios(path string) error {
 		}
 	}
 	return writeJSON(path, map[string]any{"scenarios": []any{e}})
+}
+
+// excerptBudget caps the source shown to a suspect agent (bytes), so the
+// prompt fits the model's context window (see llm.numCtx).
+const excerptBudget = 14000
+
+// numberedExcerpts returns the target's source files with line numbers
+// ("  45| text"), so agents can cite file:line exactly (Section 11.2). Files
+// the ServiceMap marked relevant come first, then every other source file
+// (Go, Python, JavaScript, TypeScript; no tests, vendored code, or answer
+// key) until the byte budget is used. It returns the excerpt text and the
+// files included.
+func numberedExcerpts(root string, preferred []string, budget int) (string, []string) {
+	var all []string
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
+		base := info.Name()
+		if info.IsDir() {
+			if base == "vendor" || base == "node_modules" || base == ".git" || base == "__pycache__" || base == ".redline" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || isAnswerKey(rel) {
+			return nil
+		}
+		switch filepath.Ext(base) {
+		case ".go", ".py", ".js", ".ts", ".mjs":
+		default:
+			return nil
+		}
+		if strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") || strings.Contains(base, ".test.") {
+			return nil
+		}
+		all = append(all, rel)
+		return nil
+	})
+	sort.Strings(all)
+	order := []string{}
+	seen := map[string]bool{}
+	for _, f := range append(append([]string{}, preferred...), all...) {
+		if f == "" || seen[f] || isAnswerKey(f) {
+			continue
+		}
+		seen[f] = true
+		order = append(order, f)
+	}
+	var sb strings.Builder
+	var used []string
+	for _, f := range order {
+		b, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			continue
+		}
+		var fb strings.Builder
+		fb.WriteString("=== file: " + f + " ===\n")
+		for i, line := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+			fmt.Fprintf(&fb, "%4d| %s\n", i+1, line)
+		}
+		if sb.Len()+fb.Len() > budget && len(used) > 0 {
+			continue
+		}
+		sb.WriteString(fb.String())
+		used = append(used, f)
+	}
+	return sb.String(), used
 }
