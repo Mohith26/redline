@@ -282,6 +282,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		stopStats()
 		return tr, err
 	}
+	enrichFromRecords(ticks, strings.TrimSuffix(aggPath, ".jsonl")+".rec")
 	p := judge.Protocol{
 		WarmupEnd:      float64(ph.Warmup),
 		BaselineEnd:    float64(ph.Warmup + ph.Baseline),
@@ -317,6 +318,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 				close(d2)
 				if err == nil {
 					if tb, err := readTicks(aggB); err == nil {
+						enrichFromRecords(tb, strings.TrimSuffix(aggB, ".jsonl")+".rec")
 						for i := range tb {
 							tb[i].T = float64(hs + i)
 						}
@@ -429,8 +431,17 @@ func (rc *runCtx) resetFleet(ctx context.Context) error {
 	if err := runCmd(ctx, "docker", rc.composeArgs("restart", "-t", "1"), nil, 2*time.Minute); err != nil {
 		// A restart re-binds the previous ephemeral host port, which another
 		// process may have taken meanwhile; recreating picks a fresh port.
-		fmt.Printf("[RESET] restart failed (%v); recreating the fleet\n", err)
-		if err2 := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--no-build", "--force-recreate"), nil, 4*time.Minute); err2 != nil {
+		fmt.Printf("[RESET] restart failed (%v); recreating the fleet on new host ports\n", err)
+		var err2 error
+		for i := 0; i < 3; i++ {
+			if err2 = rc.rebindPorts(); err2 != nil {
+				continue
+			}
+			if err2 = runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--no-build", "--force-recreate"), nil, 4*time.Minute); err2 == nil {
+				break
+			}
+		}
+		if err2 != nil {
 			return err2
 		}
 	}
@@ -533,6 +544,7 @@ func (rc *runCtx) startLoad(ctx context.Context, rate float64, durS int, g genCo
 		"--arrival-seed", fmt.Sprintf("%d", uint64(seed)),
 		"--template-seed", fmt.Sprintf("%d", uint64(seed^0xdead)),
 		"--agg-json", aggPath,
+		"--record-log", strings.TrimSuffix(aggPath, ".jsonl") + ".rec",
 		"--control", ctl,
 	}
 	if mix := mixAsFlag(mixSlice); mix != "" {
@@ -651,6 +663,77 @@ func readTicks(path string) ([]judge.Tick, error) {
 	return out, nil
 }
 
+// enrichFromRecords fills two per-second fields from rl-load's per-request
+// binary log (42-byte records, see cmd/rl-load/record.go), because the agg
+// stream does not carry them yet:
+//
+//   - ScheduleLagPct: the fraction of arrivals scheduled in that second that
+//     started more than one mean interarrival late (Section 8.2's generator
+//     health gate; the agg field is always 0 today).
+//   - RetriesInFly: client retry attempts in flight, counting a request's
+//     retry phase (after its first attempt) in every second it spans. The
+//     agg field only counts retries sleeping in backoff, so it stays 0 when
+//     the client retries without backoff.
+//
+// If the log is missing the ticks are left unchanged.
+func enrichFromRecords(ticks []judge.Tick, path string) {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 42 || len(ticks) == 0 {
+		return
+	}
+	n := len(ticks)
+	sched := make([]float64, n)
+	late := make([]float64, n)
+	retry := make([]int, n)
+	type rec struct {
+		schedNS, startNS, endNS int64
+		lagUS                   uint32
+		attempts                uint8
+	}
+	var recs []rec
+	for off := 0; off+42 <= len(b); off += 42 {
+		r := b[off : off+42]
+		le64 := func(x []byte) int64 {
+			var v uint64
+			for i := 7; i >= 0; i-- {
+				v = v<<8 | uint64(x[i])
+			}
+			return int64(v)
+		}
+		lag := uint32(r[32]) | uint32(r[33])<<8 | uint32(r[34])<<16 | uint32(r[35])<<24
+		recs = append(recs, rec{schedNS: le64(r[4:12]), startNS: le64(r[12:20]), endNS: le64(r[20:28]), lagUS: lag, attempts: r[38]})
+	}
+	for _, r := range recs {
+		if i := int(r.schedNS / 1e9); i >= 0 && i < n {
+			sched[i]++
+		}
+	}
+	for _, r := range recs {
+		i := int(r.schedNS / 1e9)
+		if i < 0 || i >= n || sched[i] == 0 {
+			continue
+		}
+		interarrivalUS := 1e6 / sched[i]
+		if float64(r.lagUS) > interarrivalUS {
+			late[i]++
+		}
+		if r.attempts > 1 && r.endNS > r.startNS {
+			first := r.startNS + (r.endNS-r.startNS)/int64(r.attempts)
+			for s := int(first / 1e9); s <= int(r.endNS/1e9) && s < n; s++ {
+				if s >= 0 {
+					retry[s]++
+				}
+			}
+		}
+	}
+	for i := range ticks {
+		if sched[i] > 0 {
+			ticks[i].ScheduleLagPct = late[i] / sched[i]
+		}
+		ticks[i].RetriesInFly = retry[i]
+	}
+}
+
 // --- container stats (docker stats stream) ---
 
 type statSample struct {
@@ -714,7 +797,11 @@ func (rc *runCtx) startStats(ctx context.Context, fleet map[string][]*sandboxCon
 					CPUPerc  string `json:"CPUPerc"`
 					MemUsage string `json:"MemUsage"`
 				}
-				if json.Unmarshal([]byte(strings.TrimSpace(line[i:])), &raw) == nil && raw.Name != "" {
+				js := line[i:]
+				if k := strings.LastIndex(js, "}"); k >= 0 {
+					js = js[:k+1] // docker stats appends ANSI clear codes
+				}
+				if json.Unmarshal([]byte(js), &raw) == nil && raw.Name != "" {
 					mem, lim := parseMemPair(raw.MemUsage)
 					sc.mu.Lock()
 					at := time.Since(sc.t0).Seconds()

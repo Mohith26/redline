@@ -243,6 +243,7 @@ type runCtx struct {
 	safeNeighbor    map[string]any
 	startedAt       time.Time
 	firstConfirmRun int
+	hostPorts       [2]int // entry (or rl-lb data) port, rl-lb control port
 
 	// TRACE output.
 	edgeMinLoad     float64
@@ -499,6 +500,9 @@ func copyDir(src, dst string) error {
 }
 
 func (rc *runCtx) writeComposeOverride() (string, error) {
+	if err := rc.pickHostPorts(); err != nil {
+		return "", err
+	}
 	// Written to runs/<inv>/compose.override.yaml so compose picks it up.
 	// For the entry service we also re-bind the port to 0 on the host so
 	// concurrent `redline run` invocations (bench harness, parallel
@@ -513,11 +517,12 @@ func (rc *runCtx) writeComposeOverride() (string, error) {
 		sb.WriteString("    labels:\n")
 		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
 		sb.WriteString("      redline.managed: \"true\"\n")
-		// "ports: !override [<port>]" asks Docker to pick a free host port,
-		// REPLACING the base compose's ports stanza. Verified working via
-		// `docker compose port <svc> <port>` returning a bound 0.0.0.0:<rand>.
+		// "ports: !override" REPLACES the base compose's ports stanza. The
+		// host port is picked by pickHostPort (loopback only, outside the
+		// OS ephemeral range) so a fleet restart can re-bind it even after a
+		// run that left thousands of client sockets in TIME_WAIT.
 		sb.WriteString("    ports: !override\n")
-		sb.WriteString("      - \"" + strconv.Itoa(rc.target.Port) + "\"\n")
+		sb.WriteString("      - \"127.0.0.1:" + strconv.Itoa(rc.hostPorts[0]) + ":" + strconv.Itoa(rc.target.Port) + "\"\n")
 	}
 	for _, s := range rc.target.Dependencies {
 		if s == "" {

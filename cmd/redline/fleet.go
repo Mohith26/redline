@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +55,9 @@ func (rc *runCtx) lbConfig(policy string) []byte {
 
 // writeFleetOverride writes the compose override for fleet mode.
 func (rc *runCtx) writeFleetOverride() (string, error) {
+	if err := rc.pickHostPorts(); err != nil {
+		return "", err
+	}
 	lbPath, _ := filepath.Abs(filepath.Join(rc.runsDir, "lb.json"))
 	if err := os.WriteFile(lbPath, rc.lbConfig("round_robin"), 0o644); err != nil {
 		return "", err
@@ -83,10 +87,47 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 	lab(&sb)
 	sb.WriteString("    environment:\n      RL_LB_CONFIG: /etc/rl-lb/config.json\n")
 	sb.WriteString("    volumes:\n      - \"" + lbPath + ":/etc/rl-lb/config.json:ro\"\n")
-	sb.WriteString("    ports:\n      - \"127.0.0.1::8080\"\n      - \"127.0.0.1::9090\"\n")
+	sb.WriteString(fmt.Sprintf("    ports:\n      - \"127.0.0.1:%d:8080\"\n      - \"127.0.0.1:%d:9090\"\n", rc.hostPorts[0], rc.hostPorts[1]))
 	sb.WriteString("    mem_limit: 128m\n")
 	sb.WriteString("    depends_on: [" + rc.target.Entry + "]\n")
 	return path, os.WriteFile(path, []byte(sb.String()), 0o644)
+}
+
+// pickHostPorts chooses two free loopback ports in 20000-32767, below the
+// macOS and Linux ephemeral ranges, so the bound port is not stolen by an
+// outgoing client socket between fleet restarts.
+func (rc *runCtx) pickHostPorts() error {
+	seed := time.Now().UnixNano()
+	got := 0
+	for i := 0; i < 400 && got < 2; i++ {
+		p := 20000 + int((seed+int64(i)*7919)%12767)
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		ln.Close()
+		if got == 1 && p == rc.hostPorts[0] {
+			continue
+		}
+		rc.hostPorts[got] = p
+		got++
+	}
+	if got < 2 {
+		return fmt.Errorf("no free loopback port in 20000-32767")
+	}
+	return nil
+}
+
+// rebindPorts picks new host ports and rewrites the override (used when a
+// restart could not re-bind the old port).
+func (rc *runCtx) rebindPorts() error {
+	var err error
+	if rc.fleetMode() {
+		rc.composeOverride, err = rc.writeFleetOverride()
+	} else {
+		rc.composeOverride, err = rc.writeComposeOverride()
+	}
+	return err
 }
 
 // The rl-lb in cmd/rl-lb builds a new http.Transport per proxied request; each

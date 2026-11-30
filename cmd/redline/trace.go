@@ -442,7 +442,7 @@ func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 	default:
 		vr.Accepted = true
 		vr.Reason = fmt.Sprintf("0 of %d bad after fix; baseline goodput change %.1f%%, p99 change %+.1f%%; %s edge now above %.2f (was %.2f)",
-			len(vr.Trials), -gReg*100, pReg*100, vr.RetraceLever, vr.EdgeAfterLowerBound, vr.EdgeBefore)
+			vr.Repeats, -gReg*100, pReg*100, vr.RetraceLever, vr.EdgeAfterLowerBound, vr.EdgeBefore)
 	}
 	return vr
 }
