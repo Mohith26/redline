@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/verdict.schema.json",
+  "title": "Verdict",
+  "type": "object",
+  "required": ["run_id", "class", "thresholds", "metrics"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "class": {
+      "enum": [
+        "STABLE",
+        "DEGRADED_RECOVERED",
+        "COLLAPSE_RECOVERED",
+        "METASTABLE",
+        "METASTABLE_LOAD_RECOVERABLE",
+        "METASTABLE_STUCK",
+        "CRASH_LOOP",
+        "INCONCLUSIVE"
+      ]
+    },
+    "thresholds": {
+      "type": "object",
+      "properties": {
+        "stable_frac": {"type": "number"},
+        "collapse_frac": {"type": "number"},
+        "recovery_frac": {"type": "number"},
+        "baseline_cv_max": {"type": "number"},
+        "generator_lag_max": {"type": "number"}
+      },
+      "additionalProperties": true
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["g0", "p0_ms", "g_rec", "min_g_trigger"],
+      "properties": {
+        "g0": {"type": "number"},
+        "p0_ms": {"type": "number"},
+        "g_rec": {"type": "number"},
+        "min_g_trigger": {"type": "number"},
+        "duration_collapsed_s": {"type": "number"},
+        "baseline_cv": {"type": "number"},
+        "hysteresis_recovered": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "signals_seen": {"type": "array", "items": {"type": "string"}},
+    "attribution": {"enum": ["CONFIRMED", "CONFIRMED_UNEXPLAINED", "REFUTED", "UNRESOLVED", "N_A"]}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/experiment.schema.json",
+  "title": "Experiment",
+  "type": "object",
+  "required": ["id", "investigation_id", "hypothesis_id", "env", "trigger", "load", "profile", "seed", "repeat_index"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^exp_[A-Za-z0-9_-]+$"},
+    "investigation_id": {"type": "string"},
+    "hypothesis_id": {"type": "string"},
+    "env": {
+      "type": "object",
+      "properties": {
+        "cpu_cores": {"type": "integer", "minimum": 1},
+        "memory_mb": {"type": "integer", "minimum": 64},
+        "client_retry": {
+          "type": "object",
+          "properties": {
+            "max": {"type": "integer"},
+            "backoff": {"enum": ["none", "exp", "jitter"]},
+            "timeout_ms": {"type": "integer"}
+          }
+        },
+        "lb_policy": {"enum": ["round_robin", "least_conn", "random"]},
+        "replicas": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": true
+    },
+    "trigger": {"type": "object"},
+    "load": {"type": "number"},
+    "profile": {"enum": ["standard", "fast"]},
+    "seed": {"type": "integer"},
+    "repeat_index": {"type": "integer", "minimum": 0},
+    "is_control": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}

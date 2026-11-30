@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/replay.schema.json",
+  "title": "ReplayBundle",
+  "type": "object",
+  "required": ["version", "run_id", "topology", "tick_hz", "frames", "goodput", "events"],
+  "properties": {
+    "version": {"const": 1},
+    "run_id": {"type": "string"},
+    "topology": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "service", "role"],
+            "properties": {
+              "id": {"type": "string"},
+              "service": {"type": "string"},
+              "role": {"enum": ["entry", "replica", "dependency", "lb", "generator"]},
+              "x": {"type": "number"},
+              "y": {"type": "number"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "properties": {
+              "from": {"type": "string"},
+              "to": {"type": "string"},
+              "proto": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "tick_hz": {"type": "number", "minimum": 1},
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "nodes", "edges"],
+        "properties": {
+          "t": {"type": "number"},
+          "nodes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "state": {"enum": ["up", "down", "hang", "restart", "saturated"]},
+                "cpu": {"type": "number"},
+                "inflight": {"type": "integer"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "edges": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "flow": {"type": "number"},
+                "latency_ms": {"type": "number"},
+                "err_pct": {"type": "number"}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "goodput": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {"type": "number"}
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "kind"],
+        "properties": {
+          "t": {"type": "number"},
+          "kind": {"type": "string"},
+          "band_end_t": {"type": "number"},
+          "label": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

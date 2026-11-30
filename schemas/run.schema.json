@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/run.schema.json",
+  "title": "Run",
+  "type": "object",
+  "required": ["id", "experiment_id", "started_at", "ended_at", "timeseries_path", "events", "generator_health"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^run_[A-Za-z0-9_-]+$"},
+    "experiment_id": {"type": "string"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "ended_at": {"type": "string", "format": "date-time"},
+    "timeseries_path": {"type": "string"},
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["t", "kind"],
+        "properties": {
+          "t": {"type": "number"},
+          "kind": {"type": "string"},
+          "details": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "generator_health": {
+      "type": "object",
+      "required": ["schedule_lag_pct", "offered_rps", "achieved_rps"],
+      "properties": {
+        "schedule_lag_pct": {"type": "number"},
+        "offered_rps": {"type": "number"},
+        "achieved_rps": {"type": "number"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

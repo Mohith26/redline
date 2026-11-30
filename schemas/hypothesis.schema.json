@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/hypothesis.schema.json",
+  "title": "Hypothesis",
+  "type": "object",
+  "required": ["id", "author", "class", "mechanism", "evidence", "env", "trigger", "predicted_verdict", "signals", "falsifier", "prior"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^hyp_[A-Za-z0-9_-]+$"},
+    "author": {"type": "string"},
+    "class": {
+      "enum": [
+        "retry_timeout",
+        "cache_stampede",
+        "pools_queues",
+        "lock_contention_core_scaling",
+        "memory_gc",
+        "lb_failover",
+        "recovery_backlog",
+        "other"
+      ]
+    },
+    "mechanism": {"type": "string", "minLength": 20},
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "quote"],
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 1},
+          "quote": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    },
+    "env": {
+      "type": "object",
+      "properties": {
+        "cpu_cores": {"type": "array", "items": {"type": "integer"}},
+        "memory_mb": {"type": "integer"},
+        "client_retry": {
+          "type": "object",
+          "properties": {
+            "max": {"type": "integer", "minimum": 0, "maximum": 10},
+            "backoff": {"enum": ["none", "exp", "jitter"]},
+            "timeout_ms": {"type": "integer", "minimum": 1}
+          },
+          "additionalProperties": false
+        },
+        "lb_policy": {"enum": ["round_robin", "least_conn", "random"]}
+      },
+      "additionalProperties": true
+    },
+    "trigger": {
+      "type": "object",
+      "required": ["duration_s"],
+      "properties": {
+        "load": {"type": "number", "minimum": 0.1, "maximum": 10},
+        "capacity_loss": {
+          "type": "object",
+          "properties": {
+            "n": {"type": "integer", "minimum": 0},
+            "mode": {"enum": ["crash", "hang"]}
+          },
+          "additionalProperties": false
+        },
+        "dep_latency_ms": {"type": "integer", "minimum": 0},
+        "dep_errors_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "partition_edge": {"type": "string"},
+        "cache_flush": {"type": "boolean"},
+        "restart_wave": {"type": "integer", "minimum": 0},
+        "mix_shift": {"type": "object"},
+        "duration_s": {"type": "integer", "minimum": 5, "maximum": 120}
+      },
+      "additionalProperties": true
+    },
+    "predicted_verdict": {
+      "enum": ["STABLE", "DEGRADED_RECOVERED", "COLLAPSE_RECOVERED", "METASTABLE", "METASTABLE_LOAD_RECOVERABLE", "METASTABLE_STUCK", "CRASH_LOOP"]
+    },
+    "signals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"}
+    },
+    "falsifier": {"type": "string", "minLength": 10},
+    "prior": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "additionalProperties": false
+}

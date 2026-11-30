@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redline.local/schemas/investigation.schema.json",
+  "title": "Investigation",
+  "type": "object",
+  "required": ["id", "target", "profile", "seed", "budget", "state", "created_at"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^inv_[A-Za-z0-9_-]+$"},
+    "target": {
+      "type": "object",
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": {"enum": ["repo", "path", "image", "compose", "url"]},
+        "ref": {"type": "string", "minLength": 1},
+        "commit": {"type": "string"},
+        "subdir": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "profile": {"enum": ["standard", "fast"]},
+    "seed": {"type": "integer", "minimum": 0},
+    "budget": {
+      "type": "object",
+      "required": ["runs", "llm_tokens", "llm_usd"],
+      "properties": {
+        "runs": {"type": "integer", "minimum": 1},
+        "llm_tokens": {"type": "integer", "minimum": 0},
+        "llm_usd": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "state": {"enum": ["INTAKE", "BUILD", "FLEET_UP", "BASELINE", "MAP", "SUSPECT", "PLAN", "TEST", "TRACE", "FIX", "VERIFY", "REPORT", "DONE", "FAILED"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "lease": {
+      "type": "object",
+      "required": ["holder", "expires_at"],
+      "properties": {
+        "holder": {"type": "string"},
+        "expires_at": {"type": "string", "format": "date-time"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
