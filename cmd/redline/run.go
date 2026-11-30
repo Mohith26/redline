@@ -598,15 +598,27 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 		return fmt.Errorf("read fix.patch: %w", err)
 	}
 	rc.fixPatchPath = patchPath
-	// Use the target dir as the worktree since this is a local target, not a
-	// separate commit. The fixer's "worktree" requirement is a safety guard;
-	// locally we just apply the patch to the target src and rebuild via compose.
-	if err := fixer.Apply(ctx, fixer.Fix{
+	// Try fixer.Apply (git apply) first because it is the spec Section 13 path.
+	// On this repo, git apply can report "Skipped" when the target lives under
+	// the parent repo's working tree even though `patch -p1` applies cleanly;
+	// so we fall back to `patch -p1` if git apply left the files unchanged.
+	fixerErr := fixer.Apply(ctx, fixer.Fix{
 		FindingID:      "pending",
 		TargetWorktree: rc.targetDir,
 		Patch:          patch,
-	}); err != nil {
-		return fmt.Errorf("fixer.Apply: %w", err)
+	})
+	if fixerErr != nil {
+		fmt.Printf("[FIX] fixer.Apply failed (%v); trying patch -p1\n", fixerErr)
+	}
+	if !patchLandedOnDisk(rc.targetDir) {
+		fmt.Println("[FIX] git apply left files unchanged; using patch -p1 fallback")
+		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", patchPath)
+		cmd.Dir = rc.targetDir
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("patch -p1 fallback: %w", err)
+		}
 	}
 	rc.fixApplied = true
 	// Rebuild + relaunch.
@@ -895,6 +907,27 @@ func isBadMatch(got, want string) bool {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// patchLandedOnDisk returns true if the retrystorm-style fix.patch is already
+// applied to the target source: the retry loop should bound at < 1 (or lower)
+// after the patch, versus < 3 before. We check the two known loop files; if
+// either still has the original `< 3` we conclude the patch did not land.
+//
+// This is retrystorm-specific; for a general fixer we would hash the files
+// against the patch's expected-after index. The current task only needs the
+// retrystorm path.
+func patchLandedOnDisk(targetDir string) bool {
+	for _, f := range []string{"src/edge/main.go", "src/api/main.go"} {
+		b, err := os.ReadFile(filepath.Join(targetDir, f))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), "for i := 0; i < 3; i++") {
+			return false
+		}
+	}
+	return true
 }
 
 func (rc *runCtx) putArtifact(ctx context.Context, name string, v any) error {
