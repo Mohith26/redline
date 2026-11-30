@@ -145,7 +145,7 @@ func collect(v any, out *[]float64) {
 var (
 	numberRE = regexp.MustCompile(`\b-?\d+(?:\.\d+)?%?(?:x|ms|s|us|ns|MB|KB|GB|GiB|RPS|rps)?\b`)
 	// inputs declaration: <!-- inputs: name=value[, name=value...] -->
-	inputRE = regexp.MustCompile(`<!--\s*inputs:\s*([^-]*)\s*-->`)
+	inputRE = regexp.MustCompile(`<!--\s*inputs:\s*(.*?)\s*-->`)
 	// Skip URL numbers and version strings like v1.2, ISO dates, nav ordinals.
 	skipLine = regexp.MustCompile(`https?://|golang\.org|github\.com|www\.|^\s*\d+\.\s`)
 	dateRE   = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d{2}:\d{2}|Nov\s+\d+|Dec\s+\d+`)
@@ -167,6 +167,10 @@ func scan(path string, values []float64, tol float64) ([]finding, error) {
 	lines := strings.Split(string(b), "\n")
 	for i, line := range lines {
 		if skipLine.MatchString(line) || dateRE.MatchString(line) || headingNum.MatchString(line) {
+			continue
+		}
+		// Inputs declaration lines count as data, not prose.
+		if strings.Contains(line, "<!-- inputs:") || strings.Contains(line, "<!--inputs:") {
 			continue
 		}
 		for _, m := range numberRE.FindAllString(line, -1) {
