@@ -1,0 +1,43 @@
+# Hasura GraphQL Engine v2.51.9 community edition (official image, default
+# pool settings) on Postgres 16. hasura-init runs one engine alone to write the
+# fixture metadata (tracked tables, RESTified endpoints) and exits; Redline
+# scales the hasura service on top of that catalog.
+services:
+  hasura:
+    image: hasura/graphql-engine:v2.51.9-ce@sha256:baa0d27904f388546d66d3bc1d7865ed2b766d10432c8f1f738cf812b837e5b7
+    labels: {redline.managed: "true"}
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: "postgres://app:app@db:5432/app"
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "false"
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: "false"
+    ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 384m
+    restart: on-failure
+    depends_on:
+      hasura-init: {condition: service_completed_successfully}
+  hasura-init:
+    image: hasura/graphql-engine:v2.51.9-ce@sha256:baa0d27904f388546d66d3bc1d7865ed2b766d10432c8f1f738cf812b837e5b7
+    labels: {redline.managed: "true"}
+    entrypoint: ["/bin/sh", "/seed/seed.sh"]
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: "postgres://app:app@db:5432/app"
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "false"
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: "false"
+    volumes: ["./seed:/seed:ro"]
+    depends_on:
+      db: {condition: service_healthy}
+  db:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes: ["./init:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app && psql -U app -d app -tAc 'select 1 from public.posts limit 1' | grep -q 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    mem_limit: 512m

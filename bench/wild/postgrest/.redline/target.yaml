@@ -1,0 +1,14 @@
+name: postgrest
+entry: postgrest
+port: 3000
+replicas: 6
+dependencies: [db]
+traffic:
+  baseline_rps: 300
+  mix:
+    - {method: GET, path: "/posts?author_id=eq.{user}&order=id.desc&limit=20", weight: 0.45}
+    - {method: GET, path: "/authors?id=eq.{user}", weight: 0.3}
+    - {method: GET, path: "/posts?title=like.{word}*&limit=10", weight: 0.15}
+    - {method: GET, path: "/posts?id=gt.19900&order=id.asc&limit=50", weight: 0.1}
+  slo_ms: 300
+  client_retry: {max: 1, backoff: none, timeout_ms: 1000}

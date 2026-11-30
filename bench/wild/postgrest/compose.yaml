@@ -1,0 +1,31 @@
+# PostgREST v13.0.8 (official image, default pool settings) serving a small
+# fixture schema from Postgres 16. Redline scales the postgrest service.
+services:
+  postgrest:
+    image: postgrest/postgrest:v13.0.8@sha256:d09618df2b7b9547c80a076c2f4045b326be8d7ac06060d263caefec1334e3c9
+    labels: {redline.managed: "true"}
+    environment:
+      PGRST_DB_URI: "postgres://authenticator:authpass@db:5432/app"
+      PGRST_DB_SCHEMAS: api
+      PGRST_DB_ANON_ROLE: web_anon
+      PGRST_SERVER_PORT: "3000"
+    ports: ["3000:3000"]
+    cpus: 1.0
+    mem_limit: 160m
+    restart: on-failure
+    depends_on:
+      db: {condition: service_healthy}
+  db:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes: ["./init:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app && psql -U app -d app -tAc 'select 1 from api.posts limit 1' | grep -q 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    mem_limit: 512m
