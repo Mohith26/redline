@@ -1,0 +1,13 @@
+{
+  "study": "S4",
+  "title": "Core-count study on mailgate: baseline throughput and edge position at 2 vs 8 cores",
+  "source": "notes/phase0.md section #3 (feasibility spike), Mon Nov 30 02:35 EST 2026",
+  "method": "k6 open-loop constant-rate load, 60 s measured after 10 s warmup, 500 VUs, rl-phase0-mailgate:latest",
+  "runs": [
+    {"cpu_cores": 2, "throughput_rps": 2200, "p99_ms": 291, "container_cpu_pct_of_quota": 29},
+    {"cpu_cores": 8, "throughput_rps": 325,  "p99_ms": 1820, "container_cpu_pct_of_quota": 27}
+  ],
+  "scaling_ratio_8c_over_2c": 0.148,
+  "worse_factor_2c_over_8c": 6.77,
+  "notes": "The contention is engineered (hashing iterations plus 50us sleep under the lock, proportional to GOMAXPROCS). Mailgate's README documents this. The edge-position study at 1/2/4/8 cores on the full fleet (behind rl-lb) will land once cmd/redline run is wired."
+}
