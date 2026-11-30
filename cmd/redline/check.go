@@ -1,20 +1,32 @@
-// check.go implements `redline check`.
+// check.go implements `redline check` (spec Section 18.1).
 //
-// It reads .redline/scenarios.yaml (if present), reruns each recorded scenario
-// once (fast profile), and fails if the verdict worsened or if the edge probe
-// now collapses more than 15% below the recorded redline. Spec Section 18.1.
+// It reads .redline/scenarios.yaml, reruns each confirmed repro once with the
+// fast profile, and runs the edge probe at the recorded redline tuple. It
+// fails if:
+//   - the scenarios file is missing, unparsable, or empty (fail closed);
+//   - a repro's verdict is worse than the recorded verdict, or INCONCLUSIVE
+//     (an inconclusive rerun cannot show that nothing regressed);
+//   - the edge probe, run with the probed lever 15% below the recorded
+//     redline, collapses (the edge moved down by more than 15%);
+//   - a scenario has no edge probe recorded, or probes an unsupported lever.
 //
-// The scenarios file format (SPEC 18.1 refers to it but does not freeze the
-// shape) is intentionally minimal here: a list of scenario file paths plus the
-// expected verdict and recorded edge values.
+// Judge thresholds come from configs/judge.yaml when one is found (walking
+// up from the scenarios file and the working directory), else from
+// judge.DefaultThresholds. Both the thresholds and their source are printed.
+// The output is a markdown summary suitable for a PR comment; Redline never
+// posts it.
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -27,251 +39,551 @@ import (
 	"github.com/Mohith26/redline/internal/judge"
 )
 
+// edgeProbeMargin is the Section 18.1 tolerance: the edge may not move down
+// by more than this fraction of the recorded redline.
+const edgeProbeMargin = 0.15
+
 type scenarioEntry struct {
 	Name          string  `json:"name"`
-	ScenarioPath  string  `json:"scenario_path"`
-	Target        string  `json:"target"`
-	TargetDir     string  `json:"target_dir"`
-	ExpectVerdict string  `json:"expect_verdict"`
+	ScenarioPath  string  `json:"scenario_path,omitempty"`
+	Target        string  `json:"target"`     // base URL of an already-running service (optional)
+	TargetDir     string  `json:"target_dir"` // compose project to build and run (preferred)
+	Entry         string  `json:"entry,omitempty"`
+	ExpectVerdict string  `json:"expect_verdict"` // recorded repro verdict
 	Load          float64 `json:"load"`
 	BaselineRPS   float64 `json:"baseline_rps"`
 	TriggerDurS   int     `json:"trigger_s"`
 	Port          int     `json:"port"`
 	SLOMS         int     `json:"slo_ms"`
+	EdgeLever     string  `json:"edge_lever"`   // probed lever (only "load" is supported)
+	EdgeRedline   float64 `json:"edge_redline"` // recorded redline value on that lever
 }
 
 type scenariosFile struct {
 	Scenarios []scenarioEntry `json:"scenarios"`
 }
 
+// checkExperiment runs one fast-profile experiment for scenario e at load
+// multiplier loadMult and returns the judge verdict. Tests swap it out.
+type checkExperiment func(ctx context.Context, e scenarioEntry, loadMult float64, th judge.Thresholds) (judge.Verdict, error)
+
+// checkRow is one line of the markdown summary.
+type checkRow struct {
+	Scenario string
+	Kind     string // repro | edge
+	Setting  string
+	Recorded string
+	Now      string
+	OK       bool
+	Note     string
+}
+
 func cmdCheck(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	scenariosPath := fs.String("scenarios", ".redline/scenarios.yaml", "path to scenarios file")
+	judgeCfg := fs.String("judge-config", "", "path to configs/judge.yaml (default: search upward)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	sess := &composeSessions{}
+	defer sess.closeAll()
+	return runCheck(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment)
+}
 
-	b, err := os.ReadFile(*scenariosPath)
+// runCheck is the testable core of `redline check`.
+func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment) error {
+	sf, err := loadScenarios(scenariosPath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			fmt.Printf("redline check: no scenarios file at %s (nothing to do)\n", *scenariosPath)
-			return nil
-		}
+		fmt.Fprintf(out, "## redline check: FAIL\n\n%v\n", err)
 		return err
 	}
-	// Support JSON OR a minimal YAML shape where each scenario is a flow-style map.
-	// Many projects will emit JSON from `redline run --export-scenarios`; we accept
-	// both to be forgiving.
-	var sf scenariosFile
-	if json.Valid(b) {
-		if err := json.Unmarshal(b, &sf); err != nil {
-			return fmt.Errorf("parse %s: %w", *scenariosPath, err)
-		}
-	} else {
-		sf, err = parseYAMLScenarios(string(b))
-		if err != nil {
-			return fmt.Errorf("parse %s: %w", *scenariosPath, err)
-		}
+	th, thSrc, err := loadCheckThresholds(judgeCfg, filepath.Dir(scenariosPath))
+	if err != nil {
+		fmt.Fprintf(out, "## redline check: FAIL\n\njudge config: %v\n", err)
+		return err
 	}
-	if len(sf.Scenarios) == 0 {
-		fmt.Printf("redline check: scenarios file empty (nothing to do)\n")
-		return nil
+
+	var rows []checkRow
+	for _, e := range sf.Scenarios {
+		rows = append(rows, checkScenario(ctx, e, th, exp)...)
 	}
-	fmt.Printf("redline check: %d scenario(s)\n", len(sf.Scenarios))
-	var failed []string
-	for _, s := range sf.Scenarios {
-		if err := checkOne(ctx, s); err != nil {
-			fmt.Printf("  FAIL %s: %v\n", s.Name, err)
-			failed = append(failed, s.Name)
-		} else {
-			fmt.Printf("  ok   %s\n", s.Name)
+	failed := 0
+	for _, r := range rows {
+		if !r.OK {
+			failed++
 		}
 	}
-	if len(failed) > 0 {
-		return fmt.Errorf("redline check: %d scenario(s) failed: %s", len(failed), strings.Join(failed, ", "))
+	writeCheckSummary(out, rows, th, thSrc, failed)
+	if failed > 0 {
+		return fmt.Errorf("redline check: %d of %d check(s) failed", failed, len(rows))
 	}
 	return nil
 }
 
-// checkOne reruns the recorded repro against the target and fails if the
-// verdict matches the "bad" class the Redline investigation originally saw.
-// Spec Section 22.7: must pass on the unchanged (fixed) target and fail after
-// the fix is reverted.
-//
-// Two modes:
-//   - target_dir set: we build + bring up docker compose, probe once, tear down
-//   - target_dir unset: we assume an already-running service at scenario.Target
-//     and just run the scenario via rl-load (preserves backwards compat with
-//     the thin check used by external CIs).
-func checkOne(ctx context.Context, e scenarioEntry) error {
+// loadScenarios reads and validates the scenarios file; missing, unparsable,
+// or empty files are errors.
+func loadScenarios(path string) (scenariosFile, error) {
+	var sf scenariosFile
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return sf, fmt.Errorf("no scenarios file at %s; run `redline run --export-scenarios` first", path)
+		}
+		return sf, err
+	}
+	if json.Valid(b) {
+		if err := json.Unmarshal(b, &sf); err != nil {
+			return sf, fmt.Errorf("parse %s: %w", path, err)
+		}
+	} else {
+		sf, err = parseYAMLScenarios(string(b))
+		if err != nil {
+			return sf, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	if len(sf.Scenarios) == 0 {
+		return sf, fmt.Errorf("scenarios file %s has no scenarios", path)
+	}
+	base := filepath.Dir(path)
+	for i := range sf.Scenarios {
+		e := &sf.Scenarios[i]
+		if e.Name == "" {
+			e.Name = fmt.Sprintf("scenario_%d", i+1)
+		}
+		// target_dir is relative to the repo root, which is the parent of
+		// .redline/ when the file lives there; fall back to the cwd.
+		if e.TargetDir != "" && !filepath.IsAbs(e.TargetDir) {
+			root := base
+			if filepath.Base(base) == ".redline" {
+				root = filepath.Dir(base)
+			}
+			if _, err := os.Stat(filepath.Join(root, e.TargetDir)); err == nil {
+				e.TargetDir = filepath.Join(root, e.TargetDir)
+			}
+		}
+	}
+	return sf, nil
+}
+
+// verdictSeverity orders verdict classes from best to worst. INCONCLUSIVE
+// and unknown classes return -1.
+func verdictSeverity(c string) int {
+	switch judge.Class(c) {
+	case judge.Stable:
+		return 0
+	case judge.DegradedRecovered:
+		return 1
+	case judge.CollapseRecovered:
+		return 2
+	case judge.MetastableLoadRecover:
+		return 3
+	case judge.Metastable:
+		return 4
+	case judge.MetastableStuck:
+		return 5
+	case judge.CrashLoop:
+		return 6
+	}
+	return -1
+}
+
+// isCollapse reports whether a verdict counts as the edge probe collapsing.
+func isCollapse(c judge.Class) bool {
+	return verdictSeverity(string(c)) >= verdictSeverity(string(judge.CollapseRecovered))
+}
+
+// checkScenario runs the repro and the edge probe for one scenario.
+func checkScenario(ctx context.Context, e scenarioEntry, th judge.Thresholds, exp checkExperiment) []checkRow {
+	var rows []checkRow
+	load := e.Load
+	if load <= 0 {
+		load = 1
+	}
+
+	// 1. Repro, once, fast profile.
+	rep := checkRow{Scenario: e.Name, Kind: "repro", Setting: fmt.Sprintf("load=%.2fx", load), Recorded: e.ExpectVerdict}
+	recSev := verdictSeverity(e.ExpectVerdict)
+	switch {
+	case recSev < 0:
+		rep.Note = fmt.Sprintf("recorded verdict %q is not a valid verdict class", e.ExpectVerdict)
+	default:
+		v, err := exp(ctx, e, load, th)
+		if err != nil {
+			rep.Now, rep.Note = "error", err.Error()
+			break
+		}
+		rep.Now = string(v.Class)
+		nowSev := verdictSeverity(string(v.Class))
+		switch {
+		case nowSev < 0:
+			rep.Note = "rerun INCONCLUSIVE (" + v.Reason + "); cannot show the verdict did not worsen"
+		case nowSev > recSev:
+			rep.Note = "verdict worsened"
+		default:
+			rep.OK = true
+		}
+	}
+	rows = append(rows, rep)
+
+	// 2. Edge probe at the recorded redline tuple, probed lever 15% below.
+	edge := checkRow{Scenario: e.Name, Kind: "edge"}
+	switch {
+	case e.EdgeLever == "" || e.EdgeRedline <= 0:
+		edge.Note = "no edge probe recorded (edge_lever, edge_redline)"
+	case e.EdgeLever != "load":
+		edge.Note = fmt.Sprintf("probed lever %q is not supported by redline check (supported: load)", e.EdgeLever)
+	default:
+		probe := e.EdgeRedline * (1 - edgeProbeMargin)
+		edge.Setting = fmt.Sprintf("load=%.3fx (redline %.3fx - 15%%)", probe, e.EdgeRedline)
+		edge.Recorded = fmt.Sprintf("collapse at load>=%.3fx", e.EdgeRedline)
+		v, err := exp(ctx, e, probe, th)
+		if err != nil {
+			edge.Now, edge.Note = "error", err.Error()
+			break
+		}
+		edge.Now = string(v.Class)
+		switch {
+		case v.Class == judge.Inconclusive:
+			edge.Note = "edge probe INCONCLUSIVE (" + v.Reason + ")"
+		case isCollapse(v.Class):
+			edge.Note = "collapses more than 15% below the recorded redline"
+		default:
+			edge.OK = true
+		}
+	}
+	rows = append(rows, edge)
+	return rows
+}
+
+func writeCheckSummary(w io.Writer, rows []checkRow, th judge.Thresholds, src string, failed int) {
+	status := "PASS"
+	if failed > 0 {
+		status = "FAIL"
+	}
+	fmt.Fprintf(w, "## redline check: %s\n\n", status)
+	fmt.Fprintf(w, "%d check(s), %d failed.\n\n", len(rows), failed)
+	fmt.Fprintln(w, "| scenario | check | setting | recorded | now | result |")
+	fmt.Fprintln(w, "|---|---|---|---|---|---|")
+	for _, r := range rows {
+		res := "ok"
+		if !r.OK {
+			res = "FAIL"
+			if r.Note != "" {
+				res += ": " + r.Note
+			}
+		}
+		fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", r.Scenario, r.Kind, dashIfEmpty(r.Setting), dashIfEmpty(r.Recorded), dashIfEmpty(r.Now), res)
+	}
+	fmt.Fprintf(w, "\nJudge thresholds (%s): stable_frac=%g collapse_frac=%g collapse_win_s=%g recovery_frac=%g baseline_cv_max=%g generator_lag_max=%g hysteresis_frac=%g\n",
+		src, th.StableFrac, th.CollapseFrac, th.CollapseWinS, th.RecoveryFrac, th.BaselineCVMax, th.GeneratorLagMax, th.HysteresisFrac)
+}
+
+func dashIfEmpty(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// loadCheckThresholds finds configs/judge.yaml (explicit path, else upward
+// from dir, else upward from the cwd) and parses it; with no file it returns
+// the judge defaults. The format matches ENGINE's configs/judge.yaml: flat
+// "key: number" lines with # comments; unknown keys are errors.
+func loadCheckThresholds(explicit, dir string) (judge.Thresholds, string, error) {
+	path := explicit
+	if path == "" {
+		path = findJudgeConfig(dir)
+	}
+	if path == "" {
+		if wd, err := os.Getwd(); err == nil {
+			path = findJudgeConfig(wd)
+		}
+	}
+	if path == "" {
+		return judge.DefaultThresholds(), "internal/judge defaults", nil
+	}
+	th, err := parseJudgeConfig(path)
+	if err != nil {
+		return th, path, err
+	}
+	return th, path, nil
+}
+
+func findJudgeConfig(dir string) string {
+	d, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	for {
+		p := filepath.Join(d, "configs", "judge.yaml")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+	}
+}
+
+func parseJudgeConfig(path string) (judge.Thresholds, error) {
+	th := judge.DefaultThresholds()
+	f, err := os.Open(path)
+	if err != nil {
+		return th, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := sc.Text()
+		if i := strings.Index(line, "#"); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			return th, fmt.Errorf("%s:%d: expected key: value", path, n)
+		}
+		x, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return th, fmt.Errorf("%s:%d: %v", path, n, err)
+		}
+		switch strings.TrimSpace(k) {
+		case "stable_frac":
+			th.StableFrac = x
+		case "collapse_frac":
+			th.CollapseFrac = x
+		case "collapse_win_s":
+			th.CollapseWinS = x
+		case "recovery_frac":
+			th.RecoveryFrac = x
+		case "baseline_cv_max":
+			th.BaselineCVMax = x
+		case "generator_lag_max":
+			th.GeneratorLagMax = x
+		case "hysteresis_frac":
+			th.HysteresisFrac = x
+		default:
+			return th, fmt.Errorf("%s:%d: unknown key %q", path, n, k)
+		}
+	}
+	return th, sc.Err()
+}
+
+// composeSessions brings each target_dir up once (shared by its repro and
+// edge probe) and tears everything down at the end.
+type composeSessions struct {
+	up    map[string]string // target_dir -> base URL
+	downs []func()
+}
+
+func (cs *composeSessions) closeAll() {
+	for i := len(cs.downs) - 1; i >= 0; i-- {
+		cs.downs[i]()
+	}
+}
+
+// experiment is the real checkExperiment. Fast-profile phases (warmup 2 s,
+// baseline 6 s, trigger 8 s, recovery 8 s). The load lever is treated as an
+// L1 surge (a trigger lever, Section 7.3): rl-load offers baseline_rps
+// through warmup and baseline, is switched to loadMult x baseline_rps for the
+// trigger window through its control endpoint, and back to baseline_rps for
+// recovery. The surge must be separated from the baseline window: with a
+// constant rate the baseline itself is overloaded and a load collapse shows
+// up as a low G0 instead of a drop. Classification uses thresholds th.
+func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, loadMult float64, th judge.Thresholds) (judge.Verdict, error) {
+	base, err := cs.baseURL(ctx, e)
+	if err != nil {
+		return judge.Verdict{}, err
+	}
 	rlLoad := findRLLoad()
 	if rlLoad == "" {
-		return errors.New("rl-load binary not found")
+		return judge.Verdict{}, errors.New("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
 	}
-	if e.TargetDir == "" {
-		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(cctx, rlLoad, "--scenario", e.ScenarioPath)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("rl-load: %w", err)
-		}
-		return nil
-	}
-
-	// Full path: build + up, probe, down.
-	targetDir, err := filepath.Abs(e.TargetDir)
-	if err != nil {
-		return err
-	}
-	composeFile := filepath.Join(targetDir, "compose.yaml")
-	if _, err := os.Stat(composeFile); err != nil {
-		return fmt.Errorf("compose.yaml missing in %s", targetDir)
-	}
-	project := "rl-check-" + strings.ToLower(strings.ReplaceAll(e.Name, "_", "-"))
-	composeArgs := func(sub ...string) []string {
-		return append([]string{"compose", "-f", composeFile, "--project-name", project}, sub...)
-	}
-
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	defer func() {
-		// best-effort teardown
-		tctx, tc := context.WithTimeout(context.Background(), 60*time.Second)
-		defer tc()
-		cmd := exec.CommandContext(tctx, "docker", composeArgs("down", "-v", "--remove-orphans")...)
-		_ = cmd.Run()
-	}()
-
-	fmt.Printf("    building %s\n", targetDir)
-	if out, err := exec.CommandContext(cctx, "docker", composeArgs("build")...).CombinedOutput(); err != nil {
-		return fmt.Errorf("compose build: %w: %s", err, out)
-	}
-	if out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--remove-orphans")...).CombinedOutput(); err != nil {
-		return fmt.Errorf("compose up: %w: %s", err, out)
-	}
-
-	// Discover the entry port.
-	entry := "edge"
-	port := e.Port
-	if port == 0 {
-		port = 8080
-	}
-	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", entry, strconv.Itoa(port))...).Output()
-	if err != nil {
-		return fmt.Errorf("compose port: %w", err)
-	}
-	hostPort := parseHostPort(string(portOut))
-	if hostPort == 0 {
-		return fmt.Errorf("could not parse host port from %q", portOut)
-	}
-	fmt.Printf("    service at 127.0.0.1:%d; probing\n", hostPort)
-
-	// Give the service a moment to warm up (healthchecks aren't declared in zoo).
-	time.Sleep(3 * time.Second)
-
-	// Build a short 4-phase scenario and run rl-load, capturing agg-json.
-	warmup := 5
-	baselineS := 10
-	triggerS := 20
-	recoveryS := 20
+	warmup, baselineS, triggerS, recoveryS := 2, 6, 8, 8
 	totalS := warmup + baselineS + triggerS + recoveryS
 	rate := e.BaselineRPS
-	if rate == 0 {
-		rate = 100
+	if rate <= 0 {
+		return judge.Verdict{}, errors.New("scenario has no baseline_rps")
 	}
-	load := e.Load
-	if load == 0 {
-		load = 1.4
+	slo := e.SLOMS
+	if slo <= 0 {
+		slo = 500
 	}
-	triggerRate := rate * load
-	aggPath := filepath.Join(os.TempDir(), fmt.Sprintf("rl-check-%s-%d.jsonl", e.Name, time.Now().UnixNano()))
+	aggPath := filepath.Join(os.TempDir(), fmt.Sprintf("rl-check-%d.jsonl", time.Now().UnixNano()))
 	defer os.Remove(aggPath)
-
+	ctlAddr, err := freeLocalAddr()
+	if err != nil {
+		return judge.Verdict{}, err
+	}
 	args := []string{
-		"--target", fmt.Sprintf("http://127.0.0.1:%d", hostPort),
-		"--rate", fmt.Sprintf("%.1f", triggerRate),
+		"--target", base,
+		"--control", ctlAddr,
+		"--rate", fmt.Sprintf("%.1f", rate),
 		"--duration", fmt.Sprintf("%ds", totalS-warmup),
 		"--warmup", fmt.Sprintf("%ds", warmup),
-		"--slo-ms", strconv.Itoa(e.SLOMS),
+		"--slo-ms", strconv.Itoa(slo),
 		"--retry-max", "0",
 		"--arrival-seed", "42",
 		"--template-seed", "43",
 		"--agg-json", aggPath,
 	}
-	rlCtx, rlCancel := context.WithTimeout(cctx, time.Duration(totalS+30)*time.Second)
-	defer rlCancel()
-	rlCmd := exec.CommandContext(rlCtx, rlLoad, args...)
-	rlCmd.Stdout = os.Stdout
-	rlCmd.Stderr = os.Stderr
-	if err := rlCmd.Run(); err != nil {
-		return fmt.Errorf("rl-load: %w", err)
+	rlCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(rlCtx, rlLoad, args...)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
 	}
-
+	t0 := time.Now()
+	stepErr := stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS)*time.Second), rate*loadMult)
+	if stepErr == nil {
+		stepErr = stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS+triggerS)*time.Second), rate)
+	}
+	if err := cmd.Wait(); err != nil {
+		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
+	}
+	if stepErr != nil {
+		return judge.Verdict{}, fmt.Errorf("rl-load rate step: %w", stepErr)
+	}
 	ticks, err := readAggJSON(aggPath)
 	if err != nil {
-		return fmt.Errorf("agg: %w", err)
+		return judge.Verdict{}, fmt.Errorf("agg: %w", err)
 	}
 	ts := &judge.Timeseries{}
-	phaseBaseline := float64(warmup + baselineS)
-	phaseTrigger := phaseBaseline + float64(triggerS)
-	phaseRecovery := phaseTrigger + float64(recoveryS)
 	for i, t := range ticks {
 		ts.Ticks = append(ts.Ticks, judge.Tick{
-			T:              float64(i),
-			OfferedRPS:     t.OfferedRPS,
-			CompletedRPS:   t.CompletedRPS,
-			Goodput:        t.Goodput2xxInSLO,
-			P99MS:          t.P99MS,
-			ScheduleLagPct: t.ScheduleLagPct,
+			T: float64(i), OfferedRPS: t.OfferedRPS, CompletedRPS: t.CompletedRPS,
+			Goodput: t.Goodput2xxInSLO, P99MS: t.P99MS, ScheduleLagPct: t.ScheduleLagPct,
 		})
 	}
+	pb := float64(warmup + baselineS)
 	p := judge.Protocol{
-		WarmupEnd:      float64(warmup),
-		BaselineEnd:    phaseBaseline,
-		VulnerableEnd:  phaseBaseline,
-		TriggerEnd:     phaseTrigger,
-		RecoveryEnd:    phaseRecovery,
-		LoadMultiplier: load,
+		WarmupEnd: float64(warmup), BaselineEnd: pb, VulnerableEnd: pb,
+		TriggerEnd: pb + float64(triggerS), RecoveryEnd: pb + float64(triggerS+recoveryS),
+		LoadMultiplier: loadMult,
 	}
-	v := judge.Classify(ts, p, judge.DefaultThresholds())
-	// Raw goodput over the whole run: defensive catch for cases where the
-	// classifier returns INCONCLUSIVE but the service clearly degraded.
-	var okSum, totSum float64
-	for _, t := range ticks {
-		okSum += t.CompletedRPS * t.Goodput2xxInSLO
-		totSum += t.OfferedRPS
-	}
-	overall := 0.0
-	if totSum > 0 {
-		overall = okSum / totSum
-	}
-	fmt.Printf("    verdict=%s G0=%.2f GRec=%.2f overall=%.3f\n", v.Class, v.Metrics.G0, v.Metrics.GRec, overall)
-	if isBadClass(string(v.Class)) {
-		return fmt.Errorf("repro fired: verdict=%s", v.Class)
-	}
-	// Overall-goodput guard: buggy retrystorm collapses hard under the trigger
-	// window (observed 0.245 vs 0.753 with the fix). 0.5 picks the midpoint
-	// cleanly; set via spec defaults rather than a tunable flag because
-	// scenarios.yaml still has load/baseline knobs to tune the trigger.
-	if overall < 0.5 {
-		return fmt.Errorf("repro fired: overall goodput=%.3f below 0.5", overall)
-	}
-	return nil
+	return judge.Classify(ts, p, th), nil
 }
 
-// isBadClass flags verdicts that indicate the bug is back.
-func isBadClass(c string) bool {
-	if strings.HasPrefix(c, "METASTABLE") {
-		return true
+// freeLocalAddr returns a free 127.0.0.1 TCP address for rl-load's control endpoint.
+func freeLocalAddr() (string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
 	}
-	if strings.HasPrefix(c, "COLLAPSE") {
-		return true
+	defer ln.Close()
+	return ln.Addr().String(), nil
+}
+
+// stepRate waits until at, then sets rl-load's rate via its control endpoint,
+// retrying briefly while the endpoint comes up.
+func stepRate(ctx context.Context, addr string, at time.Time, rate float64) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Until(at)):
 	}
-	return false
+	body := fmt.Sprintf(`{"rate": %.3f}`, rate)
+	var last error
+	for i := 0; i < 20; i++ {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/_rl/rate", strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+			err = fmt.Errorf("status %d", resp.StatusCode)
+		}
+		last = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	return last
+}
+
+// baseURL returns the entry URL for e, bringing up its compose project on
+// first use. Scenarios with only a Target URL use it directly.
+func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string, error) {
+	if e.TargetDir == "" {
+		if strings.HasPrefix(e.Target, "http://") || strings.HasPrefix(e.Target, "https://") {
+			return e.Target, nil
+		}
+		return "", errors.New("scenario needs target_dir (compose project) or target (base URL)")
+	}
+	if cs.up == nil {
+		cs.up = map[string]string{}
+	}
+	if u, ok := cs.up[e.TargetDir]; ok {
+		return u, nil
+	}
+	targetDir, err := filepath.Abs(e.TargetDir)
+	if err != nil {
+		return "", err
+	}
+	composeFile := filepath.Join(targetDir, "compose.yaml")
+	if _, err := os.Stat(composeFile); err != nil {
+		return "", fmt.Errorf("compose.yaml missing in %s", targetDir)
+	}
+	entry, port := e.Entry, e.Port
+	if ty, err := readTargetYAML(filepath.Join(targetDir, "target.yaml")); err == nil {
+		if entry == "" {
+			entry = ty.Entry
+		}
+		if port == 0 {
+			port = ty.Port
+		}
+	}
+	if entry == "" {
+		entry = "edge"
+	}
+	if port == 0 {
+		port = 8080
+	}
+	id := fmt.Sprintf("check-%d", time.Now().UnixNano())
+	project := "rl-" + id
+	override := filepath.Join(os.TempDir(), project+".override.yaml")
+	ov := "services:\n  " + entry + ":\n    labels:\n      redline.investigation: \"" + id + "\"\n      redline.managed: \"true\"\n    ports: !override\n      - \"127.0.0.1::" + strconv.Itoa(port) + "\"\n"
+	if err := os.WriteFile(override, []byte(ov), 0o644); err != nil {
+		return "", err
+	}
+	composeArgs := func(sub ...string) []string {
+		return append([]string{"compose", "-f", composeFile, "-f", override, "--project-name", project}, sub...)
+	}
+	cs.downs = append(cs.downs, func() {
+		tctx, tc := context.WithTimeout(context.Background(), 90*time.Second)
+		defer tc()
+		_ = exec.CommandContext(tctx, "docker", composeArgs("down", "-v", "--remove-orphans")...).Run()
+		os.Remove(override)
+	})
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("compose up: %w: %s", err, out)
+	}
+	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", entry, strconv.Itoa(port))...).Output()
+	if err != nil {
+		return "", fmt.Errorf("compose port: %w", err)
+	}
+	hostPort := parseHostPort(string(portOut))
+	if hostPort == 0 {
+		return "", fmt.Errorf("could not parse host port from %q", portOut)
+	}
+	if err := waitTCP(cctx, fmt.Sprintf("127.0.0.1:%d", hostPort), 60*time.Second); err != nil {
+		return "", fmt.Errorf("entry not ready: %w", err)
+	}
+	u := fmt.Sprintf("http://127.0.0.1:%d", hostPort)
+	cs.up[e.TargetDir] = u
+	return u, nil
 }
 
 func parseHostPort(s string) int {
@@ -291,12 +603,15 @@ func parseHostPort(s string) int {
 
 // parseYAMLScenarios parses a minimal YAML shape used by this check command.
 // Format:
-//   scenarios:
-//     - name: retrystorm_repro
-//       scenario_path: runs/...scenario.json
-//       target: retrystorm
-//       expect_verdict: METASTABLE_LOAD_RECOVERABLE
-//       load: 1.4
+//
+//	scenarios:
+//	  - name: retrystorm_repro
+//	    target_dir: bench/targets/retrystorm
+//	    expect_verdict: STABLE
+//	    baseline_rps: 50
+//	    load: 1.6
+//	    edge_lever: load
+//	    edge_redline: 2.4
 func parseYAMLScenarios(s string) (scenariosFile, error) {
 	var out scenariosFile
 	inList := false
@@ -352,16 +667,16 @@ func parseYAMLScenarios(s string) (scenariosFile, error) {
 			fmt.Sscanf(val, "%d", &cur.Port)
 		case "slo_ms":
 			fmt.Sscanf(val, "%d", &cur.SLOMS)
+		case "entry":
+			cur.Entry = val
+		case "edge_lever":
+			cur.EdgeLever = val
+		case "edge_redline":
+			fmt.Sscanf(val, "%f", &cur.EdgeRedline)
 		}
 	}
 	if cur != nil {
 		out.Scenarios = append(out.Scenarios, *cur)
-	}
-	// Normalise relative scenario paths against the file dir.
-	for i := range out.Scenarios {
-		if !filepath.IsAbs(out.Scenarios[i].ScenarioPath) {
-			out.Scenarios[i].ScenarioPath, _ = filepath.Abs(out.Scenarios[i].ScenarioPath)
-		}
 	}
 	return out, nil
 }
