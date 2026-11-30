@@ -103,17 +103,22 @@ moved to `results/superseded/`; see `results/superseded/README.md`.
 
 Rows are targets; columns are methods. Each cell shows `found/N (median_wall_s)`.
 
-| target | random | sweep |
-|---|---|---|
-| clean-go | 0/1 (196s) | 0/1 (194s) |
+| target | random | single_agent | sweep | team |
+|---|---|---|---|---|
+| clean-go | 0/1 (196s) | 0/1 (194s) | 0/1 (194s) | 0/1 (194s) |
+| clean-node | 0/1 (200s) | 0/1 (412s) | 0/1 (417s) | 0/1 (412s) |
+| clean-py | 0/1 (417s) | 0/0 (0s) | 0/0 (0s) | 0/0 (0s) |
 
 ### Aggregate
 
 | method | found rate | median wall s | n cells |
 |---|---|---|---|
-| random | 0/1 (0%) | 196 | 1 |
-| sweep | 0/1 (0%) | 194 | 1 |
+| random | 0/3 (0%) | 200 | 3 |
+| single_agent | 0/2 (0%) | 303 | 2 |
+| sweep | 0/2 (0%) | 305 | 2 |
+| team | 0/2 (0%) | 303 | 2 |
 <!-- BENCH_RESULTS_END -->
+
 
 
 
