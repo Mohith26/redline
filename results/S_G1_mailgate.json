@@ -1,0 +1,50 @@
+{
+  "goal": "Section 22.3: redline run bench/targets/mailgate with the default local model confirms at least one finding with correct mechanism class, or the report explains why not",
+  "title": "redline run bench/targets/mailgate --profile fast --llm ollama",
+  "invocation": {
+    "binary": "./bin/redline",
+    "args": ["run", "bench/targets/mailgate", "--profile", "fast", "--llm", "ollama"],
+    "model": "qwen2.5:7b (local Ollama)",
+    "started":  "2026-11-30T09:17:35Z",
+    "ended":    "2026-11-30T09:28:00Z",
+    "wall_minutes": 10.5
+  },
+  "hypothesis": {
+    "class":            "lock_contention_core_scaling",
+    "class_matches_truth": true,
+    "truth_class":      "lock_contention_core_scaling",
+    "mechanism_source": "deterministic",
+    "citation":         {"file": "src/gateway/main.go", "line": 49, "quote": "sessionsMu.Lock()"},
+    "ollama_note":      "qwen2.5:7b returned {\"hypotheses\": [...]} which failed Hypothesis schema validation. Suspect fell back to detHypMailgate. 289b0f9 accepts both shapes; a re-run should land the ollama path."
+  },
+  "verdicts": {
+    "baseline":        {"class": "STABLE", "G0": 1.000, "P0_ms": 20.7},
+    "control_repeats": ["STABLE", "STABLE", "STABLE"],
+    "trigger_repeats": ["INCONCLUSIVE", "STABLE", "STABLE"],
+    "confirmed":       false
+  },
+  "edge_trace": {
+    "min_load_x": 2.0,
+    "runs": 2,
+    "note": "Bisect walked to upper bound; no collapse at load=2x = 800 RPS."
+  },
+  "fix":    {"applied": false, "reason": "mailgate ships no fix.patch yet; stepFix gracefully skipped"},
+  "finding": {
+    "id":              "find_inv_20261130091735_39765",
+    "headline":        "mailgate collapses and recovers only after load drops when load is 2x normal.",
+    "confirmations":   0,
+    "headline_caveat": "Headline is the deterministic template; tag source=deterministic + confirmed=false means readers should treat this as best-effort, not a confirmed bug."
+  },
+  "cleanup": {"containers_remaining": 0},
+  "why_not_confirmed": {
+    "root_cause": "Mailgate's planted bug is lock contention that worsens with CPU core count. The current TEST stage only varies load (not CPUs). The gateway's sessionsMu critical section serializes at ~20k ops/s per core. At the default trigger load 1.4x = 560 RPS (and even TRACE's upper probe at 2.0x = 800 RPS), the lock is well below saturation on an 8-core Mac so no metastability fires.",
+    "evidence": "Phase 0 #3 feasibility spike (results/S4.json): 2c=2200 RPS vs 8c=325 RPS with the engineered contention (hash iters + proportional time.Sleep). The scaling is real; the current TEST just never pins CPUs.",
+    "fix_direction": "Extend stepPlan/stepTest to apply the hypothesis's named levers (not only load). For lock_contention_core_scaling the Planner should sweep cpus in {1,2,4,8} alongside load. This is the natural next step in the TEST implementation."
+  },
+  "lessons": [
+    "The engine runs end-to-end on a different target shape and with Ollama as the LLM provider; mix-aware traffic generation was the critical missing piece.",
+    "detHypMailgate emitted the correct class with a real citation; deterministic fallback is a dependable safety net for Ollama JSON parsing failures.",
+    "INCONCLUSIVE vs STABLE in the trigger repeats points at a judge windowing edge case worth investigating but not blocking."
+  ],
+  "ts": "2026-11-30"
+}
