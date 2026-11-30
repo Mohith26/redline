@@ -1,6 +1,6 @@
 {
   "status": "partial",
-  "updated_at": "2026-11-30T23:43:55Z",
+  "updated_at": "2026-11-30T23:51:02Z",
   "rule": "Spec 14.1: every bug target's known trigger gives an accepted verdict in 3 of 3 conclusive runs and its baseline is STABLE in 3 of 3; every control is STABLE 3 of 3 at baseline and under every applicable known trigger (control-triggers=dominant: every non-load-only known trigger, plus the dominant load-only trigger (highest surge, then longest, then most retries); a STABLE control never times out, so retry settings of the dominated load-only triggers never fire). status is complete only when all 15 targets have a finished per-target file that passes.",
   "source": "results/zoo_validation/\u003ctarget\u003e.json (one file per target; this file is rebuilt from them by AggregateZoo)",
   "harness_commits": [
@@ -27,9 +27,9 @@
   },
   "method": "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off; rl-lb image redline-rl-lb:zoo built from cmd/rl-lb unmodified, which shares one upstream Transport and answers 502 on upstream transport errors), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: offered-weighted mean generator lag over the run \u003e 2% or baseline CV \u003e 0.05, i.e. the run could not be measured) is recorded in *_attempts with its cause in inconclusive_cause and replaced with the next seed; it never counts toward pass or fail.",
   "summary": {
-    "_totals": "0 of 15 targets pass (1 fail, 1 in progress, 13 missing)",
+    "_totals": "1 of 15 targets pass (1 fail, 0 in progress, 13 missing)",
     "clean-go": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "clean-node": "IN_PROGRESS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [] (attempts [STABLE ERROR STABLE])",
+    "clean-node": "PASS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [STABLE STABLE STABLE] (attempts [STABLE ERROR STABLE STABLE]); coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
     "clean-py": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "coldstart": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "fanout": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
@@ -46,8 +46,8 @@
   },
   "totals": {
     "FAIL": 1,
-    "IN_PROGRESS": 1,
-    "MISSING": 13
+    "MISSING": 13,
+    "PASS": 1
   },
   "targets": [
     {
@@ -165,7 +165,7 @@
     {
       "target": "clean-node",
       "kind": "control",
-      "state": "IN_PROGRESS",
+      "state": "PASS",
       "file": "results/zoo_validation/clean-node.json",
       "harness_commit": "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1",
       "target_commit": "3ca47816831b0d3da64ff77a1b06dd1c99e78740",
@@ -189,8 +189,10 @@
         "unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
         "mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
         "stampede: [N/A: no cache service to flush] (attempts [])",
-        "sinkhole: [] (attempts [STABLE ERROR STABLE])"
-      ]
+        "sinkhole: [STABLE STABLE STABLE] (attempts [STABLE ERROR STABLE STABLE])",
+        "coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])"
+      ],
+      "finished_at": "2026-11-30T23:51:02Z"
     },
     {
       "target": "clean-py",
