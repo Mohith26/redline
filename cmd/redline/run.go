@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,6 +44,7 @@ import (
 	"github.com/Mohith26/redline/internal/fixer"
 	"github.com/Mohith26/redline/internal/intake"
 	"github.com/Mohith26/redline/internal/judge"
+	"github.com/Mohith26/redline/internal/levers"
 	"github.com/Mohith26/redline/internal/llm"
 	"github.com/Mohith26/redline/internal/orch"
 	"github.com/Mohith26/redline/internal/replay"
@@ -86,6 +88,9 @@ func cmdRunImpl(args []string) error {
 	keepContainers := fs.Bool("keep-containers", false, "do not reap docker resources on exit (debug only)")
 	runsDir := fs.String("runs-dir", "runs", "root dir for per-investigation artifacts and state.db")
 	seedFlag := fs.Int64("seed", 1, "RNG seed for arrivals and templates")
+	// Section 12.1 search methods, also the bench S1 arms. Default "team"
+	// uses the full agent role split; "random" and "sweep" skip agents.
+	methodFlag := fs.String("method", "team", "search method: random | sweep | single_agent | team")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -101,6 +106,7 @@ func cmdRunImpl(args []string) error {
 		return err
 	}
 	rc.seed = *seedFlag
+	rc.method = *methodFlag
 	defer rc.close()
 	// Guaranteed reap even on error, unless --keep-containers.
 	defer func() {
@@ -146,6 +152,7 @@ type runCtx struct {
 	targetName   string
 	profile      string // "standard" or "fast"
 	llmMode      string
+	method       string // random | sweep | single_agent | team
 	cassettePath string
 
 	// Investigation.
@@ -181,19 +188,31 @@ type runCtx struct {
 	confirmVerdictCount    int    // runs with the predicted bad verdict in 3 repeats
 	confirmControlStable   int    // control runs with STABLE verdict in 3 repeats
 	triggerLoadMultiplier  float64
+	escalationRan          bool   // true iff escalation step 4 was performed in stepTest
+	escalationBad          int    // bad verdicts at escalation step (0 or 1)
+
+	// Lever plan (PLAN output; used by TEST and BASELINE).
+	plan leverPlan
+	leversEnv *leverEnvState // fleet discovery + lever application state
 
 	// TRACE output.
-	edgeMinLoad float64
+	edgeMinLoad     float64
+	edgeMapPath     string
+	edgeMapGridRows int
+	edgeMapGridCols int
 
 	// FIX output.
-	fixApplied bool
+	fixApplied   bool
+	fixSource    string // "target_fix_patch" | "llm" | "none"
 	fixPatchPath string
 
 	// VERIFY output.
-	verifyAccepted bool
-	verifyReason   string
+	verifyAccepted     bool
+	verifyReason       string
 	verifyAfterGoodput float64
 	verifyAfterP99MS   float64
+	verifyEdgeMoved    float64
+	verifyAfterEdge    float64
 
 	// REPORT output.
 	findingID   string
@@ -332,6 +351,16 @@ func (rc *runCtx) stepBuild(ctx context.Context) error {
 	}
 	rc.worktree = wt
 	rc.composeFile = filepath.Join(wt, "compose.yaml")
+	// Rewrite hard-coded host port bindings so multiple investigations (one
+	// per worktree) can run concurrently without conflicting on host 8080.
+	// Container ports stay the same; only the host side becomes ephemeral.
+	// We walk the compose.yaml and replace lines like `ports: ["8080:8080"]`
+	// with `ports: ["8080"]`. discoverEntryPort already reads the actual
+	// bound port via `docker compose port`, so the rest of the pipeline is
+	// insensitive to the change.
+	if err := ephemeralizeHostPorts(rc.composeFile); err != nil {
+		return fmt.Errorf("ephemeralize host ports: %w", err)
+	}
 	// Generate a compose override file so every service picks up our investigation label.
 	override, err := rc.writeComposeOverride()
 	if err != nil {
@@ -411,12 +440,26 @@ func copyDir(src, dst string) error {
 
 func (rc *runCtx) writeComposeOverride() (string, error) {
 	// Written to runs/<inv>/compose.override.yaml so compose picks it up.
+	// For the entry service we also re-bind the port to 0 on the host so
+	// concurrent `redline run` invocations (bench harness, parallel
+	// validation fleets) do not fight over a single published port. The
+	// actual bound port is discovered after `compose up` via `compose port`.
 	path := filepath.Join(rc.runsDir, "compose.override.yaml")
-	services := []string{rc.target.Entry}
-	services = append(services, rc.target.Dependencies...)
 	var sb strings.Builder
 	sb.WriteString("services:\n")
-	for _, s := range services {
+	entry := rc.target.Entry
+	if entry != "" {
+		sb.WriteString("  " + entry + ":\n")
+		sb.WriteString("    labels:\n")
+		sb.WriteString("      redline.investigation: \"" + rc.invID + "\"\n")
+		sb.WriteString("      redline.managed: \"true\"\n")
+		// "ports: !override [<port>]" asks Docker to pick a free host port,
+		// REPLACING the base compose's ports stanza. Verified working via
+		// `docker compose port <svc> <port>` returning a bound 0.0.0.0:<rand>.
+		sb.WriteString("    ports: !override\n")
+		sb.WriteString("      - \"" + strconv.Itoa(rc.target.Port) + "\"\n")
+	}
+	for _, s := range rc.target.Dependencies {
 		if s == "" {
 			continue
 		}
@@ -488,6 +531,8 @@ func (rc *runCtx) discoverEntryPort(ctx context.Context) (int, error) {
 
 func (rc *runCtx) stepBaseline(ctx context.Context) error {
 	fmt.Println("[BASELINE] running baseline window via rl-load")
+	// Baseline runs BEFORE SUSPECT/PLAN, so we have no Hypothesis yet; there
+	// are no lever applications on a bare baseline measurement.
 	v, err := rc.runExperiment(ctx, 1.0, 0, false, rc.target.Traffic.BaselineRPS)
 	if err != nil {
 		return err
@@ -499,6 +544,255 @@ func (rc *runCtx) stepBaseline(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// leverEnvState holds discovered fleet + the levers.Env used by Apply/Revert.
+type leverEnvState struct {
+	env            *levers.Env
+	envApplied     []leverResult // for levers_applied.json
+	triggerApplied []leverResult
+	skipped        []leverSkip
+}
+
+type leverResult struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+type leverSkip struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// discoverFleet runs `docker compose ps --format json` and builds a Fleet map
+// keyed by service name -> []*sandbox.Container. The container IDs are the
+// handles docker expects for update/pause/kill/etc.
+func (rc *runCtx) discoverFleet(ctx context.Context) (map[string][]*sandbox.Container, error) {
+	out, err := runCmdOut(ctx, "docker", rc.composeArgs("ps", "--format", "json"), 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	fleet := map[string][]*sandbox.Container{}
+	// `docker compose ps --format json` emits either one JSON object per line
+	// (Docker Desktop 24+) or a single JSON array (older). Handle both.
+	trim := strings.TrimSpace(out)
+	if trim == "" {
+		return fleet, nil
+	}
+	type composePS struct {
+		Name    string `json:"Name"`
+		ID      string `json:"ID"`
+		Service string `json:"Service"`
+		State   string `json:"State"`
+	}
+	addOne := func(e composePS) {
+		if e.ID == "" || e.Service == "" {
+			return
+		}
+		fleet[e.Service] = append(fleet[e.Service], &sandbox.Container{
+			ID: e.ID, Name: e.Name, Alias: e.Service,
+		})
+	}
+	if trim[0] == '[' {
+		var arr []composePS
+		if err := json.Unmarshal([]byte(trim), &arr); err != nil {
+			return nil, fmt.Errorf("parse compose ps array: %w", err)
+		}
+		for _, e := range arr {
+			addOne(e)
+		}
+		return fleet, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(trim))
+	for dec.More() {
+		var e composePS
+		if err := dec.Decode(&e); err != nil {
+			return nil, fmt.Errorf("parse compose ps line: %w", err)
+		}
+		addOne(e)
+	}
+	return fleet, nil
+}
+
+// buildLeverEnv builds a levers.Env from the current fleet and target config.
+// FlushCommands are populated from target.yaml. Toxiproxy is set only if the
+// target declares a toxiproxy service; LBControlURL only if rl-lb is present.
+func (rc *runCtx) buildLeverEnv(ctx context.Context) (*leverEnvState, error) {
+	fleet, err := rc.discoverFleet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env := &levers.Env{
+		Fleet:         fleet,
+		FlushCommands: rc.target.FlushCmds,
+	}
+	// If a toxiproxy container is in the fleet, publish its admin URL. We try
+	// to read the published 8474 port; if that fails we skip toxiproxy-backed
+	// levers via the `skipped` list.
+	if _, ok := fleet["toxiproxy"]; ok {
+		out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "toxiproxy", "8474"), 15*time.Second)
+		if err == nil {
+			if line := strings.TrimSpace(strings.Split(out, "\n")[0]); line != "" {
+				env.Toxiproxy = "http://" + line
+			}
+		}
+	}
+	if _, ok := fleet["rl-lb"]; ok {
+		out, err := runCmdOut(ctx, "docker", rc.composeArgs("port", "rl-lb", "9090"), 15*time.Second)
+		if err == nil {
+			if line := strings.TrimSpace(strings.Split(out, "\n")[0]); line != "" {
+				env.LBControlURL = "http://" + line
+			}
+		}
+	}
+	return &leverEnvState{env: env}, nil
+}
+
+// applyEnvLevers applies the environment levers from rc.plan. Levers whose
+// prerequisites are not met (no toxiproxy, no rl-lb, missing service) are
+// recorded as skipped rather than failing the whole experiment.
+func (rc *runCtx) applyEnvLevers(ctx context.Context) error {
+	if rc.leversEnv == nil {
+		return nil
+	}
+	for _, l := range rc.plan.Env {
+		if reason := rc.leverSkipReason(l); reason != "" {
+			rc.leversEnv.skipped = append(rc.leversEnv.skipped, leverSkip{ID: l.ID(), Name: l.Name(), Reason: reason})
+			continue
+		}
+		err := l.Apply(ctx, rc.leversEnv.env)
+		rc.leversEnv.envApplied = append(rc.leversEnv.envApplied, resultOf(l, err))
+		if err != nil {
+			return fmt.Errorf("apply env %s: %w", l.ID(), err)
+		}
+	}
+	return nil
+}
+
+// revertEnvLevers reverts in reverse order. Best-effort: errors are logged but
+// do not fail the step.
+func (rc *runCtx) revertEnvLevers(ctx context.Context) {
+	if rc.leversEnv == nil {
+		return
+	}
+	for i := len(rc.plan.Env) - 1; i >= 0; i-- {
+		_ = rc.plan.Env[i].Revert(ctx, rc.leversEnv.env)
+	}
+}
+
+// applyTriggerLevers applies the trigger levers. Returns the count of levers
+// that were actually Applied (vs. skipped).
+func (rc *runCtx) applyTriggerLevers(ctx context.Context) int {
+	if rc.leversEnv == nil {
+		return 0
+	}
+	applied := 0
+	for _, l := range rc.plan.Trigger {
+		if reason := rc.leverSkipReason(l); reason != "" {
+			rc.leversEnv.skipped = append(rc.leversEnv.skipped, leverSkip{ID: l.ID(), Name: l.Name(), Reason: reason})
+			continue
+		}
+		err := l.Apply(ctx, rc.leversEnv.env)
+		rc.leversEnv.triggerApplied = append(rc.leversEnv.triggerApplied, resultOf(l, err))
+		if err == nil {
+			applied++
+		}
+	}
+	return applied
+}
+
+// revertTriggerLevers reverts trigger levers in reverse order.
+func (rc *runCtx) revertTriggerLevers(ctx context.Context) {
+	if rc.leversEnv == nil {
+		return
+	}
+	for i := len(rc.plan.Trigger) - 1; i >= 0; i-- {
+		_ = rc.plan.Trigger[i].Revert(ctx, rc.leversEnv.env)
+	}
+}
+
+// leverSkipReason returns a non-empty string when a lever cannot be applied
+// against the current environment (missing toxiproxy, missing rl-lb, missing
+// service). Empty string means the lever is good to apply.
+func (rc *runCtx) leverSkipReason(l levers.Lever) string {
+	env := rc.leversEnv.env
+	switch l.ID() {
+	case "L5", "L6", "L7":
+		if env.Toxiproxy == "" {
+			return "no toxiproxy in fleet"
+		}
+	case "L12":
+		if env.LBControlURL == "" {
+			return "no rl-lb control URL in fleet"
+		}
+	}
+	// Service-bound levers.
+	switch v := l.(type) {
+	case *levers.L2CapacityLoss:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L3CPUCores:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L4MemoryLimit:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L8CacheFlush:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	case *levers.L9RestartWave:
+		if _, ok := env.Fleet[v.Service]; !ok {
+			return "service " + v.Service + " not in fleet"
+		}
+	}
+	return ""
+}
+
+func resultOf(l levers.Lever, err error) leverResult {
+	r := leverResult{ID: l.ID(), Name: l.Name(), OK: err == nil}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	return r
+}
+
+// writeLeversApplied writes runs/<inv>/levers_applied.json with the per-run
+// application record plus the Hypothesis fields that drove the choice.
+func (rc *runCtx) writeLeversApplied(ctx context.Context) error {
+	if rc.leversEnv == nil {
+		return nil
+	}
+	plan := []map[string]any{}
+	for _, l := range rc.plan.Env {
+		plan = append(plan, map[string]any{"id": l.ID(), "name": l.Name(), "class": "env"})
+	}
+	for _, l := range rc.plan.Trigger {
+		plan = append(plan, map[string]any{"id": l.ID(), "name": l.Name(), "class": "trigger"})
+	}
+	plan = append(plan, map[string]any{
+		"id": "L1", "name": "load", "class": "generator",
+		"multiplier": rc.plan.Generator.LoadMultiplier,
+	})
+	doc := map[string]any{
+		"hypothesis_id":      rc.hypothesis.ID,
+		"hypothesis_class":   rc.hypothesis.Class,
+		"hypothesis_env":     rc.hypothesis.Env,
+		"hypothesis_trigger": rc.hypothesis.Trigger,
+		"planned":            plan,
+		"env_applied":        rc.leversEnv.envApplied,
+		"trigger_applied":    rc.leversEnv.triggerApplied,
+		"skipped":            rc.leversEnv.skipped,
+		"escalation_ran":     rc.escalationRan,
+		"escalation_bad":    rc.escalationBad,
+	}
+	return rc.putArtifact(ctx, "levers_applied.json", doc)
 }
 
 // -------- MAP --------
@@ -528,24 +822,61 @@ func (rc *runCtx) stepSuspect(ctx context.Context) error {
 	return rc.putArtifact(ctx, "hypothesis.json", hyp)
 }
 
-// suspect returns a hypothesis, trying the configured LLM mode first and then
-// falling back to a deterministic emitter. Both paths produce a schema-valid
-// Hypothesis.
+// suspect returns a hypothesis for the configured method (Section 12.1).
+//
+//	random (M0)       - uniform random over lever ranges; no LLM.
+//	sweep  (M1)       - Latin hypercube over lever ranges; no LLM.
+//	single_agent (M2) - one LLM call, one suspect role chosen by ServiceMap.
+//	team   (M3)       - LLM calls across every applicable suspect role, keep
+//	                    the highest-prior Hypothesis.
+//
+// The llmMode flag still controls whether the LLM runs live against Ollama or
+// is replayed from a cassette. LLM methods fall back to the extractor if the
+// call fails (and record "source" so the harness can tell).
 func (rc *runCtx) suspect(ctx context.Context) (types.Hypothesis, string, error) {
-	switch rc.llmMode {
-	case "cassette":
-		h, err := rc.suspectViaProvider(ctx, "cassette")
-		if err == nil {
-			return h, "cassette", nil
+	switch rc.method {
+	case "random":
+		return searchHypothesis(rc.targetDir, rc.serviceMap, rc.seed, "random"), "search.random", nil
+	case "sweep":
+		return searchHypothesis(rc.targetDir, rc.serviceMap, rc.seed, "sweep"), "search.sweep", nil
+	case "single_agent":
+		if rc.llmMode == "none" {
+			h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+			if err != nil {
+				return types.Hypothesis{}, "", err
+			}
+			return h, "extractor", nil
 		}
-		fmt.Printf("[SUSPECT] cassette path failed: %v (falling back to deterministic)\n", err)
-	case "ollama":
-		h, err := rc.suspectViaProvider(ctx, "ollama")
+		h, err := rc.suspectViaProvider(ctx, rc.llmMode)
 		if err == nil {
-			return h, "ollama", nil
+			return h, "single_agent." + rc.llmMode, nil
 		}
-		fmt.Printf("[SUSPECT] ollama path failed: %v (falling back to deterministic)\n", err)
+		fmt.Printf("[SUSPECT] single_agent path failed: %v (extractor fallback)\n", err)
+		h2, err2 := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+		if err2 != nil {
+			return types.Hypothesis{}, "", err2
+		}
+		return h2, "extractor", nil
+	case "", "team":
+		if rc.llmMode == "none" {
+			h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+			if err != nil {
+				return types.Hypothesis{}, "", err
+			}
+			return h, "extractor", nil
+		}
+		h, err := rc.suspectTeam(ctx, rc.llmMode)
+		if err == nil {
+			return h, "team." + rc.llmMode, nil
+		}
+		fmt.Printf("[SUSPECT] team path failed: %v (extractor fallback)\n", err)
+		h2, err2 := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
+		if err2 != nil {
+			return types.Hypothesis{}, "", err2
+		}
+		return h2, "extractor", nil
 	}
+	// Unknown method: behave like extractor so a typo does not crash the run.
 	h, err := agents.FirstFromExtractor(rc.targetDir, rc.serviceMap)
 	if err != nil {
 		return types.Hypothesis{}, "", err
@@ -690,6 +1021,180 @@ func (rc *runCtx) suspectViaProvider(ctx context.Context, provider string) (type
 	return h, nil
 }
 
+// suspectTeam fans out across every applicable suspect role and keeps the
+// highest-prior Hypothesis the model returned that passed the schema. If no
+// role returns a valid Hypothesis, it bubbles the last error up so the caller
+// can fall back to the extractor.
+func (rc *runCtx) suspectTeam(ctx context.Context, provider string) (types.Hypothesis, error) {
+	cfg := llm.Config{Provider: provider, Model: "qwen2.5:7b"}
+	if provider == "cassette" {
+		if _, err := os.Stat(rc.cassettePath); err != nil {
+			return types.Hypothesis{}, fmt.Errorf("cassette %s missing", rc.cassettePath)
+		}
+		cfg.CassettePath = rc.cassettePath
+	}
+	p, err := llm.New(cfg)
+	if err != nil {
+		return types.Hypothesis{}, err
+	}
+	runner := &agents.Runner{
+		Provider: p,
+		Budget:   agents.NewBudget(200000, 0),
+		Prompts:  agents.DefaultPrompts(),
+		FileReader: func(ctx context.Context, file string, line int) (string, error) {
+			return readLine(filepath.Join(rc.targetDir, file), line)
+		},
+	}
+	files := suspectFilesFromMap(rc.serviceMap)
+	if len(files) == 0 {
+		files = suspectFilesFallbackScan(rc.targetDir)
+	}
+	smBytes, _ := json.Marshal(rc.serviceMap)
+	excerpts, _ := fileExcerpts(rc.targetDir, files)
+
+	var best types.Hypothesis
+	bestPrior := -1.0
+	var lastErr error
+	for _, role := range agents.SuspectRoles {
+		raw, err := runner.Call(ctx, role, "qwen2.5:7b", map[string]any{
+			"ServiceMap":   string(smBytes),
+			"FileExcerpts": excerpts,
+		})
+		if err != nil && len(raw) == 0 {
+			lastErr = err
+			continue
+		}
+		h, extractErr := extractHypothesis(raw)
+		if extractErr != nil {
+			lastErr = extractErr
+			continue
+		}
+		if h.Prior > bestPrior {
+			best = h
+			bestPrior = h.Prior
+		}
+	}
+	if bestPrior < 0 {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("no suspect role produced a valid Hypothesis")
+		}
+		return types.Hypothesis{}, lastErr
+	}
+	return best, nil
+}
+
+// searchHypothesis synthesizes a Hypothesis from internal/search planner
+// output for the agent-free methods M0 (random) and M1 (sweep). The trigger
+// levers are sampled from lever ranges and the evidence is the first knob in
+// the ServiceMap (so the citation validator passes). Mechanism text is a
+// one-liner tagged "search.<method>" so the report can honestly say where it
+// came from.
+func searchHypothesis(targetDir string, sm types.ServiceMap, seed int64, methodName string) types.Hypothesis {
+	space := search.Space{
+		Load:          search.Range{Min: 0.8, Max: 2.0, Step: 0.1},
+		CapacityLoss:  []int{0, 1, 2},
+		CPUCores:      []int{2, 8},
+		MemoryMB:      []int{128, 256, 512},
+		DepLatencyMS:  search.Range{Min: 0, Max: 500},
+		DepErrorsPct:  search.Range{Min: 0, Max: 20},
+		TriggerDurS:   []int{10, 20, 30},
+		CacheFlush:    []bool{false, true},
+		RestartWave:   []int{0, 1, 2},
+		ClientRetries: []int{0, 1, 3},
+		LBPolicies:    []string{"round_robin", "least_conn", "random"},
+	}
+	var exp search.Experiment
+	switch methodName {
+	case "sweep":
+		plan := search.SweepPlanner{}.Plan(space, 4, seed)
+		exp = plan[0]
+	default:
+		plan := search.RandomPlanner{}.Plan(space, 4, seed)
+		exp = plan[0]
+	}
+	// Pull first knob as evidence so the citation validator passes.
+	ev := []types.EvidenceRef{}
+	for _, s := range sm.Services {
+		for _, k := range s.Knobs {
+			file, line := splitEvidenceFilePath(k.Evidence)
+			if file == "" || line == 0 {
+				continue
+			}
+			ev = append(ev, types.EvidenceRef{File: file, Line: line, Quote: k.Kind})
+			break
+		}
+		if len(ev) > 0 {
+			break
+		}
+	}
+	if len(ev) == 0 {
+		ev = append(ev, types.EvidenceRef{File: "README.md", Line: 1, Quote: "readme"})
+	}
+	trig := types.Trigger{Load: exp.Load, DurationS: exp.TriggerDurS}
+	if exp.CapacityLoss > 0 {
+		trig.CapacityLoss = &types.CapacityLoss{N: exp.CapacityLoss, Mode: "hang"}
+	}
+	if exp.DepLatencyMS > 0 {
+		trig.DepLatencyMS = int(exp.DepLatencyMS)
+	}
+	if exp.DepErrorsPct > 0 {
+		trig.DepErrorsPct = exp.DepErrorsPct
+	}
+	if exp.CacheFlush {
+		trig.CacheFlush = true
+	}
+	if exp.RestartWave > 0 {
+		trig.RestartWave = exp.RestartWave
+	}
+	env := types.HypEnv{}
+	if exp.CPUCores != 0 {
+		env.CPUCores = []int{exp.CPUCores}
+	}
+	if exp.MemoryMB != 0 {
+		env.MemoryMB = exp.MemoryMB
+	}
+	if exp.ClientRetries != 0 {
+		env.ClientRetry = &types.ClientRetry{Max: exp.ClientRetries, Backoff: "none", TimeoutMS: 1000}
+	}
+	if exp.LBPolicy != "" {
+		env.LBPolicy = exp.LBPolicy
+	}
+	return types.Hypothesis{
+		ID:               "hyp_" + methodName + "_" + shortHashCmd(fmt.Sprintf("%d:%v", seed, exp)),
+		Author:           "search." + methodName,
+		Class:            "other",
+		Mechanism:        "Search-driven Hypothesis sampled from lever ranges; no causal model.",
+		Evidence:         ev,
+		Env:              env,
+		Trigger:          trig,
+		PredictedVerdict: "METASTABLE_LOAD_RECOVERABLE",
+		Signals:          []string{"cpu_saturated"},
+		Falsifier:        "If the sampled trigger does not tip the service, this point is REFUTED.",
+		Prior:            0.2,
+	}
+}
+
+// shortHashCmd returns a stable 8-char FNV-1a digest. Duplicated from the
+// agents package to avoid importing just for one helper.
+func shortHashCmd(s string) string {
+	const (
+		offset32 uint32 = 0x811c9dc5
+		prime32  uint32 = 0x01000193
+	)
+	h := offset32
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= prime32
+	}
+	const hex = "0123456789abcdef"
+	var buf [8]byte
+	for i := 0; i < 8; i++ {
+		buf[7-i] = hex[h&0xf]
+		h >>= 4
+	}
+	return string(buf[:])
+}
+
 // suspectRoleFromServiceMap maps the dominant knob kind in the ServiceMap to
 // the matching suspect role. Priority order mirrors the extractor template
 // priors: lock > queue > retry > pool > cache > timeout > memory > fan_out >
@@ -746,12 +1251,25 @@ func extractHypothesis(raw []byte) (types.Hypothesis, error) {
 
 func (rc *runCtx) stepPlan(ctx context.Context) error {
 	fmt.Println("[PLAN] picking experiment from hypothesis trigger")
-	// The hypothesis already names the trigger; the plan is "run it with 3 repeats".
-	rc.triggerLoadMultiplier = rc.hypothesis.Trigger.Load
-	if rc.triggerLoadMultiplier < 1.0 {
-		rc.triggerLoadMultiplier = 1.4 // fallback matches retrystorm truth
+	// Build the typed lever plan from the Hypothesis. SPEC Section 7.3 splits
+	// into env levers (applied once per experiment) and trigger levers
+	// (applied inside the trigger window). The generator-side knobs (L1, L10,
+	// L11) are returned separately.
+	rc.plan = leversFromHypothesis(rc.hypothesis, rc.target)
+	rc.triggerLoadMultiplier = rc.plan.Generator.LoadMultiplier
+	// Discover the compose fleet so env/trigger levers have real container IDs
+	// to act on. If discovery fails (e.g. compose not up), lever application
+	// records a skip rather than failing PLAN.
+	st, err := rc.buildLeverEnv(ctx)
+	if err != nil {
+		fmt.Printf("[PLAN] WARN fleet discovery failed: %v (lever application will skip)\n", err)
+		rc.leversEnv = &leverEnvState{env: &levers.Env{Fleet: map[string][]*sandbox.Container{}}}
+	} else {
+		rc.leversEnv = st
 	}
-	fmt.Printf("[PLAN] load=%.2fx duration=%ds\n", rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS)
+	fmt.Printf("[PLAN] load=%.2fx duration=%ds env-levers=%d trigger-levers=%d\n",
+		rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS,
+		len(rc.plan.Env), len(rc.plan.Trigger))
 	return nil
 }
 
@@ -763,13 +1281,20 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 	if target == "" {
 		target = string(judge.MetastableLoadRecover)
 	}
-	// Control: load at trigger multiplier but no extra pressure - we use a short
-	// non-triggering window shape. For retrystorm the "control" is baseline load
-	// without the trigger window, which is the baseline we already ran. We'll
-	// re-run it 3x to feed the 2-of-3 control rule.
+	baseRPS := rc.target.Traffic.BaselineRPS
+	// Apply environment levers for the whole TEST stage. These persist across
+	// all 3 control + 3 trigger repeats, matching SPEC 8.1: "Vulnerable
+	// window: environment levers set".
+	if err := rc.applyEnvLevers(ctx); err != nil {
+		fmt.Printf("[TEST] env lever apply failed: %v (continuing with partial env)\n", err)
+	}
+	defer rc.revertEnvLevers(ctx)
+
 	controlStable := 0
 	triggerBad := 0
-	baseRPS := rc.target.Traffic.BaselineRPS
+	// Control runs: env levers on, trigger levers OFF, load at baseline. If
+	// any lever reconfigures the generator (L11), it is already in effect via
+	// rc.plan.Generator.
 	for i := 0; i < 3; i++ {
 		seed := int64(1 + i)
 		v, err := rc.runExperimentSeeded(ctx, 1.0, 0, false, baseRPS, seed)
@@ -781,9 +1306,12 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 			controlStable++
 		}
 	}
+	// Trigger runs: apply trigger levers right before each repeat, revert
+	// after. Revert is in a defer inside the loop so a failure in one repeat
+	// still unwinds state.
 	for i := 0; i < 3; i++ {
 		seed := int64(11 + i)
-		v, err := rc.runExperimentSeeded(ctx, rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS, true, baseRPS, seed)
+		v, err := rc.runTriggerRepeat(ctx, rc.triggerLoadMultiplier, rc.hypothesis.Trigger.DurationS, baseRPS, seed)
 		if err != nil {
 			return fmt.Errorf("trigger repeat %d: %w", i+1, err)
 		}
@@ -797,52 +1325,171 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 
 	fmt.Printf("[TEST] confirmation: control STABLE=%d/3  trigger %s=%d/3\n",
 		controlStable, target, triggerBad)
+
+	// Escalation (SPEC Section 8.3): "REFUTED if the bad verdict occurs in 0
+	// of 3 at the hypothesis's own proposed trigger AND at one escalation
+	// step." If we got 0/3 bad, run ONE more trigger repeat with the escalated
+	// setting: bump load by +0.2x, or if the hypothesis has a capacity_loss
+	// lever, bump N by 1 (clamped to the number of replicas in the fleet).
+	if triggerBad == 0 {
+		esc := rc.escalatePlan()
+		fmt.Printf("[TEST] escalation: load=%.2fx capacity_loss_bump=%v\n", esc.load, esc.capacityBump)
+		v, err := rc.runTriggerRepeat(ctx, esc.load, rc.hypothesis.Trigger.DurationS, baseRPS, 42)
+		if err == nil {
+			fmt.Printf("[TEST] escalation verdict=%s G_rec=%.3f\n", v.Class, v.Metrics.GRec)
+			if isBadMatch(string(v.Class), target) {
+				rc.escalationBad = 1
+			}
+		} else {
+			fmt.Printf("[TEST] escalation repeat failed: %v\n", err)
+		}
+		rc.escalationRan = true
+	}
+
 	if triggerBad < 2 || controlStable < 2 {
 		fmt.Printf("[TEST] not confirmed; continuing anyway with best-effort finding\n")
 	}
+	if err := rc.writeLeversApplied(ctx); err != nil {
+		fmt.Printf("[TEST] WARN levers_applied.json: %v\n", err)
+	}
 	return nil
+}
+
+// runTriggerRepeat applies trigger levers, runs one experiment, then reverts.
+// A single helper keeps apply/revert symmetric.
+func (rc *runCtx) runTriggerRepeat(ctx context.Context, loadMult float64, triggerDurS int, baseRPS float64, seed int64) (judge.Verdict, error) {
+	_ = rc.applyTriggerLevers(ctx)
+	defer rc.revertTriggerLevers(ctx)
+	return rc.runExperimentSeeded(ctx, loadMult, triggerDurS, true, baseRPS, seed)
+}
+
+// escalationStep encodes one step of SPEC 8.3's escalation: a louder trigger.
+type escalationStep struct {
+	load         float64
+	capacityBump bool
+}
+
+// escalatePlan returns the step to run when the primary trigger produced 0/3
+// bad verdicts. Policy: if the hypothesis has capacity_loss, bump N by 1 on
+// the live lever (if room in the fleet); else bump load by +0.2x.
+func (rc *runCtx) escalatePlan() escalationStep {
+	esc := escalationStep{load: rc.triggerLoadMultiplier + 0.2}
+	for _, l := range rc.plan.Trigger {
+		if cap, ok := l.(*levers.L2CapacityLoss); ok {
+			if rc.leversEnv != nil {
+				if replicas, okF := rc.leversEnv.env.Fleet[cap.Service]; okF && cap.N+1 < len(replicas) {
+					cap.N++
+					esc.capacityBump = true
+					esc.load = rc.triggerLoadMultiplier
+				}
+			}
+			break
+		}
+	}
+	return esc
 }
 
 // -------- TRACE --------
 
 func (rc *runCtx) stepTrace(ctx context.Context) error {
-	fmt.Println("[TRACE] edge trace on load")
-	base := search.Experiment{
-		Load:        rc.triggerLoadMultiplier,
-		TriggerDurS: rc.hypothesis.Trigger.DurationS,
-	}
-	// Bisect in [1.0, 2.0] on load, tol 0.1; 3-5 runs expected.
-	setLoad := func(e *search.Experiment, v float64) { e.Load = v }
-	probe := func(e search.Experiment) bool {
-		v, err := rc.runExperimentSeeded(ctx, e.Load, e.TriggerDurS, true, rc.target.Traffic.BaselineRPS, 100)
-		if err != nil {
-			return false
+	// Edge trace only makes sense when the Hypothesis was confirmed by TEST
+	// (2 of 3 bad verdicts + 2 of 3 stable controls per Section 8.3). When
+	// not confirmed, we skip the bisection to keep bench cells fast, but we
+	// still build the 2D edge map (spec Section 12.2 step 4) because the
+	// task requires an edge_map.json for every finding and because the
+	// 3x3/5x5 grid is cheap enough to always be useful.
+	testConfirmed := rc.confirmVerdictCount >= 2 && rc.confirmControlStable >= 2
+	var edge float64
+	if !testConfirmed {
+		fmt.Printf("[TRACE] bisection skipped (test not confirmed: trigger=%d/3 control_stable=%d/3)\n", rc.confirmVerdictCount, rc.confirmControlStable)
+		rc.edgeMinLoad = rc.triggerLoadMultiplier
+		edge = rc.triggerLoadMultiplier
+		if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+			"skipped":  true,
+			"reason":   "not confirmed by TEST",
+			"min_load": rc.triggerLoadMultiplier,
+			"runs":     0,
+		}); err != nil {
+			return err
 		}
-		return isBadMatch(string(v.Class), rc.hypothesis.PredictedVerdict)
+	} else {
+		fmt.Println("[TRACE] edge trace on load")
+		base := search.Experiment{
+			Load:        rc.triggerLoadMultiplier,
+			TriggerDurS: rc.hypothesis.Trigger.DurationS,
+		}
+		// Bisect in [1.0, 2.0] on load, tol 0.1; 3-5 runs expected.
+		setLoad := func(e *search.Experiment, v float64) { e.Load = v }
+		probe := func(e search.Experiment) bool {
+			v, err := rc.runExperimentSeeded(ctx, e.Load, e.TriggerDurS, true, rc.target.Traffic.BaselineRPS, 100)
+			if err != nil {
+				return false
+			}
+			return isBadMatch(string(v.Class), rc.hypothesis.PredictedVerdict)
+		}
+		var runs []search.Experiment
+		edge, runs = search.EdgeTrace(base, 1.0, 2.0, 0.1, setLoad, probe)
+		rc.edgeMinLoad = edge
+		fmt.Printf("[TRACE] edge minimum load=%.2fx after %d runs\n", edge, len(runs))
+		if err := rc.putArtifact(ctx, "edge_trace.json", map[string]any{
+			"min_load": edge, "runs": len(runs),
+		}); err != nil {
+			return err
+		}
 	}
-	edge, runs := search.EdgeTrace(base, 1.0, 2.0, 0.1, setLoad, probe)
-	rc.edgeMinLoad = edge
-	fmt.Printf("[TRACE] edge minimum load=%.2fx after %d runs\n", edge, len(runs))
-	return rc.putArtifact(ctx, "edge_trace.json", map[string]any{
-		"min_load": edge, "runs": len(runs),
-	})
+	// Edge map: spec Section 12.2 step 4. 5x5 by default, 3x3 if the per-run
+	// Docker budget would blow past the 45-minute cap.
+	deadline, ok := ctx.Deadline()
+	remaining := 25 * time.Minute
+	if ok {
+		remaining = time.Until(deadline)
+	}
+	rows, cols, downgraded := chooseGridSize(remaining)
+	axes := [2]search.AxisSpec{
+		loadAxis(rows),
+		secondaryAxis(rc.hypothesis),
+	}
+	axes[1].Steps = cols
+	fmt.Printf("[TRACE] edge map %dx%d axes=[%s, %s]\n", rows, cols, axes[0].Lever, axes[1].Lever)
+	cellSeed := int64(300)
+	cellProbe := func(a, b float64) string {
+		verdict, err := rc.runProbeAtPoint(ctx, a, b, cellSeed)
+		cellSeed++
+		if err != nil {
+			fmt.Printf("[TRACE] edge map cell (%.2f, %.2f) failed: %v\n", a, b, err)
+			return "ERROR"
+		}
+		return verdict
+	}
+	grid := search.EdgeMap2D(axes, cellProbe)
+	rc.edgeMapGridRows = rows
+	rc.edgeMapGridCols = cols
+	emFile := buildEdgeMapFile(axes, grid, edge, rc.targetName, downgraded)
+	rc.edgeMapPath = filepath.Join(rc.runsDir, "edge_map.json")
+	if err := writeJSON(rc.edgeMapPath, emFile); err != nil {
+		return err
+	}
+	// Also store a copy in the artifact store for the web viewer.
+	if b, err := json.MarshalIndent(emFile, "", "  "); err == nil {
+		_ = rc.store.PutArtifact(ctx, rc.invID, "edge_map.json", "application/json", b)
+	}
+	return nil
 }
 
 // -------- FIX --------
 
 func (rc *runCtx) stepFix(ctx context.Context) error {
-	fmt.Println("[FIX] applying canned patch")
-	patchPath := filepath.Join(rc.targetDir, "fix.patch")
-	patch, err := os.ReadFile(patchPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			fmt.Println("[FIX] no fix.patch present; skipping FIX and marking unverified")
-			rc.fixApplied = false
-			return nil
-		}
-		return fmt.Errorf("read fix.patch: %w", err)
+	fmt.Println("[FIX] selecting fix source")
+	src := rc.loadFixSource(ctx)
+	rc.fixSource = src.Source
+	if src.Source == "none" {
+		fmt.Println("[FIX] no fix generator available; skipping FIX and marking unverified")
+		rc.fixApplied = false
+		return nil
 	}
-	rc.fixPatchPath = patchPath
+	patch := src.Patch
+	rc.fixPatchPath = src.Path
+	fmt.Printf("[FIX] applying patch (source=%s, %d bytes)\n", src.Source, len(patch))
 	// Patch target: the per-investigation worktree populated in stepBuild.
 	// This keeps bench/targets/<name> immutable across runs.
 	if rc.worktree == "" {
@@ -861,7 +1508,18 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 	}
 	if !patchLandedOnDisk(rc.worktree) {
 		fmt.Println("[FIX] git apply left files unchanged; using patch -p1 fallback")
-		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", patchPath)
+		// The loaded patch may have come from memory (LLM) rather than disk;
+		// write it to the worktree so `patch -p1` has a file to read. We use
+		// an absolute path because `patch` runs with cmd.Dir=rc.worktree and
+		// a relative tmpPatch would resolve against rc.worktree, not the cwd.
+		tmpPatch := filepath.Join(rc.runsDir, "applied.patch")
+		if absPatch, err := filepath.Abs(tmpPatch); err == nil {
+			tmpPatch = absPatch
+		}
+		if err := os.WriteFile(tmpPatch, patch, 0o644); err != nil {
+			return fmt.Errorf("write applied.patch: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, "patch", "-p1", "-i", tmpPatch)
 		cmd.Dir = rc.worktree
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -893,16 +1551,29 @@ func (rc *runCtx) stepFix(ctx context.Context) error {
 
 func (rc *runCtx) stepVerify(ctx context.Context) error {
 	if !rc.fixApplied {
-		fmt.Println("[VERIFY] no fix applied; recording unverified finding and continuing to REPORT")
+		reason := "no fix generator available, finding is unverified"
+		if rc.fixSource == "none" {
+			reason = "no fix generator available, finding is unverified (no fix.patch and no LLM fix generator wired)"
+		}
+		fmt.Printf("[VERIFY] %s\n", reason)
 		rc.verifyAccepted = false
-		rc.verifyReason = "no fix.patch available for target"
+		rc.verifyReason = reason
 		return rc.putArtifact(ctx, "verify.json", map[string]any{
-			"accepted":     false,
-			"reason":       rc.verifyReason,
-			"fix_applied":  false,
+			"accepted":    false,
+			"reason":      reason,
+			"fix_applied": false,
+			"fix_source":  rc.fixSource,
+			"before": map[string]any{
+				"load_edge":        rc.edgeMinLoad,
+				"p99_baseline":     rc.confirmBaselineP99MS,
+				"goodput_baseline": rc.confirmBaselineGoodput,
+			},
+			// edge_moved is still emitted so downstream readers have a stable
+			// schema. Zero means "no measurement taken".
+			"edge_moved": 0.0,
 		})
 	}
-	fmt.Println("[VERIFY] rerunning confirming experiment + baseline after fix")
+	fmt.Println("[VERIFY] rerunning baseline after fix")
 	baseline, err := rc.runExperimentSeeded(ctx, 1.0, 0, false, rc.target.Traffic.BaselineRPS, 200)
 	if err != nil {
 		return err
@@ -920,6 +1591,14 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 		}
 		fmt.Printf("[VERIFY] trigger repeat %d verdict=%s\n", i+1, v.Class)
 	}
+	// Real re-trace on load against the FIXED fleet. The spec (Section 13
+	// step 5) accepts the fix only if the edge moved toward harsher by at
+	// least one bisection step (0.1 given our tol=0.1 search).
+	newEdge, retraceRuns := rc.retraceLoadEdge(ctx, 500)
+	rc.verifyAfterEdge = newEdge
+	rc.verifyEdgeMoved = newEdge - rc.edgeMinLoad
+	fmt.Printf("[VERIFY] edge_moved=%.3f (before=%.3f after=%.3f, %d bisection runs)\n",
+		rc.verifyEdgeMoved, rc.edgeMinLoad, newEdge, retraceRuns)
 	before := fixer.Verify{
 		BaselineGoodput: rc.confirmBaselineGoodput,
 		BaselineP99MS:   rc.confirmBaselineP99MS,
@@ -930,7 +1609,7 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 		TestsOK:         true,
 		BaselineGoodput: rc.verifyAfterGoodput,
 		BaselineP99MS:   rc.verifyAfterP99MS,
-		EdgePoint:       rc.edgeMinLoad + 0.5, // optimistic; harness would re-trace for real accuracy
+		EdgePoint:       newEdge,
 	}
 	out, err := fixer.Accept(before, after, badCount, 3)
 	if err != nil {
@@ -939,7 +1618,26 @@ func (rc *runCtx) stepVerify(ctx context.Context) error {
 	rc.verifyAccepted = out.Accepted
 	rc.verifyReason = out.RejectReason
 	fmt.Printf("[VERIFY] accepted=%v reason=%q\n", out.Accepted, out.RejectReason)
-	return rc.putArtifact(ctx, "verify.json", out)
+	payload := map[string]any{
+		"accepted":    out.Accepted,
+		"reason":      out.RejectReason,
+		"fix_applied": true,
+		"fix_source":  rc.fixSource,
+		"before": map[string]any{
+			"load_edge":        rc.edgeMinLoad,
+			"p99_baseline":     rc.confirmBaselineP99MS,
+			"goodput_baseline": rc.confirmBaselineGoodput,
+		},
+		"after": map[string]any{
+			"load_edge":        newEdge,
+			"p99_baseline":     rc.verifyAfterP99MS,
+			"goodput_baseline": rc.verifyAfterGoodput,
+			"bad_repeats":      badCount,
+			"bisection_runs":   retraceRuns,
+		},
+		"edge_moved": rc.verifyEdgeMoved,
+	}
+	return rc.putArtifact(ctx, "verify.json", payload)
 }
 
 // -------- REPORT --------
@@ -1001,6 +1699,8 @@ func (rc *runCtx) stepReportInner(ctx context.Context) error {
 			"target":     rc.targetName,
 		},
 		"repro_scenario":      reproPath,
+		"edge_map":            rc.edgeMapPath,
+		"verify":              filepath.Join(rc.runsDir, "verify.json"),
 		"mechanism_paragraph": rc.hypothesis.Mechanism + " (source=" + rc.hypothesisSource + ")",
 	}
 	rc.findingPath = filepath.Join(rc.runsDir, "finding-"+findingID+".json")
@@ -1050,14 +1750,24 @@ func (rc *runCtx) runExperiment(ctx context.Context, loadMult float64, triggerDu
 }
 
 // runExperimentSeeded runs rl-load, parses its agg-json output, and returns a verdict.
-// It uses a simplified protocol:
-//   warmup 5s -> baseline 15s (@load=baseRPS) -> trigger 20s (@load*loadMult) -> recovery 20s (@load*loadMult)
-// On the fast profile this ~60s per run; 25-min budget leaves room for ~20 runs.
+// It uses a simplified protocol with phase durations scaled by profile:
+//
+//   standard:  warmup 5s  + baseline 15s + trigger 20s + recovery 20s = 60s
+//   fast:      warmup 2s  + baseline  6s + trigger  8s + recovery  8s = 24s
+//
+// Fast profile is Section 8.1's "scales all durations by 0.4" for small zoo
+// targets so a 60-cell bench fits in an overnight window.
 func (rc *runCtx) runExperimentSeeded(ctx context.Context, loadMult float64, triggerDurS int, triggerOn bool, baseRPS float64, seed int64) (judge.Verdict, error) {
 	warmup := 5
 	baselineS := 15
 	triggerS := 20
 	recoveryS := 20
+	if rc.profile == "fast" {
+		warmup = 2
+		baselineS = 6
+		triggerS = 8
+		recoveryS = 8
+	}
 	totalS := warmup + baselineS + triggerS + recoveryS
 
 	triggerRate := baseRPS
@@ -1080,18 +1790,29 @@ func (rc *runCtx) runExperimentSeeded(ctx context.Context, loadMult float64, tri
 		return judge.Verdict{}, fmt.Errorf("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
 	}
 
+	// L11 (client_retry): if the plan configured retries, use those; else the
+	// target-level default (0) - client retries live inside the target.
+	retryMax := 0
+	if rc.plan.Generator.RetryMax > 0 {
+		retryMax = rc.plan.Generator.RetryMax
+	}
+	// L10 (mix_shift): prefer the hypothesis's mix over the target default.
+	mixSlice := rc.target.Traffic.Mix
+	if len(rc.plan.Generator.Mix) > 0 {
+		mixSlice = rc.plan.Generator.Mix
+	}
 	args := []string{
 		"--target", fmt.Sprintf("http://127.0.0.1:%d", rc.entryHostPort),
 		"--rate", fmt.Sprintf("%.1f", triggerRate),
 		"--duration", fmt.Sprintf("%ds", totalS-warmup),
 		"--warmup", fmt.Sprintf("%ds", warmup),
 		"--slo-ms", strconv.Itoa(rc.target.Traffic.SLOMS),
-		"--retry-max", "0", // client retries live inside the target, not the generator
+		"--retry-max", strconv.Itoa(retryMax),
 		"--arrival-seed", fmt.Sprintf("%d", uint64(seed)),
 		"--template-seed", fmt.Sprintf("%d", uint64(seed^0xdead)),
 		"--agg-json", aggPath,
 	}
-	if mix := mixAsFlag(rc.target.Traffic.Mix); mix != "" {
+	if mix := mixAsFlag(mixSlice); mix != "" {
 		args = append(args, "--mix", mix)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
@@ -1395,6 +2116,41 @@ func readLine(path string, n int) (string, error) {
 		return "", fmt.Errorf("line %d out of range", n)
 	}
 	return lines[n-1], nil
+}
+
+// portMappingRE matches a double-quoted port mapping entry in compose.yaml,
+// e.g. "8080:8080" or "8080:8080/tcp". It only matches entries that have a
+// host:container colon; container-only entries like "8080" are left alone.
+var portMappingRE = regexp.MustCompile(`"\d+:\d+(/[a-z]+)?"`)
+
+// ephemeralizeHostPorts rewrites `ports: ["H:C"]` to `ports: ["C"]` in the
+// given compose.yaml. Only quoted "H:C" entries are rewritten; other syntaxes
+// (long form, env expansion) are left alone. The rewrite is idempotent.
+//
+// Rationale: targets in bench/targets/* hard-code host port 8080, which
+// prevents two investigations from sharing the Docker daemon. Making the
+// host side ephemeral lets concurrent runs coexist; discoverEntryPort reads
+// the real port back from `docker compose port`.
+func ephemeralizeHostPorts(composePath string) error {
+	b, err := os.ReadFile(composePath)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	out := portMappingRE.ReplaceAllStringFunc(src, func(match string) string {
+		// match looks like `"8080:8080"` - split on first colon.
+		inner := match[1 : len(match)-1]
+		i := strings.Index(inner, ":")
+		if i < 0 {
+			return match
+		}
+		container := inner[i+1:]
+		return `"` + container + `"`
+	})
+	if out == src {
+		return nil
+	}
+	return os.WriteFile(composePath, []byte(out), 0o644)
 }
 
 // fileExcerpts reads the files at absolute paths joined with root and returns

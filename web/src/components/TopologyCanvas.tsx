@@ -1,4 +1,17 @@
-import { useEffect, useRef } from 'react';
+// TopologyCanvas draws the service graph on a <canvas>. Nodes are
+// coloured by their state, edges are drawn beneath, and particles flow
+// along each edge at a speed proportional to the edge's measured flow.
+//
+// The component keeps all mutable state in refs so the animation loop
+// runs at 60 Hz without triggering React re-renders. Everything that
+// *does* need a re-render (topology swap, frame update) comes in via
+// props and the useEffect hooks sync into refs.
+//
+// Click handling: each paint stores node positions; on click we look up
+// the nearest node within a tolerance and call onNodeClick. This keeps
+// pointer logic simple and avoids tagging each particle with hit data.
+
+import { useCallback, useEffect, useRef } from 'react';
 import type { Frame, Topology } from '../types/replay';
 import { edgeKey } from '../types/replay';
 
@@ -9,6 +22,11 @@ export interface TopologyCanvasProps {
   // ceiling at 60 fps.
   particleCount?: number;
   theme?: 'dark' | 'light';
+  // Fires when the user clicks a node (within 24 px of its centre).
+  onNodeClick?: (id: string) => void;
+  // Optional node id to render with a focus ring (e.g. the one the
+  // NodeInspector is open on).
+  selectedNode?: string | null;
 }
 
 interface Particle {
@@ -17,15 +35,13 @@ interface Particle {
   speed: number;
 }
 
-// TopologyCanvas draws the topology on a canvas 2D context with
-// animated particles flowing along each edge. Node fill reflects the
-// per-frame state (up/saturated/hang/down); edge width reflects flow.
-// All state is kept in refs so we do not re-render on every rAF tick.
 export function TopologyCanvas({
   topology,
   frame,
   particleCount = 200,
   theme = 'dark',
+  onNodeClick,
+  selectedNode = null,
 }: TopologyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<Frame | null | undefined>(frame);
@@ -33,19 +49,19 @@ export function TopologyCanvas({
   const particlesRef = useRef<Particle[]>([]);
   const rafRef = useRef<number | null>(null);
   const themeRef = useRef<'dark' | 'light'>(theme);
+  const selectedRef = useRef<string | null>(selectedNode);
+  // positionsRef is written by the paint loop and read by the click
+  // handler below. Keeping it in a ref avoids re-rendering on every
+  // frame just to update a map of coordinates.
+  const positionsRef = useRef<Map<string, [number, number]>>(new Map());
 
-  // Keep refs in sync without triggering re-renders.
-  useEffect(() => {
-    frameRef.current = frame;
-  }, [frame]);
+  useEffect(() => { frameRef.current = frame; }, [frame]);
   useEffect(() => {
     topoRef.current = topology;
-    // Rebuild particles when topology changes.
     particlesRef.current = seedParticles(topology, particleCount);
   }, [topology, particleCount]);
-  useEffect(() => {
-    themeRef.current = theme;
-  }, [theme]);
+  useEffect(() => { themeRef.current = theme; }, [theme]);
+  useEffect(() => { selectedRef.current = selectedNode; }, [selectedNode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -69,7 +85,17 @@ export function TopologyCanvas({
     const loop = (now: number) => {
       const dt = Math.min(64, now - last) / 1000; // clamp big tab-switch gaps
       last = now;
-      draw(ctx, canvas, topoRef.current, frameRef.current, particlesRef.current, dt, themeRef.current);
+      const positions = draw(
+        ctx,
+        canvas,
+        topoRef.current,
+        frameRef.current,
+        particlesRef.current,
+        dt,
+        themeRef.current,
+        selectedRef.current,
+      );
+      positionsRef.current = positions;
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
@@ -79,7 +105,27 @@ export function TopologyCanvas({
     };
   }, [topology, particleCount]);
 
-  return <canvas ref={canvasRef} data-testid="topology-canvas" />;
+  const onClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      if (!onNodeClick) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const x = (e.clientX - rect.left) * dpr;
+      const y = (e.clientY - rect.top) * dpr;
+      let bestID: string | null = null;
+      let bestD = Infinity;
+      positionsRef.current.forEach(([nx, ny], id) => {
+        const d = Math.hypot(nx - x, ny - y);
+        if (d < bestD) { bestD = d; bestID = id; }
+      });
+      if (bestID !== null && bestD < 24 * dpr) onNodeClick(bestID);
+    },
+    [onNodeClick],
+  );
+
+  return <canvas ref={canvasRef} data-testid="topology-canvas" onClick={onClick} />;
 }
 
 function seedParticles(topo: Topology, count: number): Particle[] {
@@ -111,6 +157,7 @@ function themeColors(theme: 'dark' | 'light') {
       down: '#5b6572',
       restart: '#60a5fa',
       bg: '#fafbfc',
+      focus: '#c81e1e',
     };
   }
   return {
@@ -124,6 +171,7 @@ function themeColors(theme: 'dark' | 'light') {
     down: '#5b6572',
     restart: '#60a5fa',
     bg: '#0b0d10',
+    focus: '#ff4d4d',
   };
 }
 
@@ -166,7 +214,8 @@ function draw(
   particles: Particle[],
   dt: number,
   theme: 'dark' | 'light',
-) {
+  selected: string | null,
+): Map<string, [number, number]> {
   const w = canvas.width;
   const h = canvas.height;
   const c = themeColors(theme);
@@ -182,6 +231,13 @@ function draw(
     const b = pos.get(e.to);
     if (!a || !b) continue;
     const flow = frame?.edges?.[edgeKey(e.from, e.to)]?.flow ?? 0.7;
+    const errPct = frame?.edges?.[edgeKey(e.from, e.to)]?.err_pct ?? 0;
+    // Edges that are dropping requests draw dashed.
+    if (errPct > 0.15) {
+      ctx.setLineDash([6, 4]);
+    } else {
+      ctx.setLineDash([]);
+    }
     ctx.strokeStyle = c.edge;
     ctx.lineWidth = Math.max(1, 1 + flow * 2);
     ctx.beginPath();
@@ -189,6 +245,7 @@ function draw(
     ctx.lineTo(b[0], b[1]);
     ctx.stroke();
   }
+  ctx.setLineDash([]);
 
   // Advance and draw particles.
   for (const p of particles) {
@@ -221,6 +278,14 @@ function draw(
     const state = s?.state ?? 'up';
     const cpu = s?.cpu ?? 0;
     const r = 18;
+    // Focus ring for the selected node.
+    if (selected === n.id) {
+      ctx.strokeStyle = c.focus;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     // Saturation glow
     if (state === 'saturated') {
       ctx.fillStyle = c.saturated;
@@ -254,6 +319,7 @@ function draw(
     ctx.font = '500 11px Inter, system-ui, sans-serif';
     ctx.fillText(n.service, p[0], p[1] + r + 12);
   }
+  return pos;
 }
 
 function roleGlyph(role: string): string {

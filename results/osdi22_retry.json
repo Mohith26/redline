@@ -1,0 +1,34 @@
+{
+  "study": "osdi22-retry",
+  "title": "OSDI'22 Retry_Metastability adapter: actual local run",
+  "upstream": "https://github.com/lexiangh/Metastability",
+  "adapter": "bench/external/osdi22/retry/adapter.sh",
+  "run_at": "2026-11-30T11:34:00Z",
+  "redline_commit": "7165399",
+  "host": {
+    "os": "darwin",
+    "arch": "arm64",
+    "docker": "29.5.2",
+    "images": ["mongo:6", "golang:1.22-alpine"]
+  },
+  "trigger": {
+    "lever": "L3 cpu_cores on mongo-primary",
+    "value": "docker update --cpus 0.5",
+    "duration_s": 60
+  },
+  "results": {
+    "requests_total": 14713,
+    "errors": 4713,
+    "successes": 10000,
+    "avg_success_latency_us": 1469165
+  },
+  "notes": [
+    "Patches applied to the upstream so it runs locally:",
+    " 1. Added bench/external/osdi22-src/Retry_Metastability/client/go.mod and go.sum (upstream has no go module file).",
+    " 2. adapter.sh waits for all mongo nodes before rs.initiate and for an elected primary before starting the client (upstream assumed 4 EC2 VMs with pre-run DNS + bootstrap).",
+    " 3. compose.yaml adds GOMODCACHE/GOCACHE env and passes --primary=mongo-primary:27017 to the client.",
+    "The mechanism (retry amplification under primary CPU starvation) is preserved; the trigger shim is docker update --cpus 0.5 on the primary container instead of EC2 CPU throttling.",
+    "Numbers above are one run at n=10000 ops, interval=120us, timeout=3s, resends=5. The upstream paper runs many more ops and reports a different metric mix; this run is proof-of-adapter, not a reproduction of their figures."
+  ],
+  "status": "ran"
+}
