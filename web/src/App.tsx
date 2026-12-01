@@ -34,7 +34,7 @@ export function App() {
           <nav className="toplinks">
             <Link to={`/demo/${DEMO_PACK}`}>Demo</Link>
             <Link to={{ pathname: '/', hash: '#how' }} className="hide-s">How it works</Link>
-            <a href={REPO_URL} title={STATIC ? 'The source repository is private for now' : undefined}>{STATIC ? 'Source (private)' : 'GitHub'}</a>
+            <a href={REPO_URL}>GitHub</a>
             <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={`switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               {theme === 'dark' ? 'Light' : 'Dark'}
             </button>

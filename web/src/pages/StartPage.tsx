@@ -81,7 +81,7 @@ export function StartPage() {
           <div className="links">
             {first && <Link to={`/demo/${first.pack}`}>Watch a recorded investigation</Link>}
             <Link to={{ hash: '#how' }}>How it works</Link>
-            <a href={REPO_URL}>{STATIC ? 'Source on GitHub (private for now)' : 'GitHub'}</a>
+            <a href={REPO_URL}>Source on GitHub</a>
           </div>
         </div>
         {demos.length > 0 && (

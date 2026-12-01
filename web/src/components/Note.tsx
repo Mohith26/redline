@@ -1,11 +1,12 @@
 import { STATIC_NOTE } from '../lib/api';
+import { REPO_URL } from '../lib/env';
 
 // StaticNote is shown in the GitHub Pages build wherever a feature needs
 // the Go server (live runs, starting an investigation, runs on disk).
 export function StaticNote({ what }: { what?: string }) {
   return (
     <p className="static-note" data-testid="static-note">
-      {what ? `${what} needs the local server. ` : ''}Runs locally: <code>redline run &lt;target&gt;</code>; see the README.
+      {what ? `${what} needs the local server. ` : ''}Runs locally: <code>redline run &lt;target&gt;</code>; see the <a href={`${REPO_URL}#readme`}>README</a>.
     </p>
   );
 }
