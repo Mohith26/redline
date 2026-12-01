@@ -528,6 +528,7 @@ func (rc *runCtx) summary() map[string]any {
 		"method":                     rc.method,
 		"llm":                        rc.llmMode,
 		"model":                      rc.model,
+		"post_model":                 rc.postModel(),
 		"profile":                    rc.profile,
 		"seed":                       rc.seed,
 		"status":                     status,
@@ -633,7 +634,7 @@ func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
 			if best != nil {
 				ser = fmt.Sprintf("baseline goodput %.3f; min goodput in trigger %.3f; goodput at end of recovery %.3f; trigger %d s", best.Verdict.Metrics.G0, best.Verdict.Metrics.MinGTrigger, best.Verdict.Metrics.GRec, best.TriggerS)
 			}
-			para, _, err := agents.AnalystParagraph(withRole(ctx, "analyst"), p, rc.model, string(hb), string(vb), ser)
+			para, _, err := agents.AnalystParagraph(withRole(ctx, "analyst"), p, rc.postModel(), string(hb), string(vb), ser)
 			rc.modelLog = append(rc.modelLog, modelCall{Role: "analyst", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
 			if err == nil {
 				finding["mechanism_paragraph"] = para
@@ -641,7 +642,7 @@ func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
 			} else {
 				finding["mechanism_paragraph_source"] = "hypothesis (analyst failed: " + err.Error() + ")"
 			}
-			intro, _, err := agents.ReporterProse(withRole(ctx, "reporter"), p, rc.model, headline, fmt.Sprint(finding["mechanism_paragraph"]))
+			intro, _, err := agents.ReporterProse(withRole(ctx, "reporter"), p, rc.postModel(), headline, fmt.Sprint(finding["mechanism_paragraph"]))
 			rc.modelLog = append(rc.modelLog, modelCall{Role: "reporter", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
 			if err == nil {
 				finding["intro"] = intro

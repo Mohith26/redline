@@ -222,7 +222,7 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	rec := fixRecord{Source: "llm." + rc.llmMode, Files: paths}
 	prevErr := ""
 	for attempt := 1; attempt <= 2; attempt++ {
-		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.model, h, orig, prevErr)
+		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prevErr)
 		at := fixAttempt{N: attempt, Rationale: fp.Rationale, Edits: fp.Edits, Tokens: tok.Total}
 		if err != nil {
 			at.Error = err.Error()
@@ -324,4 +324,15 @@ func unifiedDiff(runsDir string, before, after map[string]string) (string, error
 		out.Write(o)
 	}
 	return out.String(), nil
+}
+
+// postModel is the model for the roles that run after a confirmation
+// (Analyst, Reporter, Fixer). REDLINE_POST_MODEL overrides --model, so a run
+// whose suspects came from recorded output of one model can use another
+// local model that is available now; every call's model is in llm_calls.json.
+func (rc *runCtx) postModel() string {
+	if m := os.Getenv("REDLINE_POST_MODEL"); m != "" {
+		return m
+	}
+	return rc.model
 }
