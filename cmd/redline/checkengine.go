@@ -77,8 +77,8 @@ func checkScenarioEngine(ctx context.Context, e scenarioEntry, th judge.Threshol
 		}
 		hp := set(h, e.EdgeLever, probe)
 		hp.ID = h.ID + "_edgeprobe"
-		edge.Setting = fmt.Sprintf("%s=%g (redline %g - 15%%)", e.EdgeLever, probe, e.EdgeRedline)
-		edge.Recorded = fmt.Sprintf("bad at %s>=%g", e.EdgeLever, e.EdgeRedline)
+		edge.Setting = fmt.Sprintf("%s=%.4g (redline %.4g - 15%%)", e.EdgeLever, probe, e.EdgeRedline)
+		edge.Recorded = fmt.Sprintf("bad at %s>=%.4g", e.EdgeLever, e.EdgeRedline)
 		v, err := run(ctx, e, hp, "check_edge", th)
 		if err != nil {
 			edge.Now, edge.Note = "error", err.Error()
