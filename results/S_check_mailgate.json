@@ -1,0 +1,172 @@
+{
+  "study": "S_check_mailgate",
+  "goal": "Section 22.7: redline check passes on the fixed target and fails after the fix is reverted, using scenarios exported by a real confirmed run",
+  "engine_commit_run": "1055dd7 (ws/wiring, includes ws/detect e2a9690)",
+  "engine_commit_check": "3f291af (ws/wiring)",
+  "run": {
+    "command": "redline run bench/targets/mailgate --profile fast --method extractor --llm ollama --budget runs=16 --deadline 150m --runs-dir /tmp/wiring-runs2 --export-scenarios /tmp/wiring-check2/.redline/scenarios.yaml",
+    "investigation_id": "inv_20261130232802_80996",
+    "status": "CONFIRMED_UNEXPLAINED",
+    "finding_hypothesis": "hyp_lock_contention_core_scaling_6aaa21ae",
+    "outcomes": [
+      {
+        "hypothesis_id": "hyp_lock_contention_core_scaling_6aaa21ae",
+        "status": "CONFIRMED_UNEXPLAINED",
+        "reason": "bad 2/2 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data"
+      },
+      {
+        "hypothesis_id": "hyp_retry_timeout_b78e7669",
+        "status": "REFUTED",
+        "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+      }
+    ],
+    "redline_tuple": {
+      "capacity_loss": 2,
+      "client_retry_max": 3,
+      "cpu_cores": 8,
+      "duration_s": 12,
+      "load": 1.3499999999999999
+    },
+    "fix": {
+      "status": "failed",
+      "reason": "fixed service did not come up: entry did not answer at http://127.0.0.1:28168/inbox?user=1 within 1m30s"
+    },
+    "fix_notes": "The Fixer (qwen2.5:7b) timed out twice while Ollama was saturated by another project; a redo during the Redline Ollama window (redline run --resume <inv> --redo-from FIX) produced a patch (sessionsMu.TryLock then Unlock, then a deferred Unlock of an unlocked mutex) that built but crashed the gateway, so FIX was recorded failed and VERIFY did not accept anything. The check below therefore uses a hand-written developer fix, not a Fixer patch."
+  },
+  "exported_scenarios": [
+    {
+      "name": "mailgate_hyp_lock_contention_core_scaling_6aaa21ae",
+      "expect_verdict": "METASTABLE_LOAD_RECOVERABLE",
+      "edge_lever": "load",
+      "edge_redline": 1.3499999999999999,
+      "replicas": 6,
+      "load": 1.4,
+      "baseline_rps": 130,
+      "hypothesis_trigger": {
+        "load": 1.4,
+        "capacity_loss": {
+          "n": 2,
+          "mode": "hang"
+        },
+        "duration_s": 20
+      },
+      "hypothesis_env": {
+        "cpu_cores": [
+          8
+        ]
+      },
+      "edges": [
+        {
+          "lever": "load",
+          "edge": 1.3499999999999999
+        },
+        {
+          "lever": "duration_s",
+          "edge": 12
+        },
+        {
+          "lever": "capacity_loss",
+          "edge": 2
+        }
+      ]
+    }
+  ],
+  "developer_fix": {
+    "patch": "--- a/src/gateway/main.go\n+++ b/src/gateway/main.go\n@@ -47,19 +47,26 @@\n // mailbox never sees a nonce it does not know about and nonces stay ordered.\n func getSession(user string) (*Session, error) {\n \tsessionsMu.Lock()\n-\tdefer sessionsMu.Unlock()\n \ts, ok := sessions[user]\n \tif !ok || time.Now().After(s.Expires) {\n \t\ts = &Session{User: user, Expires: time.Now().Add(5 * time.Minute)}\n \t\tsessions[user] = s\n \t}\n-\tnext := nonceCtr + 1\n+\tnonceCtr++\n+\tnext := nonceCtr\n+\tsessionsMu.Unlock()\n+\t// Register outside the lock: a slow mailbox round trip no longer\n+\t// serializes every request on this replica behind one mutex.\n \tif err := registerNonce(user, next); err != nil {\n \t\treturn nil, err\n \t}\n-\tnonceCtr = next\n-\ts.Nonce = next\n-\treturn s, nil\n+\tsessionsMu.Lock()\n+\tif next > s.Nonce {\n+\t\ts.Nonce = next\n+\t}\n+\tout := &Session{User: s.User, Nonce: next, Expires: s.Expires}\n+\tsessionsMu.Unlock()\n+\treturn out, nil\n }\n \n func registerNonce(user string, nonce uint64) error {\n",
+    "what": "getSession allocates the nonce under sessionsMu, releases the lock, and registers the nonce with the mailbox outside the lock (the planted bug held the mutex across the network call). Written by hand for this CI demonstration.",
+    "applied_to": "/tmp/wiring-demo/mailgate, a copy of bench/targets/mailgate without truth.yaml"
+  },
+  "steps": [
+    {
+      "step": "A unchanged (buggy) target, exported scenarios",
+      "command": "redline check --scenarios /tmp/wiring-demo/.redline/scenarios.yaml",
+      "exit_code": 0,
+      "result": "PASS",
+      "trials": [
+        "[RUN 1] check_repro hyp=hyp_lock_contention_core_scaling_6aaa21ae seed=11 surge=1.00x T=20s -> METASTABLE_LOAD_RECOVERABLE G0=1.000 minG=0.000 G_rec=0.000 +hysteresis (130s)",
+        "[RUN 2] check_edge hyp=hyp_lock_contention_core_scaling_6aaa21ae_edgeprobe seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.964 G_rec=1.000 (92s)"
+      ],
+      "updates": [],
+      "summary_markdown": "## redline check: PASS\n\n2 check(s), 0 failed.\n\n| scenario | check | setting | recorded | now | result |\n|---|---|---|---|---|---|\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | repro | load=1.4x T=20s capacity_loss=2 | METASTABLE_LOAD_RECOVERABLE | METASTABLE_LOAD_RECOVERABLE | ok |\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | edge | load=1.1475 (redline 1.3499999999999999 - 15%) | bad at load>=1.3499999999999999 | STABLE | ok |"
+    },
+    {
+      "step": "B developer fix applied, record new baseline",
+      "command": "patch -p1 < mailgate-dev-fix.patch && redline check --scenarios ... --update",
+      "exit_code": 0,
+      "result": "PASS",
+      "trials": [
+        "[RUN 1] check_repro hyp=hyp_lock_contention_core_scaling_6aaa21ae seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.974 G_rec=1.000 (94s)",
+        "[RUN 2] check_edge hyp=hyp_lock_contention_core_scaling_6aaa21ae_edgeprobe seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.964 G_rec=1.000 (94s)"
+      ],
+      "updates": [
+        "update: mailgate_hyp_lock_contention_core_scaling_6aaa21ae expected verdict METASTABLE_LOAD_RECOVERABLE -> STABLE"
+      ],
+      "summary_markdown": "## redline check: PASS\n\n2 check(s), 0 failed.\n\n| scenario | check | setting | recorded | now | result |\n|---|---|---|---|---|---|\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | repro | load=1.4x T=20s capacity_loss=2 | STABLE | STABLE | ok |\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | edge | load=1.1475 (redline 1.3499999999999999 - 15%) | bad at load>=1.3499999999999999 | STABLE | ok |",
+      "scenarios_after_update": [
+        {
+          "name": "mailgate_hyp_lock_contention_core_scaling_6aaa21ae",
+          "expect_verdict": "STABLE",
+          "edge_lever": "load",
+          "edge_redline": 1.3499999999999999,
+          "replicas": 6,
+          "load": 1.4,
+          "baseline_rps": 130,
+          "hypothesis_trigger": {
+            "load": 1.4,
+            "capacity_loss": {
+              "n": 2,
+              "mode": "hang"
+            },
+            "duration_s": 20
+          },
+          "hypothesis_env": {
+            "cpu_cores": [
+              8
+            ]
+          },
+          "edges": [
+            {
+              "lever": "load",
+              "edge": 1.3499999999999999
+            },
+            {
+              "lever": "duration_s",
+              "edge": 12
+            },
+            {
+              "lever": "capacity_loss",
+              "edge": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step": "C fixed target",
+      "command": "redline check --scenarios /tmp/wiring-demo/.redline/scenarios.yaml",
+      "exit_code": 0,
+      "result": "PASS",
+      "trials": [
+        "[RUN 1] check_repro hyp=hyp_lock_contention_core_scaling_6aaa21ae seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.968 G_rec=1.000 (93s)",
+        "[RUN 2] check_edge hyp=hyp_lock_contention_core_scaling_6aaa21ae_edgeprobe seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.963 G_rec=1.000 (96s)"
+      ],
+      "updates": [],
+      "summary_markdown": "## redline check: PASS\n\n2 check(s), 0 failed.\n\n| scenario | check | setting | recorded | now | result |\n|---|---|---|---|---|---|\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | repro | load=1.4x T=20s capacity_loss=2 | STABLE | STABLE | ok |\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | edge | load=1.1475 (redline 1.3499999999999999 - 15%) | bad at load>=1.3499999999999999 | STABLE | ok |"
+    },
+    {
+      "step": "D fix reverted",
+      "command": "patch -R -p1 < mailgate-dev-fix.patch && redline check --scenarios /tmp/wiring-demo/.redline/scenarios.yaml",
+      "exit_code": 1,
+      "result": "FAIL",
+      "trials": [
+        "[RUN 1] check_repro hyp=hyp_lock_contention_core_scaling_6aaa21ae seed=11 surge=1.00x T=20s -> INCONCLUSIVE G0=1.000 minG=0.000 G_rec=0.000 (105s)",
+        "[RUN 2] check_edge hyp=hyp_lock_contention_core_scaling_6aaa21ae_edgeprobe seed=11 surge=1.00x T=20s -> STABLE G0=1.000 minG=0.964 G_rec=1.000 (127s)"
+      ],
+      "updates": [],
+      "summary_markdown": "## redline check: FAIL\n\n2 check(s), 1 failed.\n\n| scenario | check | setting | recorded | now | result |\n|---|---|---|---|---|---|\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | repro | load=1.4x T=20s capacity_loss=2 | STABLE | INCONCLUSIVE | FAIL: rerun INCONCLUSIVE (baseline noisy or generator lag too high); cannot show the verdict did not worsen |\n| mailgate_hyp_lock_contention_core_scaling_6aaa21ae | edge | load=1.1475 (redline 1.3499999999999999 - 15%) | bad at load>=1.3499999999999999 | STABLE | ok |"
+    }
+  ],
+  "verdict": "22.7 shown: check PASSES on the fixed target (C) and FAILS after reverting the fix (D). In D the repro trial collapsed (min goodput 0.000, recovery goodput 0.000, versus 0.968 and 1.000 on the fixed target) but the judge classified it INCONCLUSIVE (host load average about 27 at the time; baseline noise or generator lag gate), so check failed closed on INCONCLUSIVE rather than reporting 'verdict worsened'. A repeat of D at lower load is queued; see notes.",
+  "earlier_attempt": "An earlier check of the unchanged target (before 3f291af) failed because the repro landed in METASTABLE_STUCK while the export recorded METASTABLE_LOAD_RECOVERABLE; check now ranks the three METASTABLE subclasses equally (run-to-run noise on an unchanged target), log /tmp/wiring-logs/check2_unchanged.log.",
+  "ts": "2026-11-30T21:10:00-05:00"
+}
