@@ -1,0 +1,46 @@
+{
+  "command": "go run ./internal/api/exportdemo -runs-dir /tmp/rl-web3/runs -inv inv_20261130223029_52897,inv_20261130225643_93034 -out web/public/bundles -results results/web_demo_bundles.json",
+  "note": "Values copied from the key trial of each exported investigation (measured rows and the judge's trial record). The web demo index titles use only these numbers.",
+  "samples": [
+    {
+      "pack": "inv_20261130223029_52897",
+      "file": "inv_20261130223029_52897/005-screen.replay.json.gz",
+      "investigation": "inv_20261130223029_52897",
+      "run": "005-screen",
+      "target": "sinkhole",
+      "status": "CONFIRMED_UNEXPLAINED",
+      "title": "sinkhole, confirmed unexplained: trial 5 collapse recovered at 1.88x measured load",
+      "detail": "8 trials; this one 165 s recorded, goodput low 12%, at the end 100%",
+      "full_chain": false,
+      "values": {
+        "goodput_min_pct": 12,
+        "goodput_tail_pct": 100,
+        "load_x": 1.88,
+        "rows": 165,
+        "trial_n": 5,
+        "trials": 8
+      }
+    },
+    {
+      "pack": "inv_20261130225643_93034",
+      "file": "inv_20261130225643_93034/002-screen.replay.json.gz",
+      "investigation": "inv_20261130225643_93034",
+      "run": "002-screen",
+      "target": "timeoutcascade",
+      "status": "CONFIRMED_UNEXPLAINED",
+      "title": "timeoutcascade, confirmed unexplained: trial 2 collapse recovered at 1.66x measured load",
+      "detail": "6 trials; this one 149 s recorded, goodput low 0%, at the end 100%",
+      "full_chain": false,
+      "values": {
+        "goodput_min_pct": 0,
+        "goodput_tail_pct": 100,
+        "load_x": 1.66,
+        "rows": 149,
+        "trial_n": 2,
+        "trials": 6
+      }
+    }
+  ],
+  "study": "web_demo_bundles",
+  "ts": "2026-12-01T01:29:27Z"
+}
