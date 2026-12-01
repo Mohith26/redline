@@ -1163,6 +1163,7 @@ func waitHostLoad(ctx context.Context) (float64, float64) {
 	if v, err := strconv.ParseFloat(os.Getenv("REDLINE_MAX_LOAD_WAIT_S"), 64); err == nil && v >= 0 {
 		limit = v
 	}
+	waitNoLLM(ctx)
 	t0 := time.Now()
 	for {
 		l := hostLoad1()

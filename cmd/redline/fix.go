@@ -110,6 +110,9 @@ func withRole(ctx context.Context, role string) context.Context {
 
 func (c *countingProvider) Name() string { return c.inner.Name() }
 func (c *countingProvider) Generate(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if c.rc.llmMode != "cassette" {
+		defer enterLLM(ctx)()
+	}
 	start := time.Now()
 	r, err := c.inner.Generate(ctx, req)
 	c.rc.llmCalls++
@@ -165,6 +168,9 @@ type recordingProvider struct {
 
 func (r *recordingProvider) Name() string { return r.inner.Name() }
 func (r *recordingProvider) Generate(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if !strings.HasPrefix(r.inner.Name(), "cassette") {
+		defer enterLLM(ctx)()
+	}
 	start := time.Now()
 	resp, err := r.inner.Generate(ctx, req)
 	role, _ := ctx.Value(roleKey{}).(string)
@@ -380,14 +386,22 @@ func unifiedDiff(runsDir string, before, after map[string]string) (string, error
 // REDLINE_POST_FALLBACK set, --model is used inside a window and the
 // fallback model outside it (the shared Ollama host can only serve the larger
 // model in agreed windows). Every call's model is in llm_calls.json.
+//
+// With a window and a fallback set, REDLINE_POST_MODEL is the in-window
+// model (so a resumed run recorded with a small model can use the larger
+// one inside the window); without them it overrides --model outright.
 func (rc *runCtx) postModel() string {
+	return postModelAt(rc.model, time.Now())
+}
+
+func postModelAt(model string, now time.Time) string {
 	if m := os.Getenv("REDLINE_POST_MODEL"); m != "" {
-		return m
+		model = m
 	}
-	if w, fb := os.Getenv("REDLINE_MODEL_WINDOWS"), os.Getenv("REDLINE_POST_FALLBACK"); w != "" && fb != "" && !inWindows(w, time.Now()) {
+	if w, fb := os.Getenv("REDLINE_MODEL_WINDOWS"), os.Getenv("REDLINE_POST_FALLBACK"); w != "" && fb != "" && !inWindows(w, now) {
 		return fb
 	}
-	return rc.model
+	return model
 }
 
 func inWindows(spec string, now time.Time) bool {
