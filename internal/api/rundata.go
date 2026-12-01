@@ -276,6 +276,14 @@ func loadInvestigation(dir string) (*Investigation, error) {
 		inv.Runs = loadTrialRuns(dir, inv.created)
 		for i := range inv.Runs {
 			inv.Runs[i].Phase = phaseAt(inv.Phases, inv.Runs[i].StartS)
+			// A resumed investigation (--redo-from) records a step's span
+			// only once, so runs of an earlier round fall outside every
+			// span; the trial kind names the step that ran them.
+			if k := inv.Runs[i].Trial; k != nil {
+				if ph := phaseOfKind(k.Kind); ph != "" {
+					inv.Runs[i].Phase = ph
+				}
+			}
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "agg-*.jsonl"))
@@ -375,6 +383,22 @@ func loadInvestigation(dir string) (*Investigation, error) {
 	}
 	inv.KeyRun = keyRun(inv)
 	return inv, nil
+}
+
+// phaseOfKind maps a trial kind written by the engine to the step that
+// runs it.
+func phaseOfKind(kind string) string {
+	switch {
+	case kind == "baseline":
+		return "BASELINE"
+	case kind == "trigger" || kind == "control" || kind == "escalation" || kind == "screen":
+		return "TEST"
+	case kind == "trace" || kind == "edgemap":
+		return "TRACE"
+	case strings.HasPrefix(kind, "verify"):
+		return "VERIFY"
+	}
+	return ""
 }
 
 // phaseAt returns the step whose [start,end] contains t (seconds since
@@ -575,15 +599,25 @@ func readExcerpt(dir, file string, line, ctx int, quote string) *excerpt {
 	if strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
 		return nil
 	}
+	matches := func(ls []string) bool {
+		return line >= 1 && line <= len(ls) && (quote == "" || strings.Contains(ls[line-1], quote))
+	}
+	// The hypothesis cited the code before any fix. The engine keeps the
+	// pre-fix original of every file the fixer touched under fix.orig/
+	// (the worktree holds the patched file once FIX ran), so read that
+	// first.
+	if raw, err := os.ReadFile(filepath.Join(dir, "fix.orig", clean)); err == nil {
+		lines := strings.Split(string(raw), "\n")
+		if line >= 1 && line <= len(lines) {
+			return window(lines, line, ctx, "pre-fix original (fix.orig)", matches(lines))
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "worktree", clean))
 	if err != nil {
 		return nil
 	}
 	lines := strings.Split(string(raw), "\n")
 	source := "worktree"
-	matches := func(ls []string) bool {
-		return line >= 1 && line <= len(ls) && (quote == "" || strings.Contains(ls[line-1], quote))
-	}
 	if !matches(lines) {
 		for _, pp := range []string{filepath.Join(dir, "fix.patch"), filepath.Join(dir, "worktree", "fix.patch")} {
 			pb, err := os.ReadFile(pp)
@@ -599,6 +633,10 @@ func readExcerpt(dir, file string, line, ctx int, quote string) *excerpt {
 	if line < 1 || line > len(lines) {
 		return nil
 	}
+	return window(lines, line, ctx, source, matches(lines))
+}
+
+func window(lines []string, line, ctx int, source string, ok bool) *excerpt {
 	a := line - ctx
 	if a < 1 {
 		a = 1
@@ -607,7 +645,7 @@ func readExcerpt(dir, file string, line, ctx int, quote string) *excerpt {
 	if b > len(lines) {
 		b = len(lines)
 	}
-	return &excerpt{StartLine: a, Lines: lines[a-1 : b], Source: source, QuoteMatches: matches(lines)}
+	return &excerpt{StartLine: a, Lines: lines[a-1 : b], Source: source, QuoteMatches: ok}
 }
 
 // reversePatch undoes the hunks of a unified diff for one file. It
@@ -629,7 +667,13 @@ func reversePatch(cur []string, patch, file string) ([]string, bool) {
 		case strings.HasPrefix(l, "diff --git "):
 			flush()
 			inFile = strings.HasSuffix(l, " b/"+file)
-		case !inFile, strings.HasPrefix(l, "--- "), strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "index "):
+		case strings.HasPrefix(l, "+++ "):
+			// File header; plain unified diffs (no "diff --git" line)
+			// name the file only here.
+			flush()
+			name := strings.SplitN(strings.TrimPrefix(l, "+++ "), "\t", 2)[0]
+			inFile = name == "b/"+file || name == file
+		case !inFile, strings.HasPrefix(l, "--- "), strings.HasPrefix(l, "index "):
 		case strings.HasPrefix(l, "@@"):
 			flush()
 			m := hunkRe.FindStringSubmatch(l)
@@ -825,8 +869,14 @@ type findingView struct {
 	Fix           *fixView        `json:"fix,omitempty"`
 	FixRun        string          `json:"fix_run,omitempty"`
 	FixRunNote    string          `json:"fix_run_note,omitempty"`
-	Provenance    map[string]any  `json:"provenance"`
-	Ledger        *RunLedger      `json:"ledger,omitempty"`
+	// VerifyRuns are the runs verify.json counts (its trials list).
+	// EarlierVerifyRuns are verify-kind runs it does not count: they come
+	// from an earlier FIX and VERIFY round of a resumed investigation,
+	// against a different patch, so they are not evidence for this one.
+	VerifyRuns        []string       `json:"verify_runs,omitempty"`
+	EarlierVerifyRuns []string       `json:"earlier_verify_runs,omitempty"`
+	Provenance        map[string]any `json:"provenance"`
+	Ledger            *RunLedger     `json:"ledger,omitempty"`
 }
 
 type reproView struct {
@@ -878,19 +928,56 @@ func buildFindingView(inv *Investigation) (*findingView, error) {
 		fv.Fix.Status, _ = fm["status"].(string)
 		fv.Fix.Reason, _ = fm["reason"].(string)
 	}
-	// Fix overlay: a VERIFY-phase run at the load closest to the key run.
+	// Which verify runs belong to the recorded verify.json.
+	counted := map[int]bool{}
+	var vrec struct {
+		Trials []int `json:"trials"`
+	}
+	if len(fv.Verify) > 0 && json.Unmarshal(fv.Verify, &vrec) == nil {
+		for _, n := range vrec.Trials {
+			counted[n] = true
+		}
+	}
+	isCounted := func(r *RunInfo) bool {
+		if r.Trial == nil {
+			return r.Phase == "VERIFY"
+		}
+		if !strings.HasPrefix(r.Trial.Kind, "verify") {
+			return false
+		}
+		return len(counted) == 0 || counted[r.Trial.N]
+	}
+	for i := range inv.Runs {
+		r := &inv.Runs[i]
+		if r.Trial == nil || !strings.HasPrefix(r.Trial.Kind, "verify") {
+			continue
+		}
+		if isCounted(r) {
+			fv.VerifyRuns = append(fv.VerifyRuns, r.ID)
+		} else {
+			fv.EarlierVerifyRuns = append(fv.EarlierVerifyRuns, r.ID)
+		}
+	}
+	// Fix overlay: a counted verify run with the trigger on, at the load
+	// closest to the key run; a repeat of the confirming trigger
+	// (verify_trigger) wins over a re-trace probe at a harsher setting.
 	if kr := inv.run(inv.KeyRun); kr != nil {
-		best, bd := "", math.Inf(1)
-		for _, r := range inv.Runs {
-			isVerify := r.Phase == "VERIFY"
-			if r.Trial != nil {
-				isVerify = strings.HasPrefix(r.Trial.Kind, "verify") && r.Trial.TriggerOn
-			}
-			if !isVerify || r.Stats.Rows == 0 {
+		best, bd, bestRetrace := "", math.Inf(1), true
+		for i := range inv.Runs {
+			r := &inv.Runs[i]
+			if !isCounted(r) || r.Stats.Rows == 0 {
 				continue
 			}
-			if d := math.Abs(r.LoadX - kr.LoadX); d < bd {
-				best, bd = r.ID, d
+			retrace := false
+			if r.Trial != nil {
+				if !r.Trial.TriggerOn {
+					continue
+				}
+				retrace = strings.Contains(r.Trial.Kind, "retrace")
+			}
+			d := math.Abs(r.LoadX - kr.LoadX)
+			if best == "" || (bestRetrace && !retrace) || (retrace == bestRetrace && d < bd) {
+				best, bd, bestRetrace = r.ID, d, retrace
 			}
 		}
 		if best != "" {

@@ -29,7 +29,7 @@ function leverLine(r: RunInfo): string {
   return `${lv || 'trigger'} on ${fmtNum(b.on_s, 1)} s to ${fmtNum(b.off_s, 1)} s`;
 }
 
-export function TrialList({ runs, selected, onSelect, highlight }: { runs: RunInfo[]; selected?: string | null; onSelect?: (id: string) => void; highlight?: Set<string> }) {
+export function TrialList({ runs, selected, onSelect, highlight, earlier }: { runs: RunInfo[]; selected?: string | null; onSelect?: (id: string) => void; highlight?: Set<string>; earlier?: Set<string> }) {
   const [open, setOpen] = useState<string | null>(null);
   const trials = runs.filter((r) => r.trial);
   if (trials.length === 0) return <div className="empty">No trial records in this investigation.</div>;
@@ -51,6 +51,7 @@ export function TrialList({ runs, selected, onSelect, highlight }: { runs: RunIn
               <span className="muted small num hide-n">low {fmtPct(r.stats.goodput_min)}</span>
               <span className="flags">
                 {seen.length > 0 && <span className="chip green" title={seen.map((s) => s.detail).join('; ')}>{seen.length} signal{seen.length === 1 ? '' : 's'}</span>}
+                {earlier?.has(r.id) && <span className="chip" title="Run in an earlier FIX and VERIFY round of this resumed investigation, against a different patch; the recorded verify.json does not count it">earlier fix round</span>}
                 {trialFlags(r).map((f) => (
                   <span key={f.label} className={`chip ${f.tone}`} title={f.title}>{f.label}</span>
                 ))}

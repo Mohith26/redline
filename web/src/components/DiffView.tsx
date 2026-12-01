@@ -1,11 +1,21 @@
 // Unified diff viewer for fix.patch.
 export function DiffView({ patch }: { patch: string }) {
   const files: { name: string; lines: string[] }[] = [];
-  for (const l of patch.split('\n')) {
+  const all = patch.split('\n');
+  for (let i = 0; i < all.length; i++) {
+    const l = all[i];
     if (l.startsWith('diff --git ')) {
       const m = / b\/(.+)$/.exec(l);
       files.push({ name: m ? m[1] : l, lines: [] });
-    } else if (files.length && !l.startsWith('index ') && !l.startsWith('--- ') && !l.startsWith('+++ ')) {
+    } else if (l.startsWith('--- ') && all[i + 1]?.startsWith('+++ ')) {
+      // File header of a plain unified diff (no "diff --git" line).
+      const name = all[i + 1].slice(4).replace(/^b\//, '').replace(/\t.*$/, '');
+      const last = files[files.length - 1];
+      if (!last || last.lines.length > 0) files.push({ name, lines: [] });
+      i++;
+    } else if (l.startsWith('index ')) {
+      continue;
+    } else if (files.length) {
       files[files.length - 1].lines.push(l);
     }
   }

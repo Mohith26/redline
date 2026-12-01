@@ -13,6 +13,11 @@ export interface ReplayPlayerProps {
   overlay?: ReplayBundle | null;
   overlayLabel?: string;
   overlayNote?: string;
+  // Color of the overlay note: green for an accepted fix, red when VERIFY
+  // rejected it.
+  overlayTone?: 'green' | 'red';
+  // Start with the fix overlay shown (for links that open it directly).
+  overlayOn?: boolean;
   autoplay?: boolean;
   topoHeight?: number;
   speeds?: number[];
@@ -25,6 +30,8 @@ export function ReplayPlayer({
   overlay,
   overlayLabel = 'fix run',
   overlayNote,
+  overlayTone = 'green',
+  overlayOn = false,
   autoplay = true,
   topoHeight = 380,
   speeds = [1, 4],
@@ -36,7 +43,7 @@ export function ReplayPlayer({
   const [playing, setPlaying] = useState(autoplay);
   const [speed, setSpeed] = useState(speeds[speeds.length - 1]);
   const [bands, setBands] = useState(true);
-  const [showFix, setShowFix] = useState(false);
+  const [showFix, setShowFix] = useState(overlayOn);
   const tRef = useRef(0);
   tRef.current = t;
 
@@ -151,7 +158,7 @@ export function ReplayPlayer({
       {(note || (showFix && overlayNote)) && (
         <div className="load-note">
           {note && <div>Measured: {note}.</div>}
-          {showFix && overlayNote && <div style={{ color: 'var(--green)' }}>Fix overlay: {overlayNote}.</div>}
+          {showFix && overlayNote && <div style={{ color: `var(--${overlayTone})` }}>Fix overlay ({overlayLabel}): {overlayNote}.</div>}
         </div>
       )}
     </div>

@@ -65,6 +65,10 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
   const hasTrials = inv.runs.some((r) => r.trial);
   const prefix = demo ? `/demo/${inv.id}` : '';
   const summary = headlineIsEmpty(f.headline) ? trialSummary(inv.target, confs, keyRun, f) : null;
+  const verify = (fv.verify ?? fv.ledger?.verify) as VerifyRec | undefined;
+  const verifyRan = (verify?.repeats ?? 0) > 0 && (verify?.trials ?? []).length > 0;
+  const earlier = new Set(fv.earlier_verify_runs ?? []);
+  const overlayOn = params.get('fix') === '1';
 
   return (
     <div className="page">
@@ -88,7 +92,18 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
           ) : (
             <span className="chip amber"><span className="dot" />Not confirmed</span>
           )}
-          {card?.class && <span className="chip">{humanClass(card.class)}</span>}
+          {card?.class && fv.ledger?.method === 'sweep' && (
+            <span className="chip" title="Sweep search samples the lever space without a model and names no mechanism">no mechanism named (sweep)</span>
+          )}
+          {card?.class && fv.ledger?.method !== 'sweep' && (
+            <span className="chip" data-testid="agent-class" title="The mechanism class as the agent's hypothesis named it. Redline does not check it against any known answer.">
+              class named by the agent: {humanClass(card.class)}
+            </span>
+          )}
+          {verifyRan && (
+            <span className={`chip ${verify!.accepted ? 'green' : 'red'}`}><span className="dot" />{verify!.accepted ? 'Fix accepted by VERIFY' : 'Fix rejected by VERIFY'}</span>
+          )}
+          {!verifyRan && verify?.fix_status === 'skipped' && <span className="chip">Detect only, no fix</span>}
           {fv.ledger?.method && <span className="chip">method {fv.ledger.method}</span>}
           <span className="faint small">{fmtDate(inv.created_at)}</span>
         </div>
@@ -159,8 +174,10 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
           <ReplayPlayer
             bundle={bundle}
             overlay={fixBundle && fv.fix_run !== runId ? fixBundle : null}
-            overlayLabel="verify run, fix applied"
+            overlayLabel={verifyRan && !verify!.accepted ? 'verify run, fix applied, rejected' : 'verify run, fix applied'}
             overlayNote={fv.fix_run_note}
+            overlayTone={verifyRan && !verify!.accepted ? 'red' : 'green'}
+            overlayOn={overlayOn}
             topoHeight={280}
             title={
               selRun ? (
@@ -193,7 +210,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
               {inv.runs.length} trials{fv.ledger?.run_budget ? ` of a ${fv.ledger.run_budget} run budget` : ''}. Red edge: confirming trial. Expand a row for the judge's reason and every lever action.
             </span>
           </div>
-          <TrialList runs={inv.runs} selected={runId} onSelect={selectRun} highlight={confRuns} />
+          <TrialList runs={inv.runs} selected={runId} onSelect={selectRun} highlight={confRuns} earlier={earlier} />
         </section>
       )}
 
@@ -249,8 +266,13 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
       <section className="f-section" id="fix">
         <div className="sec-head">
           <h2 className="h-section">Fix and verify</h2>
-          {fv.fix?.status && <span className="muted small">fixer status {fv.fix.status}{fv.fix.reason ? `: ${fv.fix.reason}` : ''}</span>}
+          {fv.fix?.status && <span className="muted small">fixer status {fv.fix.status}{fv.fix.reason ? (fv.fix.status === 'applied' ? `; the fixer's rationale: ${fv.fix.reason}` : `: ${fv.fix.reason}`) : ''}</span>}
         </div>
+        {verifyRan && verify!.accepted && (
+          <p className="muted small" data-testid="verify-scope" style={{ marginTop: 0, maxWidth: 860 }}>
+            VERIFY accepted this patch because the recorded failure no longer reproduced at the confirming trigger and the re-trace found the edge moved. It does not check that the patch changes the mechanism the hypothesis named, or that it is safe to ship: read the diff.
+          </p>
+        )}
         <div className="two-col">
           <div>
             {fv.fix?.patch ? (
@@ -262,25 +284,41 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
               <div className="card" style={{ padding: 14, marginTop: 12 }}>
                 <div className="small" style={{ fontWeight: 600 }}>Fixer attempts</div>
                 {fv.ledger!.fix!.attempts!.map((a) => (
-                  <div key={a.n} className="small muted" style={{ marginTop: 6 }}>
-                    attempt {a.n}: {a.error ? `failed, ${a.error}` : 'applied'}; {fmtNum(a.tokens)} tokens{a.rationale ? `. ${a.rationale}` : ''}
+                  <div key={a.n} className="small muted" style={{ marginTop: 6 }} title={a.error || undefined}>
+                    attempt {a.n}: {a.error ? `failed, ${clip(a.error)}` : 'applied'}; {fmtNum(a.tokens)} tokens{a.rationale ? `. ${a.rationale}` : ''}
                   </div>
                 ))}
               </div>
             )}
           </div>
           <div>
-            <VerifyPanel verify={(fv.verify ?? fv.ledger?.verify) as VerifyRec | undefined} />
+            <VerifyPanel verify={verify} runs={inv.runs} />
             {!hasTrials && <BeforeAfter runs={inv.runs} />}
           </div>
         </div>
       </section>
+
+      {hasTrials && verifyRan && (
+        <section className="f-section" id="fix-trials" style={{ paddingTop: 0 }}>
+          <VerifyTrials runs={inv.runs} before={confRuns} after={new Set(fv.verify_runs ?? [])} keyRun={inv.key_run} fixRun={fv.fix_run} onSelect={(r) => { setParams({ run: r, fix: '1' }); document.getElementById('replay')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
+          {earlier.size > 0 && (
+            <p className="faint small" data-testid="earlier-verify" style={{ marginTop: 10 }}>
+              {earlier.size} more verify {earlier.size === 1 ? 'trial' : 'trials'} ({[...earlier].map((r) => inv.runs.find((x) => x.id === r)?.trial?.n ?? r).join(', ')}) came from earlier FIX and VERIFY rounds of this resumed investigation, against a different patch. This verify.json does not count them; they are marked "earlier fix round" in the trial list.
+            </p>
+          )}
+        </section>
+      )}
 
       <section className="f-section" id="agents">
         <div className="sec-head">
           <h2 className="h-section">Agents</h2>
           {fv.ledger?.wall_s != null && <span className="muted small">investigation wall time {fmtDuration(fv.ledger.wall_s)}</span>}
         </div>
+        {earlier.size > 0 && (
+          <p className="faint small" style={{ marginTop: 0 }}>
+            This investigation was resumed for later FIX and VERIFY rounds; llm_calls.json holds the model calls of its last resume only. The fixer's tokens for the recorded patch are under Fixer attempts above.
+          </p>
+        )}
         <ModelLedger ledger={fv.ledger} />
       </section>
 
@@ -367,6 +405,13 @@ function TraceTable({ levers }: { levers: TraceLever[] }) {
   );
 }
 
+// clip shortens a long fixer error (compiler output with numbered source)
+// to its first lines; the full text is in the row's tooltip.
+function clip(e: string): string {
+  const one = e.replace(/\s+/g, ' ').trim();
+  return one.length > 180 ? `${one.slice(0, 177)}...` : one;
+}
+
 function headlineIsEmpty(h: unknown): boolean {
   const s = String(h ?? '').trim();
   return s === '' || /with \.$/.test(s) || !/\d/.test(s);
@@ -418,7 +463,7 @@ function TrialJudge({ run, claimed, outcomeSignals, reason }: { run: RunInfo; cl
   );
 }
 
-interface VerifyRec {
+export interface VerifyRec {
   accepted?: boolean;
   reason?: string;
   fix_status?: string;
@@ -436,8 +481,10 @@ interface VerifyRec {
   EdgePoint?: number;
 }
 
-function VerifyPanel({ verify }: { verify?: VerifyRec }) {
+export function VerifyPanel({ verify, runs }: { verify?: VerifyRec; runs?: RunInfo[] }) {
   if (!verify) return <div className="empty">No verify record.</div>;
+  const tset = new Set(verify.trials ?? []);
+  const repeatsRun = (runs ?? []).filter((r) => r.trial && tset.has(r.trial.n) && r.trial.kind === 'verify_trigger').length || (verify.trials ?? []).length;
   if (verify.EdgePoint !== undefined) return <VerifyRecord verify={verify as Record<string, unknown>} />;
   const keys = Array.from(new Set([...Object.keys(verify.before ?? {}), ...Object.keys(verify.after ?? {})]));
   const ran = (verify.repeats ?? 0) > 0;
@@ -454,9 +501,14 @@ function VerifyPanel({ verify }: { verify?: VerifyRec }) {
       <div className="muted small" style={{ marginTop: 6 }}>{verify.reason}</div>
       {ran && (
         <div className="verify-grid">
-          <div className="cell"><div className="k">Bad verdict with the fix</div><div className="v num">{verify.bad_repeats} of {verify.repeats}</div></div>
+          <div className="cell">
+            <div className="k">Bad verdict with the fix</div>
+            <div className="v num">{verify.bad_repeats} of {repeatsRun}</div>
+            {repeatsRun < (verify.repeats ?? 0) && <div className="faint small">repeats at the confirming trigger; stops at the first bad one ({verify.repeats} planned)</div>}
+            {repeatsRun >= (verify.repeats ?? 0) && <div className="faint small">repeats at the confirming trigger</div>}
+          </div>
           {verify.retrace_lever && (
-            <div className="cell"><div className="k">Re-trace on {verify.retrace_lever.replace(/_/g, ' ')}</div><div className="v num">{verify.retrace_probe}</div><div className="faint small">{humanClass(verify.retrace_verdict)}</div></div>
+            <div className="cell"><div className="k">Re-trace on {verify.retrace_lever.replace(/_/g, ' ')}, last probe</div><div className="v num">{verify.retrace_probe}</div><div className="faint small">judge: {humanClass(verify.retrace_verdict)}</div></div>
           )}
           {verify.edge_before != null && (
             <div className="cell"><div className="k">Edge before, after (lower bound)</div><div className="v num">{verify.edge_before} to {verify.edge_after_lower_bound ?? 'n/a'}</div><div className="faint small">{verify.edge_moved ? 'edge moved toward harsher conditions' : 'edge did not move'}</div></div>
@@ -464,7 +516,7 @@ function VerifyPanel({ verify }: { verify?: VerifyRec }) {
         </div>
       )}
       {keys.length > 0 && (
-        <table className="ba-table" style={{ marginTop: 12 }}>
+        <table className="ba-table" style={{ marginTop: 12 }} data-testid="verify-before-after">
           <thead><tr><th>Metric</th><th className="r">Before</th><th className="r">After</th></tr></thead>
           <tbody>
             {keys.map((k) => (
@@ -581,6 +633,50 @@ function VerifyRecord({ verify, traceMin }: { verify?: Record<string, unknown>; 
           EdgePoint {edge} equals the trace minimum {traceMin} plus 0.5. It was not measured by a re-trace against the fixed fleet, so it is not shown as an edge move.
         </div>
       )}
+    </div>
+  );
+}
+
+// VerifyTrials puts the confirming trials (before the fix) next to the
+// verify trials verify.json counts (after the fix), each with its judge
+// verdict and measured goodput.
+export function VerifyTrials({ runs, before, after, keyRun, fixRun, onSelect }: { runs: RunInfo[]; before: Set<string>; after: Set<string>; keyRun?: string; fixRun?: string; onSelect?: (id: string) => void }) {
+  const rows = runs.filter((r) => r.trial && (before.has(r.id) || after.has(r.id)));
+  if (rows.length === 0) return null;
+  const setting = (r: RunInfo) => {
+    const t = r.trial!;
+    if (!t.trigger_on) return 'trigger off';
+    const lv = (t.trigger_band?.levers ?? []).join(', ');
+    const set = t.trigger ? Object.entries(t.trigger).filter(([, v]) => typeof v === 'number').map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}`).join(', ') : '';
+    return [lv, set].filter(Boolean).join('; ') || 'trigger on';
+  };
+  return (
+    <div className="card" style={{ padding: 18, overflowX: 'auto' }}>
+      <div style={{ fontWeight: 600 }}>Before and after the fix, trial by trial</div>
+      <div className="muted small" style={{ margin: '4px 0 10px' }}>Before: the trials the judge counted as confirming. After: the verify trials in verify.json, run on the patched fleet. Click a row to replay it.</div>
+      <table className="ba-table" data-testid="verify-trials">
+        <thead>
+          <tr><th></th><th>Trial</th><th>Kind</th><th>Trigger</th><th className="r">Load</th><th>Judge</th><th className="r">Lowest goodput</th><th className="r">Goodput at end</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const t = r.trial!;
+            const bad = t.verdict !== 'STABLE';
+            return (
+              <tr key={r.id} style={{ cursor: onSelect ? 'pointer' : undefined }} onClick={() => onSelect?.(r.id)}>
+                <td className="small">{before.has(r.id) ? 'before' : 'after'}{r.id === keyRun ? ', key' : r.id === fixRun ? ', overlay' : ''}</td>
+                <td className="num">{t.n}</td>
+                <td className="small">{t.kind.replace(/_/g, ' ')}</td>
+                <td className="small muted">{setting(r)}</td>
+                <td className="r num">{fmtLoad(r.load_x)}</td>
+                <td className={bad ? 'worse' : 'better'}>{humanClass(t.verdict)}</td>
+                <td className="r num">{fmtPct(r.stats.goodput_min)}</td>
+                <td className="r num">{fmtPct(r.stats.goodput_tail)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
