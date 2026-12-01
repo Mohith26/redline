@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Mohith26/redline/internal/judge"
 	"github.com/Mohith26/redline/internal/llm"
 	"github.com/Mohith26/redline/internal/types"
 )
@@ -267,5 +268,17 @@ func TestWhitespaceOnlyPatch(t *testing.T) {
 	}
 	if whitespaceOnly(o, map[string]string{"a.go": "func f() {\n\ty()\n}\n"}) {
 		t.Fatal("real change flagged")
+	}
+}
+
+func TestVerifyBadIsStricterThanPrediction(t *testing.T) {
+	if !verifyBad(judge.CrashLoop, "METASTABLE") {
+		t.Fatal("a crash loop after a fix of a metastable bug must count as bad")
+	}
+	if !verifyBad(judge.CollapseRecovered, "METASTABLE") {
+		t.Fatal("a collapse after a fix must count as bad")
+	}
+	if verifyBad(judge.Stable, "METASTABLE") || verifyBad(judge.DegradedRecovered, "COLLAPSE_RECOVERED") {
+		t.Fatal("stable or degraded-recovered after a fix is not bad")
 	}
 }
