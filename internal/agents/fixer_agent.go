@@ -88,7 +88,13 @@ func ProposeFix(ctx context.Context, p llm.Provider, model string, h types.Hypot
 		return FixProposal{}, llm.Tokens{}, errors.New("fixer: refusing to send source containing a credential-shaped string to the model")
 	}
 	userText, _ := llm.RedactValues(b.String())
-	req := llm.Request{Model: model, System: fixerSystem, User: userText, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: fixSchema, MaxTokens: 2000}
+	// Deterministic first proposal; a retry samples (temperature 0.4, a seed
+	// derived from the error) so it does not repeat the failed edit verbatim.
+	temp, seed := 0.0, 1
+	if prevErr != "" {
+		temp, seed = 0.4, 1+len(prevErr)
+	}
+	req := llm.Request{Model: model, System: fixerSystem, User: userText, Temperature: temp, Seed: seed, FormatJSON: true, JSONSchema: fixSchema, MaxTokens: 2000}
 	resp, err := p.Generate(ctx, req)
 	if err != nil {
 		return FixProposal{}, llm.Tokens{}, err
@@ -161,6 +167,24 @@ func ApplyEdits(files map[string]string, edits []FixEdit) (map[string]string, er
 			out[e.File] = r
 			continue
 		}
+		// Small models sometimes over-escape JSON strings (a literal \n, or
+		// regex-style \( \.). Undo that and retry.
+		if df, dr := deEscape(e.Find), deEscape(e.Replace); df != e.Find {
+			if strings.Count(src, df) == 1 {
+				out[e.File] = strings.Replace(src, df, dr, 1)
+				continue
+			}
+			if r, ok := replaceIgnoringIndent(src, df, dr); ok {
+				out[e.File] = r
+				continue
+			}
+		}
+		// Last resort: the unique block of lines that is nearly identical
+		// (>= 90% similar) to find. The language check and build still gate it.
+		if r, ok := replaceFuzzy(src, deEscape(e.Find), deEscape(e.Replace), 0.9); ok {
+			out[e.File] = r
+			continue
+		}
 		return nil, fmt.Errorf("edit %d: find text not found in %s%s", i+1, e.File, notFoundHint(src, e.Find))
 	}
 	return out, nil
@@ -194,6 +218,103 @@ func replaceIgnoringIndent(src, find, repl string) (string, bool) {
 	outLines = append(outLines, strings.Split(strings.Trim(repl, "\n"), "\n")...)
 	outLines = append(outLines, sl[at+len(fl):]...)
 	return strings.Join(outLines, "\n"), true
+}
+
+// deEscape undoes over-escaping: literal \n and \t become newline and tab,
+// \" becomes ", and a backslash before punctuation is dropped.
+func deEscape(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			n := s[i+1]
+			switch {
+			case n == 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case n == 't':
+				b.WriteByte('\t')
+				i++
+				continue
+			case strings.IndexByte("\"'()[]{}.?*+|^$&=%/-:;,<>!#@~`", n) >= 0:
+				b.WriteByte(n)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// replaceFuzzy replaces the unique window of lines (same line count as find,
+// or one more or one fewer) whose trimmed text is at least min similar to
+// find's; the runner-up must be clearly worse.
+func replaceFuzzy(src, find, repl string, min float64) (string, bool) {
+	fl := strings.Split(strings.Trim(find, "\n"), "\n")
+	sl := strings.Split(src, "\n")
+	key := func(ls []string) string {
+		var b strings.Builder
+		for _, l := range ls {
+			b.WriteString(strings.TrimSpace(l))
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	fk := key(fl)
+	if len(fk) < 20 || len(fl) > 80 {
+		return "", false
+	}
+	bestAt, bestLen, best, second := -1, 0, 0.0, 0.0
+	for _, w := range []int{len(fl), len(fl) + 1, len(fl) - 1} {
+		if w < 1 {
+			continue
+		}
+		for i := 0; i+w <= len(sl); i++ {
+			r := similarity(fk, key(sl[i:i+w]))
+			if r > best {
+				if bestAt >= 0 && !(i < bestAt+bestLen && bestAt < i+w) {
+					second = best
+				}
+				bestAt, bestLen, best = i, w, r
+			} else if r > second && !(i < bestAt+bestLen && bestAt < i+w) {
+				second = r
+			}
+		}
+	}
+	if bestAt < 0 || best < min || second > best-0.05 {
+		return "", false
+	}
+	out := append([]string{}, sl[:bestAt]...)
+	out = append(out, strings.Split(strings.Trim(repl, "\n"), "\n")...)
+	out = append(out, sl[bestAt+bestLen:]...)
+	return strings.Join(out, "\n"), true
+}
+
+// similarity is 2*LCS/(len(a)+len(b)) over bytes.
+func similarity(a, b string) float64 {
+	if len(a)+len(b) == 0 {
+		return 1
+	}
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for i := 1; i <= len(a); i++ {
+		for j := 1; j <= len(b); j++ {
+			if a[i-1] == b[j-1] {
+				cur[j] = prev[j-1] + 1
+			} else if prev[j] >= cur[j-1] {
+				cur[j] = prev[j]
+			} else {
+				cur[j] = cur[j-1]
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return 2 * float64(prev[len(b)]) / float64(len(a)+len(b))
 }
 
 // notFoundHint tells the model why a find failed and shows the file's exact
