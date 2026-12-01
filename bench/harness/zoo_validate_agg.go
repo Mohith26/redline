@@ -269,9 +269,13 @@ func Provenance(root, targetDir string) (head, harness, target string, dirty []s
 
 // HostLoad returns the host load averages (best effort).
 func HostLoad() string {
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
+	out, err := exec.Command("uptime").Output()
 	if err != nil {
 		return ""
 	}
-	return strings.Trim(strings.TrimSpace(string(out)), "{} ")
+	s := strings.TrimSpace(string(out))
+	if i := strings.Index(s, "load average"); i >= 0 {
+		s = s[i:]
+	}
+	return s
 }
