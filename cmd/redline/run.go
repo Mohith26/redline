@@ -896,7 +896,8 @@ func suspectFilesFallbackScan(targetDir string) []string {
 				return nil
 			}
 			ext := filepath.Ext(rel)
-			if ext == ".go" || ext == ".py" || ext == ".ts" || ext == ".js" {
+			switch ext {
+			case ".go", ".py", ".ts", ".js", ".mjs", ".hs", ".rs", ".java", ".kt", ".rb":
 				out = append(out, rel)
 			}
 			if len(out) >= 5 {
