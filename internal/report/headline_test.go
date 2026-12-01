@@ -54,3 +54,10 @@ func TestHeadlineSurgeAndOf(t *testing.T) {
 		t.Fatalf("got: %s", h)
 	}
 }
+
+func TestHeadlineOmitsImpossibleFleetSize(t *testing.T) {
+	h := Headline(RedlineTuple{Target: "svc", CapacityLossN: 2, Replicas: 1, DurationS: 60, Load: 1.5}, "METASTABLE_STUCK")
+	if strings.Contains(h, "2 of 1") {
+		t.Fatalf("headline claims an impossible fleet: %q", h)
+	}
+}

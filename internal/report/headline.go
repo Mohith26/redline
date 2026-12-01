@@ -63,7 +63,8 @@ func Headline(t RedlineTuple, verdict string) string {
 		}
 	}
 	of := ""
-	if t.Replicas > 0 {
+	// Only say "N of M" when M is a plausible fleet size for the levers used.
+	if t.Replicas > 0 && t.Replicas > t.CapacityLossN && t.Replicas > t.RestartWave {
 		of = fmt.Sprintf(" of %d", t.Replicas)
 	}
 	if t.CapacityLossN > 0 {

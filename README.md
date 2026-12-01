@@ -2,9 +2,9 @@
 
 # Redline
 
-> Paste a repo and Redline finds the exact conditions that take your service down and keep it down, hands you a test that reproduces it and a fix it has already verified, and I measured how much the AI agents actually help versus plain search.
+> **Goal:** paste a repo and Redline finds the exact conditions that take your service down and keep it down, hands you a test that reproduces it and a fix it has already verified, and tells you how much the AI agents actually help versus plain search.
 
-That sentence is where I am headed. This release (`v0.1.0`) is an MVP. The box below says what works today and what does not, and the Results section only quotes committed results files.
+That sentence is where I am headed, not what v0.1.0 already proves. This release (`v0.1.0`) is an MVP. The box below says what works today and what does not, and the Results section only quotes committed results files.
 
 > **MVP status (`v0.1.0`)**
 >

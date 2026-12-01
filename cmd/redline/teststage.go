@@ -197,6 +197,11 @@ func (rc *runCtx) entryReplicas() int {
 			return len(cs)
 		}
 	}
+	// No live fleet (e.g. REPORT rebuilt after --resume/--redo-from): use the
+	// configured fleet size rather than claiming a single replica.
+	if rc.target.Replicas > 0 {
+		return rc.target.Replicas
+	}
 	return 1
 }
 
