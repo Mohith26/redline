@@ -237,7 +237,11 @@ func NewFleet(dir, workDir, project string, tgt ZooTarget) (*Fleet, error) {
 	sb.WriteString("    ports:\n")
 	sb.WriteString("      - \"127.0.0.1::8080\"\n")
 	sb.WriteString("      - \"127.0.0.1::9090\"\n")
-	sb.WriteString("    mem_limit: 128m\n")
+	// 512m: with ~1000 proxied requests in flight (slow targets under a
+	// surge with client retries) rl-lb needs more than 128m; at 128m it
+	// was OOM-killed mid-run (poolhog, 2026-11-30 19:10), which stalled
+	// the generator and left the fleet with no LB.
+	sb.WriteString("    mem_limit: 512m\n")
 	sb.WriteString("    depends_on: [" + tgt.Entry + "]\n")
 	if err := os.WriteFile(f.Override, []byte(sb.String()), 0o644); err != nil {
 		return nil, err
