@@ -102,7 +102,7 @@ func cmdRunImpl(args []string) error {
 	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
 	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
 	resumeInv := fs.String("resume", "", "resume investigation <inv-id> under --runs-dir after a crash or kill")
-	redoFrom := fs.String("redo-from", "", "with --resume: re-run the investigation from this state (TRACE, FIX, VERIFY, or REPORT), e.g. after an infrastructure failure in FIX; earlier steps are kept")
+	redoFrom := fs.String("redo-from", "", "with --resume: re-run the investigation from this state (TEST, TRACE, FIX, VERIFY, or REPORT), e.g. after an infrastructure failure; earlier steps are kept, and TEST skips candidates already decided")
 	ownToken := fs.String("ownership-token", "", "URL mode (Section 6.5): the challenge token published at the target")
 	maxRPS := fs.Float64("max-rps", 0, "URL mode: raise the 50 RPS cap (up to 500, needs --i-own-this)")
 	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
@@ -1298,15 +1298,16 @@ func runCmdCombined(ctx context.Context, name string, args []string, timeout tim
 }
 
 // redoFrom rewinds a finished or failed investigation to state st (one of
-// TRACE, FIX, VERIFY, REPORT). The orchestrator's step ids count completed
+// TEST, TRACE, FIX, VERIFY, REPORT; TEST continues with the undecided
+// candidates). The orchestrator's step ids count completed
 // visits, so the re-run steps get fresh ids (<inv>/FIX/2, ...) and the
 // earlier records stay in the event log. The fleet is brought back up first,
 // since the earlier process reaped it on exit.
 func (rc *runCtx) redoFrom(ctx context.Context, st orch.State) error {
 	switch st {
-	case orch.StateTrace, orch.StateFix, orch.StateVerify, orch.StateReport:
+	case orch.StateTest, orch.StateTrace, orch.StateFix, orch.StateVerify, orch.StateReport:
 	default:
-		return fmt.Errorf("--redo-from must be TRACE, FIX, VERIFY, or REPORT, got %q", st)
+		return fmt.Errorf("--redo-from must be TEST, TRACE, FIX, VERIFY, or REPORT, got %q", st)
 	}
 	inv, err := rc.store.GetInvestigation(ctx, rc.invID)
 	if err != nil {
