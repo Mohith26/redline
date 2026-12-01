@@ -59,6 +59,7 @@ var fixSchema = map[string]any{
 const fixerSystem = `You are the Fixer for a confirmed reliability bug.
 Propose the smallest change that removes the failure mechanism described in the hypothesis.
 Prefer a configuration or constant change over new code. Touch at most 3 files. Keep the program compiling and keep normal behavior.
+Change the code path where the mechanism happens (for example the work done while a lock is held, a timeout or retry value, a queue or pool bound), not declarations, imports, or comments.
 The files are shown with a line number before each line, like "  12| code". The numbers and the "| " are not part of the file.
 Output ONE JSON object: {"rationale": "<one or two sentences>", "edits": [{"file": "<path as given>", "start_line": <first line to replace>, "end_line": <last line to replace, inclusive>, "replace": "<the complete new text for those lines>"}]}
 Rules:
@@ -77,6 +78,9 @@ func ProposeFix(ctx context.Context, p llm.Provider, model string, h types.Hypot
 	fmt.Fprintf(&b, "class: %s\nmechanism: %s\n", h.Class, h.Mechanism)
 	for _, e := range h.Evidence {
 		fmt.Fprintf(&b, "evidence: %s:%d: %s\n", e.File, e.Line, e.Quote)
+	}
+	if len(h.Evidence) > 0 {
+		b.WriteString("(Evidence quotes come from the hypothesis author and may be abbreviated; the numbered file text below is authoritative.)\n")
 	}
 	names := make([]string, 0, len(files))
 	for f := range files {

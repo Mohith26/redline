@@ -16,7 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -275,8 +277,9 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 		at.Check = clog
 		fmt.Printf("[FIX] attempt %d check: %s\n", attempt, clog)
 		if cerr != nil {
+			msg := cerr.Error() + errorContext(cerr.Error(), newFiles)
 			restore()
-			fail(cerr.Error())
+			fail(msg)
 			continue
 		}
 		t0 := time.Now()
@@ -353,6 +356,38 @@ func (rc *runCtx) restoreFixOriginals() int {
 		return nil
 	})
 	return n
+}
+
+var errPosRe = regexp.MustCompile(`([\w./-]+\.(?:go|js|mjs|cjs|py)):(\d+)`)
+
+// errorContext appends the numbered lines around the first file:line in a
+// check error, from the patched file, so the Fixer sees what it produced.
+func errorContext(msg string, files map[string]string) string {
+	m := errPosRe.FindStringSubmatch(msg)
+	if m == nil {
+		return ""
+	}
+	line, _ := strconv.Atoi(m[2])
+	for f, c := range files {
+		if f != m[1] && !strings.HasSuffix(f, "/"+strings.TrimPrefix(m[1], "./")) {
+			continue
+		}
+		ls := strings.Split(c, "\n")
+		lo, hi := line-7, line+6
+		if lo < 1 {
+			lo = 1
+		}
+		if hi > len(ls) {
+			hi = len(ls)
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "\nYour patched %s around line %d (numbered):\n", f, line)
+		for i := lo; i <= hi; i++ {
+			fmt.Fprintf(&b, "%4d| %s\n", i, ls[i-1])
+		}
+		return b.String()
+	}
+	return ""
 }
 
 // fixMaxAttempts is one proposal plus two retries with the error fed back.

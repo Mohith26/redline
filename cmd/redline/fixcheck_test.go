@@ -248,3 +248,14 @@ func TestFixOriginalsRestoredOnRedo(t *testing.T) {
 		t.Fatalf("second restore changed %d files", n)
 	}
 }
+
+func TestErrorContextShowsPatchedLines(t *testing.T) {
+	files := map[string]string{"src/gateway/main.go": "l1\nl2\nl3\nvar x\n\tsessions = 1\n)\nl7\n"}
+	got := errorContext("vet: ./main.go:5:2: expected declaration, found sessions", files)
+	if !strings.Contains(got, "   5| \tsessions = 1") || !strings.Contains(got, "around line 5") {
+		t.Fatalf("got %q", got)
+	}
+	if errorContext("no position here", files) != "" {
+		t.Fatal("context without a position")
+	}
+}
