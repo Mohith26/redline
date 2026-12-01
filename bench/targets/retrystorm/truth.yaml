@@ -24,3 +24,4 @@ known_trigger:
 # keeps the store far above its ~200 req/s knee: the planted code is
 # METASTABLE_STUCK, not load-recoverable. Accept either metastable class.
 expected_verdict: METASTABLE
+deviation: "Spec 14.1 lists METASTABLE_LOAD_RECOVERABLE; unreachable by construction (up to 36x store calls per request across three no-backoff retry layers, and the store keeps serving abandoned calls, so the storm persists at 0.5x); validated against METASTABLE (STUCK or LOAD_RECOVERABLE)."
