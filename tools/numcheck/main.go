@@ -9,7 +9,9 @@
 // Rules, in order (see check.go for the exact code):
 //
 //  1. A line may carry source references, `<!-- src: results/S4.json#rows[3].goodput_1_4x -->`,
-//     on the same line, or alone on one of the two lines above it. Numbers on
+//     on the same line, or alone on one of the two lines above it (a src may
+//     also name a per-target file such as results/zoo_validation/x.json,
+//     never results/superseded). Numbers on
 //     such a line must equal one of the referenced values at the precision
 //     written (0.906 matches 0.9064; 80% matches 0.8 or 80). This is the
 //     strict mode; use it for every result.

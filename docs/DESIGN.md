@@ -1,214 +1,194 @@
 <!-- inputs: judge.stable_frac=0.9, judge.collapse_frac=0.5, judge.collapse_win_s=5, judge.recovery_frac=0.9, judge.baseline_cv_max=0.05, judge.generator_lag_max=0.02, judge.hysteresis_frac=0.9 -->
-<!-- inputs: warmup_s=30, baseline_s=30, trigger_min_s=5, trigger_max_s=120, recovery_min_s=60, recovery_mult=4, rec_tail_s=30, hyst_low_s=30, hyst_back_s=60, hyst_load=0.5, fast_scale=0.4, early_rec_s=5, fast_trigger_min_s=3 -->
-<!-- inputs: lease_ttl_s=15, renew_s=5, budget_runs=30, budget_tokens=400000, citation_window_lines=3, max_suspect_files=5, max_fix_files=3, max_fix_edits=4, edge_grid_standard=5, edge_grid_fast=3, load_max=4.0, esc_surge=1.25, esc_dur=1.5, lb_timeout_floor_ms=100, lb_health_ms=1000, lb_health_timeout_ms=300, goodput_reg=2%, p99_reg=10%, check_margin=15%, seeds_own=11, seeds_own_2=12, seeds_own_3=13, seeds_esc=21, seeds_esc_2=22, seeds_esc_3=23 -->
-<!-- inputs: sweep_screen=6, sweep_rounds=6, sweep_load_min=1.0, sweep_load_max=3.0, sweep_dur_min=10, sweep_dur_max=60, sweep_dims=7, cpu_sat_pct=95%, gc_cpu=80%, gc_mem=90%, pool_p99=5x, pool_cpu=50%, dep_spike=3x, dep_tail_s=10, mem_growth=1.5x, lat_rise=3x, lat_rise_first=2x, retries_amp=2x, retries_floor=5%, cores_margin=0.05, prior_floor=0.1, edge_axis_mult=1.25x -->
+<!-- inputs: warmup_s=30, baseline_s=30, vulnerable_s=30, trigger_min_s=5, trigger_max_s=120, recovery_min_s=60, recovery_mult=4, rec_tail_s=30, hyst_low_s=30, hyst_back_s=60, hyst_load=0.5, fast_scale=0.4, fast_window_s=12, early_rec_s=5, host_load_max=12, host_wait_max_s=1200, host_poll_s=10 -->
+<!-- inputs: lease_ttl_s=15, renew_s=5, budget_runs=30, budget_tokens=400000, citation_window_lines=3, max_fix_files=3, max_fix_edits=4, edge_grid=5, load_max=4.0, esc_surge=1.25, esc_dur=1.5, lb_timeout_ms=5000, lb_health_ms=1000, lb_health_timeout_ms=300, goodput_reg=2%, p99_reg=10%, check_margin=15%, seeds_own=11, seeds_own_2=12, seeds_own_3=13, seeds_esc=21, seeds_esc_2=22, seeds_esc_3=23, gen_cpus=4, subnet_blocks=2048 -->
+<!-- inputs: sweep_load_min=1.0, sweep_load_max=2.0, sweep_surge_min=1.2, sweep_dur_min=10, sweep_dur_max=60, sweep_dims=7, dep_lat_min=100, dep_lat_max=2000, dep_err_min=10%, dep_err_max=100%, cpu_sat_pct=95%, gc_cpu=80%, gc_mem=90%, pool_p99=5x, pool_cpu=50%, dep_spike=3x, dep_floor=0.5%, dep_tail_s=10, mem_growth=1.5x, lat_rise=3x, lat_rise_first=2x, retries_amp=2x, retries_floor=5%, lock_done=80%, sink_share=50%, sink_fair=2x, sink_min_req=10, sink_err=50%, gc_s=3, sink_s=3 -->
 
 # Redline design
 
-This is how Redline works on the current `main`. Every rule names the file that implements it, so you can check me. Where the code differs from my original plan, I say so.
+This is how Redline works on `main` for the `v0.1.0` MVP. Every rule names the file that implements it, so you can check me. Where the code differs from my original plan, I say so.
 
 ## Architecture
 
 ```
- local target dir -> INTAKE -> BUILD -> FLEET_UP -> BASELINE -> MAP -> SUSPECT -> PLAN
-                                                                                   |
-   REPORT <- VERIFY <- FIX <- TRACE <------------------------------------------- TEST
+ target (dir, GitHub URL, image, compose file, or owned URL)
+   -> INTAKE -> BUILD -> FLEET_UP -> BASELINE -> MAP -> SUSPECT -> PLAN -> TEST
+                                                                           |
+   REPORT <- VERIFY <- FIX <- TRACE <--------------------------------------+
      |
-     +-> finding.json, repro scenario, replay bundle, edge_map.json, verify.json
+     +-> finding.json, scenarios for redline check, replay bundles, edge_map.json, verify.json
          -> web app (redline serve), CI gate (redline check), MCP server (redline mcp)
 ```
 
-The pieces:
+- **CLI and engine**: `cmd/redline`. `run.go` wires the state machine, `stages.go` holds BASELINE through REPORT, `protocol.go` runs one experiment, `teststage.go` applies the confirmation rule and the search methods, `trace.go` does TRACE and VERIFY, `fix.go` does FIX, `fleet.go` and `toxiproxy.go` build the fleet, `loadgen.go` runs the generator container, `imagecache.go` reuses images.
+- **Load balancer**: `cmd/rl-lb`, a Go reverse proxy in a container. Policies `round_robin`, `least_conn`, `random`; optional passive ejection and active health checks; per-try upstream timeout; optional retry on the next upstream; a 502 on upstream failure; per-upstream counters at `/_lb/stats`; config replaced at run time (lever L12).
+- **Traffic generator**: `cmd/rl-load`, open loop. Arrivals follow a Poisson schedule at the target rate and never wait for responses, so a slow service cannot slow the offered load down. It models client timeouts and retries, fills request templates from seeded generators, and writes a per-request record log and a per-second aggregate.
+- **Judge**: `internal/judge` (`judge.go` classifier, `config.go` thresholds loader, `attribution.go` mechanism signals).
+- **Levers**: `internal/levers`, L1 to L12.
+- **Sandbox**: `internal/sandbox` (networks, labels, explicit subnets, the label-scoped reaper).
+- **Orchestrator and store**: `internal/orch` over `internal/store` (SQLite in WAL mode, pure Go).
+- **Agents and LLM**: `internal/agents` (roles, prompts, schema and citation checks, budget, Fixer, injection notes) and `internal/llm` (Ollama, cassettes, disabled paid providers, redaction).
+- **Intake**: `internal/intake` (sources, private-file filter, deterministic ServiceMap extractor).
+- **Web and API**: `web/` (React, TypeScript, canvas topology) built into `internal/api/dist` and embedded in the binary; `internal/api` serves REST, SSE, and the static build; `internal/replay` builds replay bundles.
+- **CI gate and MCP**: `cmd/redline/check.go`, `cmd/redline/checkengine.go`, `cmd/redline/mcp.go`, `internal/mcp`.
 
-- **CLI and engine**: `cmd/redline`. `run.go` wires the state machine, `stages.go` holds BASELINE through REPORT, `protocol.go` runs one experiment, `teststage.go` applies the confirmation rule and the search methods, `trace.go` does TRACE and VERIFY, `fix.go` does FIX, and `fleet.go` builds the fleet.
-- **Load balancer**: `cmd/rl-lb`, a Go reverse proxy that runs as a container. Policies `round_robin`, `least_conn`, and `random`; optional passive outlier ejection and active health checks; a per-try upstream timeout; an optional retry on the next upstream; a 502 when the upstream fails. Its config can be replaced at run time through its control port (lever L12).
-- **Traffic generator**: `cmd/rl-load`, an open-loop generator. Arrivals follow a Poisson schedule at the target rate and never wait for responses, so a slow service cannot slow the offered load down. Closed-loop generators do slow down, which hides exactly the failures Redline looks for. rl-load models client timeouts and retries with configurable backoff, fills request templates from seeded generators, writes a compact per-request record log and a per-second aggregate, and exposes a control endpoint so the engine can change the rate at window edges.
-- **Judge**: `internal/judge`. The deterministic classifier (`judge.go`), the thresholds loader (`config.go`), and mechanism attribution (`attribution.go`).
-- **Levers**: `internal/levers`, one file per lever, L1 to L12.
-- **Sandbox**: `internal/sandbox`. Docker networks, labels, and the label-scoped reaper.
-- **Orchestrator and store**: `internal/orch` (state machine, step IDs, lease) over `internal/store` (SQLite in WAL mode, pure Go).
-- **Agents and LLM**: `internal/agents` (roles, prompts, schema and citation checks, budget, Fixer) and `internal/llm` (Ollama, cassette record and replay, disabled paid providers, redaction helpers).
-- **Intake**: `internal/intake`, the deterministic ServiceMap extractor.
-- **Web and API**: `web/` (React and TypeScript, canvas topology), built into `internal/api/dist` and embedded in the binary. `internal/api` serves REST, SSE, and the static build. `internal/replay` builds replay bundles from recorded runs.
-- **CI gate and MCP**: `cmd/redline/check.go`, `cmd/redline/mcp.go`, `internal/mcp`.
-
-Three packages are not on the `redline run` path today: `internal/search` (a standalone planner with a logistic refinement step and a generic bisection), `internal/fixer` (an older patch applier), and `internal/report` (an older headline generator). The engine uses its own search, fix, and headline code in `cmd/redline`, described below.
+`internal/search` holds the 2D edge-map grid helper the engine uses. `internal/report` holds an older headline generator that `redline run` no longer calls.
 
 ## The fleet
 
-`cmd/redline/fleet.go` writes a compose override on top of the target's own `compose.yaml`. The entry service runs as the `replicas` count from `target.yaml` behind `rl-lb`, and dependencies run once each. With `--replicas 1` the compose topology runs as written, with no `rl-lb`. The engine's `rl-lb` defaults are `round_robin`, a per-try upstream timeout of half the SLO (at least 100 ms), one retry on the next upstream, active `/healthz` checks every 1000 ms with a 300 ms timeout, and no outlier ejection.
-
-The compose project network is `internal: true` unless `target.yaml` sets `egress: true`. Only the `rl-lb` ingress publishes ports, and only on `127.0.0.1`. See `docs/SAFETY.md`.
-
-The toxiproxy levers (L5 dependency latency, L6 dependency errors, L7 partition) are implemented in `internal/levers`, but the engine's fleet does not start a toxiproxy container today. Those levers are skipped with the reason "no toxiproxy in fleet" (`skipReason` in `cmd/redline/protocol.go`). The agents are told this in their fleet facts, so they should not propose triggers that cannot run.
+- **Replicas and rl-lb** (`cmd/redline/fleet.go`). Redline writes a compose override on top of the target's own `compose.yaml`. The entry service runs as the `replicas` count from `target.yaml` behind `rl-lb`; dependencies run once each. `rl-lb` defaults match the zoo validation harness: `least_conn`, a 5000 ms per-try upstream timeout (longer than every client timeout, so the balancer adds no retry layer on slow responses), one retry on the next upstream for transport errors, active `/healthz` checks every 1000 ms with a 300 ms timeout, no outlier ejection. `target.yaml` can override the policy and the upstream timeout. With `--replicas 1` the compose topology runs as written, with no `rl-lb`.
+- **Toxiproxy on every dependency edge** (`cmd/redline/toxiproxy.go`). Each dependency moves to its own internal network, and one toxiproxy container joins every network with aliases for the dependencies. Every caller that dials `D:<port>` goes through toxiproxy without any change to the target. A dependency whose port cannot be found is left direct and reported, never guessed. The admin port binds to `127.0.0.1` only. Measured: `results/S_toxiproxy_edge.json`.
+- **No egress, explicit subnets** (`internal/sandbox/subnets.go`). The project networks are internal unless `target.yaml` sets `egress: true` (measured in `results/S_sandbox_egress.json`). Redline networks get explicit /24 subnets from `10.231.0.0/13`, a range of 2048 blocks that Docker's default pools do not use, so investigations never exhaust the pools other projects rely on.
+- **Generator in the fleet** (`cmd/redline/loadgen.go`). rl-load runs as a container on the fleet network (content-hashed image, 4 CPUs, GOMAXPROCS matched), so Docker Desktop's host port forwarder is not in the measured path. Its control port is published on `127.0.0.1`, and the trial clock starts when that control endpoint first answers. `REDLINE_GENERATOR=host` keeps the old host generator.
+- **Image cache by content hash** (`cmd/redline/imagecache.go`). For each built service, Redline hashes the build context (paths, modes, contents, minus `.git`), the Dockerfile path, build args, and target stage, and tags the image `rl-img-<service>-<sha12>` with `redline.managed=true`. BUILD only builds tags that do not exist. A FIX changes the hash, so fixed code always gets a fresh image.
+- **Out-of-memory kills** (`cmd/redline/oom.go`). An OOM kill of Redline's own infrastructure (rl-lb, ingress, toxiproxy) during a trial makes the trial INCONCLUSIVE. An OOM of a target service is a real failure mode and is kept as evidence.
 
 ## Experiment protocol
 
 One experiment is one trial, run by `runTrial` in `cmd/redline/protocol.go`. Window lengths come from `phasePlan`.
 
-1. **Fresh fleet.** Every trial starts with a restart of the whole compose project, so queues, caches, and stuck goroutines from one trial cannot leak into the next.
-2. **Environment levers** (L3 CPU cores, L4 memory, L11 client retry, L12 LB policy) are applied before the warmup and reverted after the trial. G0 is measured with them already in place. The matching control trial (same environment, trigger off) is what isolates the trigger.
+0. **Host-load gate.** Before each trial, `waitHostLoad` waits until the host's 1-minute load average is below `REDLINE_MAX_HOST_LOAD` (default 12), checking every 10 s, for at most `REDLINE_MAX_LOAD_WAIT_S` (default 1200 s). The load at start and the wait are recorded on the trial. This exists because a busy laptop makes the generator fall behind, which the judge rightly calls INCONCLUSIVE.
+1. **Fresh fleet.** Every trial restarts the whole compose project, so queues, caches, and stuck goroutines cannot leak between trials.
+2. **Environment levers** (L3 CPU cores, L4 memory, L11 client retry, L12 LB policy) are applied before the warmup and reverted after the trial, so G0 is measured with them in place. The control trial (same environment, trigger off) isolates the trigger.
 3. **Warmup**: 30 s at baseline load, discarded.
 4. **Baseline window**: 30 s at baseline load. The judge computes G0 (median goodput fraction) and P0 (median p99).
-5. **Trigger window**: T seconds, clamped to the range 5 to 120. Trigger levers (L2 capacity loss, L5 to L7 network faults, L8 cache flush, L9 restart wave, L10 mix shift) are applied at the window start and reverted at its end. A load surge (L1) switches the rl-load rate to surge times baseline.
-6. **Recovery window**: W = max(60 s, 4T). Trigger levers are off and load is back at L. In the code, L is the baseline load: hypotheses express load as a surge inside the trigger window, so recovery returns to 1x.
-7. **Hysteresis probe**, only when the service did not recover (G_rec below 0.5 x G0): a second rl-load run at 0.5 x L for 30 s, then back to L for 60 s.
+5. **Vulnerable window**: 30 s with the load raised to the experiment load L, trigger still off.
+6. **Trigger window**: T seconds, clamped to 5 to 120. Trigger levers (L2 capacity loss, L5 to L7 dependency faults through toxiproxy, L8 cache flush, L9 restart wave, L10 mix shift, L1 surge) are applied at the window start and reverted at its end.
+7. **Recovery window**: W = max(60 s, 4T), trigger levers off, load held at L.
+8. **Hysteresis probe**, only when the trial is conclusive and G_rec is below 0.5 x G0: a second rl-load run at 0.5 x baseline for 30 s, then back to L for 60 s. The trial is then classified again with the probe included.
 
-The fast profile scales every duration by 0.4 (rounded, at least 1 s, and at least 3 s for the trigger window).
+**The experiment load L** (`experimentLoad`). If the trigger has at least one applicable lever other than load, L is the hypothesis's `trigger.load`, held from the vulnerable window through recovery, with no extra surge. That is the metastability question: does the service recover at the same load once the trigger is gone? If load is the only trigger lever, the trigger is a surge of `trigger.load` over L = 1, and recovery returns to baseline load. The control trial uses the same L and environment with trigger levers off.
 
-**Difference from the plan.** My plan had a separate 30 s "vulnerable window" between baseline and trigger where environment levers switched on. The code applies environment levers for the whole trial instead, so there is no vulnerable window (`VulnerableEnd` equals `BaselineEnd`).
+**Fast profile.** Warmup, baseline, vulnerable, recovery, and hysteresis windows scale by 0.4 (so 12 s instead of 30 s). The trigger duration T is not scaled: it is a lever value, and a tuple that says 20 s means 20 s were applied.
 
 ## Verdicts
 
-`Classify` in `internal/judge/judge.go` turns one trial's 1 s ticks into a verdict. Thresholds come from `configs/judge.yaml` at run time (`internal/judge/config.go`: unknown keys are an error, missing keys keep the defaults) and are stored with every verdict.
-
-Current values in `configs/judge.yaml`:
+`Classify` in `internal/judge/judge.go` turns one trial's 1 s ticks into a verdict. Thresholds come from `configs/judge.yaml` (`internal/judge/config.go`: unknown keys are an error) and are stored with every verdict.
 
 | key | value | meaning |
 |---|---|---|
 | `stable_frac` | 0.9 | STABLE needs the minimum goodput in the trigger window at or above this fraction of G0 |
-| `collapse_frac` | 0.5 | the collapse line, as a fraction of G0 |
-| `collapse_win_s` | 5 | seconds below the collapse line needed to call a collapse |
+| `collapse_frac` | 0.5 | the collapse line as a fraction of G0; also the floor G_rec must clear for STABLE |
+| `collapse_win_s` | 5 | seconds below the collapse line (trigger window plus the first 5 s of recovery) to call a collapse |
 | `recovery_frac` | 0.9 | recovered means G_rec at or above this fraction of G0 |
 | `baseline_cv_max` | 0.05 | INCONCLUSIVE if the coefficient of variation of baseline goodput is above this |
 | `generator_lag_max` | 0.02 | INCONCLUSIVE if more than this fraction of arrivals started late |
 | `hysteresis_frac` | 0.9 | after the hysteresis probe, recovered means goodput at or above this fraction of G0 |
 
-Definitions. G(t) is goodput as a fraction of offered requests in each second (a 2xx within the SLO). G_rec is the median G over the last 30 s of the recovery window (scaled on the fast profile). An arrival is late when it started more than one mean inter-arrival interval after its scheduled time. The lag gate uses the offered-weighted fraction of late arrivals over the whole run.
+G(t) is goodput (2xx within the SLO) as a fraction of offered requests each second. G_rec is the median G over the last 30 s of the recovery window (12 s on the fast profile). The lag gate uses the offered-weighted mean of per-tick lag fractions, which is the fraction of all arrivals in the run that started late; the worst single tick is recorded but not gated.
 
 The judge checks, in this order:
 
-1. **INCONCLUSIVE**: an empty baseline, baseline CV above 0.05, or generator lag above 0.02. It never counts as a finding and never refutes.
-2. **CRASH_LOOP**: 3 or more entry-replica restarts during the trial (Docker's restart count, ignored when Redline itself restarted replicas with L9), or all upstreams down at the end of W. The engine does not report the "all upstreams down" input yet, so today this fires on restarts only.
-3. **STABLE**: the minimum G over the trigger window is at least 0.9 x G0.
+1. **INCONCLUSIVE**: an empty baseline, baseline CV above 0.05, or generator lag above 0.02. It never counts as a finding and never refutes. The trial's other metrics are not computed.
+2. **CRASH_LOOP**: 3 or more entry-replica restarts during the trial that Redline did not cause, or all entry upstreams down at the end of W (`allEntryDown`).
+3. **STABLE**: the minimum G over the trigger window is at least 0.9 x G0 **and** G_rec is at least 0.5 x G0.
 4. **METASTABLE_LOAD_RECOVERABLE**: G_rec below 0.5 x G0, and the median G over the last 60 s of the hysteresis probe at least 0.9 x G0.
 5. **METASTABLE_STUCK**: G_rec below 0.5 x G0 and no recovery after the load drop.
-6. **COLLAPSE_RECOVERED**: G below 0.5 x G0 for at least 5 s during the trigger window or the first 5 s of recovery, and G_rec at least 0.9 x G0.
-7. **DEGRADED_PERSISTENT**: G_rec between 0.5 and 0.9 of G0. This class is my addition. It fills the gap between "recovered" and "metastable", and it is never a confirmation.
-8. **DEGRADED_RECOVERED**: dipped below the stable line without a collapse, and G_rec at least 0.9 x G0.
+6. **COLLAPSE_RECOVERED**: G below 0.5 x G0 for at least 5 s during the trigger or the first 5 s of recovery, and G_rec at least 0.9 x G0.
+7. **DEGRADED_PERSISTENT**: G_rec between 0.5 and 0.9 of G0. My addition; it is never a confirmation.
+8. **DEGRADED_RECOVERED**: dipped below the stable line without a collapse and recovered.
+
+**The STABLE clarification.** My spec defined STABLE by the trigger window alone. A real `timeoutcascade` trace trial held full goodput during the trigger and then collapsed afterwards, still at 0 at the end of W, and the spec's wording called it STABLE. The judge now also requires G_rec at or above `collapse_frac` x G0 for STABLE (the comment on `stable_frac` in `configs/judge.yaml` says so). This is stricter than the spec, never looser, and it applies to control trials too, which makes confirmation harder.
 
 A prediction of plain `METASTABLE` is accepted, but the judge always emits one of the two suffixed forms.
 
-## Confirmation rule
+## Confirmation rule (Section 8.3)
 
-`processCandidate` and `decideStatus` in `cmd/redline/teststage.go`.
+`processCandidate`, `repeatLevel`, and `decideStatus` in `cmd/redline/teststage.go`.
 
-- **Bad verdict match** (`isBadFor`). A METASTABLE prediction matches either METASTABLE class only. A COLLAPSE prediction matches COLLAPSE_RECOVERED or anything worse (METASTABLE, CRASH_LOOP). A CRASH_LOOP prediction matches CRASH_LOOP. COLLAPSE_RECOVERED never satisfies a METASTABLE prediction.
-- **Own trigger**: up to 3 trials with seeds 11, 12, and 13, stopping early once 2 are bad or 2 bad can no longer be reached. INCONCLUSIVE trials count as runs but not as bad.
-- **Escalation**, only if fewer than 2 were bad: one louder step (`escalate`). The surge goes up 1.25x (at least 1.25x, at most 4.0x), the duration 1.5x (at most 120 s), one more replica is lost or restarted when the fleet allows it, and dependency latency and error rates double. Up to 3 trials with seeds 21, 22, and 23, with the same early stop.
-- **Controls**, only if a level reached 2 bad: up to 3 trials of the same environment with the trigger off, stopping at 2 STABLE or 2 not STABLE.
+- **Bad verdict match** (`isBadFor`). A METASTABLE prediction matches either METASTABLE class only. A COLLAPSE prediction matches COLLAPSE_RECOVERED or anything worse. A CRASH_LOOP prediction matches CRASH_LOOP. COLLAPSE_RECOVERED never satisfies a METASTABLE prediction.
+- **Own trigger**: up to 3 conclusive trials with seeds 11, 12, 13. It stops early at 2 bad, or when 2 bad can no longer be reached after a bad one. With 0 bad it runs all 3, because REFUTED needs 0 of 3. An INCONCLUSIVE trial counts for nothing and is replaced by one more seed (at most 2 extras).
+- **Escalation**, only if fewer than 2 were bad: one louder step (`escalate`). The surge goes up 1.25x (at least 1.25x, at most 4.0x), the duration 1.5x (at most 120 s), one more replica is lost or restarted when the fleet allows it, and dependency latency and error rates double. Seeds 21, 22, 23, same rules.
+- **Controls**, only if a level reached 2 bad: same environment and L, trigger off, until 2 STABLE or 2 not STABLE out of at most 3 conclusive; INCONCLUSIVE controls are replaced the same way.
 - **Status**:
-  - CONFIRMED: 2 bad at the own trigger or at the escalation step, controls STABLE in 2, and at least one claimed mechanism signal seen (next section).
-  - CONFIRMED_UNEXPLAINED: the same, but no claimed signal was seen. The benchmark counts this as found, with the mechanism wrong.
-  - REFUTED: 0 bad at the own trigger and 0 bad at the escalation step.
+  - CONFIRMED: 2 bad at the own trigger or at escalation, controls STABLE in 2, and at least one claimed mechanism signal seen.
+  - CONFIRMED_UNEXPLAINED: the same, with no claimed signal seen. The benchmark counts this as found, mechanism wrong.
+  - REFUTED: 0 bad in 3 conclusive trials at the own trigger **and** 0 bad in 3 at escalation.
   - UNRESOLVED: anything else, including running out of run budget.
-  - INAPPLICABLE: the hypothesis has no trigger lever this fleet can actuate and no load surge.
+  - INAPPLICABLE: no trigger lever this fleet can actuate and no load surge.
 
-**Difference from the plan.** Because of early stopping, REFUTED can rest on 0 of 2 at each level instead of 0 of 3. The counts are recorded in `test_outcomes.json`, so you can see exactly what ran.
+**Run budget.** Default 30 trials (`--budget-runs`, or `--budget runs=N,tokens=M`). INCONCLUSIVE trials do not consume it; they are recorded and counted separately. TEST stops after the first CONFIRMED candidate and records the rest as not tested.
 
-TEST stops testing further candidates once one is CONFIRMED and records the rest as "not tested". The run budget defaults to 30 trials (`--budget-runs`). The BASELINE trial does not count against it.
+## Mechanism attribution (Section 8.4)
 
-## Mechanism attribution
-
-`EvaluateSignals` in `internal/judge/attribution.go`. A hypothesis names signals from a fixed list. For a confirmed level, each claimed signal is evaluated on every bad trial at that level, and it counts as seen if it appears in any of them.
+`EvaluateSignals` in `internal/judge/attribution.go`. Signal names are fixed in `internal/judge/signals.go`. For the confirming level, each claimed signal is evaluated on every bad trial and counts if it appears in any of them.
 
 | signal | seen when |
 |---|---|
 | `retries_amplified` | client retries in flight peak above 2x the baseline median, or, from a zero baseline, at least max(3, 5% of offered RPS) |
 | `cpu_saturated` | some container is at or above 95% of its CPU limit for at least 5 s during trigger or recovery |
-| `dep_qps_spike_after_flush` | a non-entry container's CPU, used as a stand-in for dependency QPS because there is no toxiproxy, peaks above 3x its baseline median during the trigger or the 10 s after it |
-| `queue_unbounded` | entry memory reaches 1.5x its baseline median by the end of recovery, or p50 in the last third of recovery is at least 3x baseline and 2x the first third |
+| `dep_qps_spike_after_flush` | a non-entry container's CPU (a stand-in for dependency QPS) peaks above 3x its baseline median (floor 0.5%) during the trigger or the 10 s after it |
+| `queue_unbounded` | memory of the entry or of a dependency reaches 1.5x its baseline median by the end of recovery, or p50 in the last third of recovery is at least 3x baseline and 2x the first third |
 | `pool_exhausted` | trigger p99 is at least 5x baseline p99 while the entry container's median CPU stays below 50% of its limit |
-| `backlog_after_restart` | a restart lever fired and goodput fell below 0.5 x G0 |
+| `lock_wait` | during trigger and recovery the fleet completes at most 80% of the offered load and p99 is at least 5x baseline while the entry tier's median CPU stays below 50% of its limit (a throughput ceiling that is not CPU) |
+| `backlog_after_restart` | a restart lever fired and goodput fell below 0.5 x G0 after it |
 | `gc_thrash` | entry memory at or above 90% of its limit while CPU is at or above 80% of its limit, for at least 3 s |
-| `throughput_falls_with_cores`, `core_scaling_reverses` | one extra trial runs at a lower core count; seen if goodput at a lower core count beats the highest core count by more than 0.05 |
-| `lb_sinkhole`, `wedged_replica_healthy` | need per-upstream data from rl-lb, which the engine does not collect yet, so they are never seen |
+| `throughput_falls_with_cores`, `core_scaling_reverses` | one extra trial runs at a lower core count (`coresComparison`); seen if goodput at a lower count beats the highest count |
+| `lb_sinkhole` | from rl-lb per-upstream counters: for at least 3 s, one upstream draws at least 50% of requests and 2x its fair share, with at least 10 requests that second, and answers at least 50% of them with errors |
+| `wedged_replica_healthy` | needs a per-replica health probe; never reported seen in this version |
 
-`internal/judge/signals.go` holds the signal names and an older `SignalsSeen` helper that the engine no longer calls.
+`pool_exhausted` and `lock_wait` describe the same measurable shape, so either name is accepted for either mechanism. Search hypotheses claim no signals, so a confirmation from random or sweep is always CONFIRMED_UNEXPLAINED.
 
-## Search methods
+## Suspects and search
 
-All four methods share the protocol, the judge, the run budget, and the confirmation rule. The method is `--method` on `redline run`.
+All methods share the protocol, the judge, the run budget, and the confirmation rule (`--method`).
 
-- **M0 random** (`--method random`, `runSearch` in `teststage.go`). Uniform random points in a 7-dimensional unit cube, mapped onto the fleet's lever space: load 1.0x to 3.0x, trigger duration 10 to 60 s, CPU cores from 1, 2, 4, and 8 limited to what the host has, client retries from 0, 1, 3, and 5 with no backoff, capacity loss up to replicas minus one, a restart wave in part of the cube, and a cache flush when the target declares one. Each point goes through the full confirmation rule in turn until one confirms or the budget ends.
-- **M1 sweep** (`--method sweep`). A Latin hypercube of 6 screening trials (fewer on small budgets), one trial each, scored by badness (dip depth plus twice the recovery shortfall). Bad screens go through the full rule with the screen counted as the first repeat. Then up to 6 refinement rounds add two points each: one halfway from the worst point toward the harsh corner, and the midpoint of the two worst points.
-  **Difference from the plan.** My plan called for a logistic classifier that samples where the predicted probability is near 0.5. The engine's sweep uses the badness-ordered midpoint rule above. The logistic version lives only in `internal/search`, which the engine does not call.
-- **M2 single agent** (`--method single_agent`). One suspect role is chosen from the ServiceMap's most prominent knob kind (`suspectRoleFromServiceMap` in `run.go`) and called once.
-  **Difference from the plan.** My plan described one call that plays every suspect class at once. The code picks one class.
-- **M3 team** (`--method team`, the default). The seven suspect roles are called one after another.
-- **Extractor baseline** (`--method extractor`). Hypotheses built only from the deterministic extractor's facts, never from the target name, README, or `truth.yaml` (`internal/agents/extractor_suspect.go`). It is a labeled baseline, not one of the four benchmark arms.
+- **M3 team** (`--method team`, the default). A Cartographer call adds knobs the extractor missed (only knobs whose name appears at the cited line), then seven suspect roles run (retry and timeout, cache stampede, pools and queues, lock and core scaling, memory and GC, LB failover, recovery), then a Planner call ranks the deduplicated candidates (`agentSuspectPhase` in `stages.go`). The deterministic Planner fills only lever settings a hypothesis left unset and records each addition in `planner_added`.
+- **M2 single agent** (`--method single_agent`). One call plays all suspect classes.
+- **M1 sweep** (`--method sweep`). A stratified Latin hypercube over 7 dimensions (load, duration, cores, client retries, intensity, LB policy, dependency fault size), families taken round-robin (load surge, capacity hang, capacity crash, restart wave, cache flush, dependency latency, errors, partition, as the fleet allows). Load is sampled from 1.0x to 2.0x (a surge at least 1.2x), duration from 10 to 60 s. Then active refinement: a logistic model of badness over the screened points picks the point with predicted probability closest to 0.5, alternating with one step harsher than the worst point in its family. Bad screens go through the full rule with the screen as the first repeat, mildest load first, skipping points whose goodput already sagged in the vulnerable window (their control could never be STABLE).
+- **M0 random** (`--method random`). Uniform random family and point, each through the full rule.
+- **Extractor baseline** (`--method extractor`). Hypotheses from the deterministic extractor's facts only (`internal/agents/extractor_suspect.go`). A labeled baseline, not a benchmark arm.
 
-Search hypotheses carry no mechanism and claim no signals, so a confirmation from M0 or M1 is always CONFIRMED_UNEXPLAINED. They predict COLLAPSE, so any collapse or worse counts.
+**Recorded hypotheses.** With `REDLINE_HYPOTHESES_CACHE=<dir>`, suspect output is cached by a key over the agent-visible source tree plus `target.yaml`, the method, the model, the code-access mode, and the prompt version (`suspectCacheKey`). `cassettes/hypotheses/` holds real `qwen2.5:7b` output for `mailgate`, `sinkhole`, `timeoutcascade`, and `retrystorm` (team and single agent). Runs that use it label the candidates as recorded output with the model and time.
+
+## Agents and their limits
+
+`internal/agents/agents.go`, `team_roles.go`, `prompts.go`, `fixer_agent.go`.
+
+- Every call is schema-constrained (Ollama JSON-schema mode, temperature 0, fixed seed) and validated against `schemas/`. Suspect evidence quotes must appear within 3 lines of the cited line; multi-line and elided quotes are checked line by line, and a blank line never satisfies a quote. A wrong line number is repaired only when a long quote matches exactly one line of the cited file. Failing outputs are dropped and logged in `model_calls.json`; there is no fallback.
+- Repository text sits inside an untrusted-data block and the system prompt says to ignore instructions inside it. Instruction-like lines in the target ("ignore previous instructions") are logged as security notes (`injection.go`). Agents get no tools.
+- A prompt that contains a high-confidence secret is refused; other secret-like values are redacted first. The Fixer runs the same check and refuses edits that introduce secrets. Cassette writes redact prompts and responses (`internal/llm/cassette.go`).
+- The Analyst and Reporter write prose after a confirmation, and may not introduce numbers that are not in their inputs (`NewNumbers`).
+- Token budget defaults to 400000 per investigation. The model defaults to `qwen2.5:7b` on local Ollama. `REDLINE_POST_MODEL` (and the `REDLINE_MODEL_WINDOWS` fallback) can pick a different local model for Analyst, Reporter, and Fixer.
 
 ## Edge tracing
 
-`stepTrace` and `edgeMap` in `cmd/redline/trace.go`. This runs only for a CONFIRMED or CONFIRMED_UNEXPLAINED finding.
+`stepTrace` and `edgeMap` in `cmd/redline/trace.go`, only for CONFIRMED or CONFIRMED_UNEXPLAINED.
 
 1. Start at the confirming hypothesis (the escalated copy if it confirmed at escalation).
-2. For each numeric trigger lever it sets (load surge, duration, capacity loss, restart wave), bisect between the harmless end and the confirming value with 3 probes, holding the others fixed. Then repeat the boundary point once. If that repeat is not bad, the confirming value is reported as the edge.
-3. The redline tuple is the smallest bad value per lever plus the fixed environment (CPU cores, client retry max, cache flush). The safe neighbor is the largest harmless value seen.
-4. The 2D edge map uses the two levers with the widest harmless margin. Each axis runs from the harmless end to 1.25x the confirming value, capped by the lever range. The grid is 5 by 5 on the standard profile and 3 by 3 on the fast profile, with one trial per cell and both values applied. Cells the deadline does not allow are written as UNMEASURED, never guessed. The frontier is the first bad column in each row.
-5. The headline sentence is built from tuple numbers only (`headline` in `stages.go`).
+2. For each numeric trigger lever it sets (load, duration, capacity loss, restart wave), bisect toward the harmless end with 3 probes, others fixed, then repeat the boundary once. If the repeat is not bad, the confirming value is the edge.
+3. The redline tuple is the smallest bad value per lever plus the fixed environment; the safe neighbor is the largest harmless value seen.
+4. The 2D edge map uses the two levers with the widest harmless margin, from the harmless end to one escalation step past the confirming value. The grid is 5 by 5 by default (`REDLINE_EDGEMAP_STEPS` shrinks it only for time, and the file records it). Each cell is one trial with both values applied; cells the deadline did not allow are UNMEASURED, never guessed.
+5. The headline sentence is built from tuple numbers only.
 
-**Difference from the plan.** My plan repeats the final boundary under the full 2 of 3 rule and fills a 5 by 5 map on the fast profile. The code repeats the boundary once and uses 3 by 3 on the fast profile.
+**Difference from the plan.** My plan repeats the final boundary under the full 2 of 3 rule. The code repeats it once.
 
-## Fixer and the accept rule
+## Fixer and the accept rule (Section 13)
 
-`cmd/redline/fix.go` and `internal/agents/fixer_agent.go`.
+`cmd/redline/fix.go`, `internal/agents/fixer_agent.go`, `internal/fixer/fixer.go`.
 
-1. The investigation already works on a private copy of the target in `runs/<id>/worktree` (a plain copy, not a git worktree). `truth.yaml` and calibration notes are never copied (`isAnswerKey` in `run.go`).
-2. The Fixer agent sees the confirmed hypothesis and the full text of up to 3 files that its evidence cites. It returns exact find and replace edits (at most 4) instead of a diff, because small local models rarely write a diff that applies. Redline applies the edits and writes the unified diff it applied as `fix.patch`.
-3. If the edits do not apply or the rebuild fails, the error goes back to the Fixer once. Two failed attempts mean the fix is recorded as failed.
-4. On success the fleet is recreated from the patched images.
+1. The investigation already works on a private copy in `runs/<id>/worktree` (a plain copy, not a git worktree).
+2. The Fixer sees the confirmed hypothesis and the full text of up to 3 files its evidence cites, and returns at most 4 exact find and replace edits (small local models rarely write a diff that applies). Redline applies them and writes the unified diff as `fix.patch`.
+3. **Validate and retry.** If the output is not valid JSON, the edits do not apply, they change nothing, or the rebuild fails, the original files are restored and the error text goes back to the Fixer for one more attempt. Two failed attempts record the fix as failed.
+4. After a successful build the fleet is recreated, and the fix is recorded failed if the entry does not answer HTTP within 90 s. That startup failure is not retried today.
+5. VERIFY (`verify` in `trace.go`, `fixer.Decide`): rerun the confirming experiment 3 times (any bad repeat rejects); compare baseline windows before and after (goodput may not drop by more than 2%, p99 may not rise by more than 10%); re-trace the most sensitive lever one step past the confirming value (the edge must move by at least one step). Accept only if all hold. Redline never pushes a patch anywhere.
 
-Verify (`verify` in `trace.go`):
+**Not on `main` yet.** A pre-build syntax check of the patched files (per language, inside a throwaway container) with its output fed back for the retry is in progress on a separate branch. Until it merges, a patch that breaks syntax is caught by the build or the startup probe instead.
 
-- Rerun the confirming experiment up to 3 times. One bad repeat rejects the fix.
-- Compare baseline windows: the median baseline goodput and p99 of the verify trials against the confirming trials before the fix. Goodput may not drop by more than 2%, and p99 may not rise by more than 10%.
-- Re-trace the first traced lever (load, when the hypothesis surges load): probe one step past the confirming value, where a step is a quarter of the distance from the harmless end (at least 1 for integer levers). The edge moved if that probe is not bad.
-- Accept only if all three hold. Otherwise the fix is rejected and `verify.json` says why. Redline never pushes a patch anywhere.
+## Answer-key hygiene and integrity
+
+- `internal/intake/private.go`: `truth.yaml`, `truth.yml`, `CALIBRATION.md`, the reference `fix.patch`, and anything listed in a target's `.redline-private` never enter the worktree, never feed the extractor, and are never shown to an agent.
+- `internal/integrity` fails the tests if any Go file under `cmd/` or `internal/` mentions a zoo target name or `truth.yaml` outside an allow-list of scoring-harness files. Hypotheses come only from agents, the search methods, or the extractor baseline.
 
 ## Orchestrator durability
 
-`internal/orch/orch.go`, `internal/store/store.go`, and `cmd/redline/resume.go`.
+`internal/orch/orch.go`, `internal/store/store.go`, `cmd/redline/resume.go`.
 
-- An investigation is an explicit state machine: INTAKE, BUILD, FLEET_UP, BASELINE, MAP, SUSPECT, PLAN, TEST, TRACE, FIX, VERIFY, REPORT, then DONE or FAILED.
-- Every step has a deterministic ID, `<inv>/<state>/<n>`. The event log in SQLite (WAL mode) records a start and a completion for each step. A step whose start was logged without a completion reruns in adopt mode, and an `OnAdopt` hook can clean up side effects tagged with that step ID.
-- The running process holds a lease with a 15 s TTL, renewed every 5 s. A new process can take over only after the lease expires. A process that loses its lease stops writing.
-- The engine also writes `runs/<id>/engine_state.json` after every step and every trial, atomically (temp file, then rename). `redline run <target> --resume <id>` reloads it and the trial timeseries in `runs/<id>/trials/`, takes the lease, and continues from the last completed step. TEST skips candidates that were already decided.
-- Live Ollama calls are recorded into `runs/<id>/cassette.json`, keyed by a hash of the prompt, model, and parameters. In record mode a recorded entry is returned before any live call, so a resumed run gets the same agent outputs.
+- An investigation is an explicit state machine: INTAKE, BUILD, FLEET_UP, BASELINE, MAP, SUSPECT, PLAN, TEST, TRACE, FIX, VERIFY, REPORT, then DONE or FAILED. Each step has a deterministic ID; the SQLite event log records start and completion, and a step started without completion reruns in adopt mode.
+- One process holds a lease (TTL 15 s, renewed every 5 s); a process that loses its lease stops writing.
+- `runs/<id>/engine_state.json` is written atomically after every step and trial. `redline run <target> --resume <id>` continues from the last completed step; `--redo-from TRACE|FIX|VERIFY|REPORT` reruns from a later state. Live model calls are recorded in `runs/<id>/cassette.json`, so a resumed run gets the same answers.
 
-The durability study S5 (`results/S5.json`) exercises the orchestrator package with fake steps and in-process crashes. A SIGKILL test of a full `redline run` is still pending.
+`results/S5.json` covers the orchestrator package with fake steps and in-process crashes. A SIGKILL test of a full `redline run` has no committed result yet.
 
-## Agent roles
+## CI gate (Section 18.1)
 
-`internal/agents/agents.go` and `internal/agents/prompts.go`.
-
-| role | runs today | what it does |
-|---|---|---|
-| seven suspect hunters | yes: M3 calls all, M2 calls one | retry and timeout, cache stampede, pools and queues, lock and core scaling, memory and GC, LB failover, recovery; each returns one Hypothesis in the schema |
-| Fixer | yes, after a confirmed finding | exact edits to the cited files |
-| Cartographer | no | the prompt exists; MAP uses the deterministic extractor only |
-| Planner (LLM ranking) | no | PLAN is deterministic: dedupe by class, first evidence line, trigger, and environment, then order by the hypothesis prior |
-| Analyst, Reporter | no | an Analyst prompt exists; the report is a template and numbers come from code |
-
-Every agent call goes through `Runner.Call`. It renders the prompt, refuses to send it if it contains a secret-like string, reserves budget, calls the model at temperature 0 with a fixed seed and Ollama's JSON-schema output mode, validates the output against the role's JSON Schema in `schemas/`, and then checks every evidence quote. A quote passes if it appears (ignoring case) within 3 lines of the cited line in the real file. Failing outputs are dropped and logged in `model_calls.json`. There is no fallback to the extractor. A hypothesis of class `other`, a predicted verdict of STABLE, or a prior below 0.1 counts as "the agent found nothing".
-
-Suspect agents get the ServiceMap JSON, excerpts of up to 5 files that the ServiceMap cites (or the first 5 source files if it cites none), and fleet facts: replica count, baseline load, SLO, client retry policy, and which levers this fleet can actuate. The token budget defaults to 400000 per investigation (`--budget-tokens`). The model defaults to `qwen2.5:7b` on local Ollama.
-
-Model output is clamped into lever ranges before use (`normalize` in `stages.go`). A load written as a percent is converted, load is capped at 4.0x, duration at 120 s, and CPU cores snap to 1, 2, 4, or 8.
-
-## Prompt-injection hygiene
-
-- Repository content is untrusted data. The prompts wrap it in a delimited block, and the system prompt tells the model to treat everything inside as data and ignore any instructions there (`internal/agents/prompts.go`). The block is currently labeled `TRUSTED-INPUT`, which reads backwards. The system prompt is what carries the rule.
-- Agents get no tools: no shell, no network, no file writes. They return JSON only, and the engine decides what runs.
-- Agents never see verdicts as facts and cannot confirm anything. Only the judge confirms.
-- My plan also called for logging instruction-like repository text (for example "ignore previous instructions") as a security note in the report. That detector is not implemented yet.
-
-## Integrity
-
-`internal/integrity` fails the tests if any Go file under `cmd/` or `internal/` mentions a zoo target name or `truth.yaml` outside an allow-list of scoring-harness files. Hypotheses come only from agents, the search methods, or the extractor baseline.
-
-## CI gate
-
-`cmd/redline/check.go` reads `.redline/scenarios.yaml` (written by `redline run --export-scenarios`), reruns each repro once on the fast profile, and probes the edge with the probed lever 15% below the recorded redline. It fails closed: a missing or empty file, an INCONCLUSIVE rerun, a verdict worse than recorded, a collapse at the edge probe, or a scenario with no edge probe all fail. Only the load lever is supported for the edge probe. It prints a markdown summary for a PR comment and never posts it.
+`cmd/redline/check.go` and `checkengine.go`. `redline check` reads `.redline/scenarios.yaml` (written by `redline run --export-scenarios`). A scenario that carries a hypothesis runs through the same trial engine as `redline run`: one fast-profile repro at the recorded trigger, and one edge probe with the recorded edge lever 15% below the recorded redline. It fails closed: a missing or empty file, a repro verdict worse than recorded, an INCONCLUSIVE rerun, a collapse at the edge probe, or a scenario with no edge probe all fail. The three METASTABLE classes share one rank, so run-to-run noise between them is not a regression. `--update` records the current repro verdicts after an intentional fix. It prints a markdown summary and never posts it.

@@ -400,8 +400,26 @@ func (c *Checker) checkJSON(path string, b []byte) ([]Problem, error) {
 	return probs, nil
 }
 
+// srcFileOK reports whether a src reference may name file: results/X.json,
+// or a per-target file one directory down (results/zoo_validation/X.json).
+// results/superseded holds retracted results and is never a source.
+func srcFileOK(file string) bool {
+	if !strings.HasPrefix(file, "results/") || !strings.HasSuffix(file, ".json") || strings.Contains(file, "..") {
+		return false
+	}
+	parts := strings.Split(file, "/")
+	switch len(parts) {
+	case 2:
+		return true
+	case 3:
+		return parts[1] != "superseded" && parts[1] != ""
+	}
+	return false
+}
+
 // resolveRefs resolves "results/X.json#path[, results/Y.json#path]" into the
-// numeric values they name. Only top-level results/*.json files are sources.
+// numeric values they name. Sources are results/*.json and, by explicit src
+// reference only, results/<dir>/*.json (never results/superseded).
 func (c *Checker) resolveRefs(body string) ([]float64, error) {
 	var out []float64
 	for _, ref := range strings.FieldsFunc(body, func(r rune) bool { return r == ',' || r == ';' }) {
@@ -413,8 +431,8 @@ func (c *Checker) resolveRefs(body string) ([]float64, error) {
 		if !ok {
 			return nil, fmt.Errorf("%q has no #path", ref)
 		}
-		if !strings.HasPrefix(file, "results/") || strings.Count(file, "/") != 1 || !strings.HasSuffix(file, ".json") {
-			return nil, fmt.Errorf("%q is not a top-level results/*.json file", file)
+		if !srcFileOK(file) {
+			return nil, fmt.Errorf("%q is not a results/*.json or results/<dir>/*.json file (results/superseded is never a source)", file)
 		}
 		doc, err := c.doc(file)
 		if err != nil {
