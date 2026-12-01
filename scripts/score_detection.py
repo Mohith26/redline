@@ -79,6 +79,12 @@ def main():
         inv = meta.get("investigation_id") or ""
         d = os.path.join(root, inv)
         cell = {k: meta.get(k) for k in ("tag", "target", "method", "llm", "command", "engine_commit")}
+        # The launcher passes environment through --env=KEY=VAL pseudo-args;
+        # show the command as the equivalent shell line.
+        cmd = cell.get("command") or ""
+        envs = [w[len("--env="):] for w in cmd.split() if w.startswith("--env=")]
+        if envs:
+            cell["command"] = " ".join(envs + [w for w in cmd.split() if not w.startswith("--env=")])
         cell["exit_code"] = meta.get("rc")
         cell["wall_s"] = meta.get("wall_s")
         cell["investigation_id"] = inv
@@ -137,6 +143,10 @@ def main():
             "llm_tokens": llm.get("total_tokens", s.get("llm_tokens")),
             "llm_usd": llm.get("usd", 0.0),
             "model": s.get("model") if meta.get("llm") not in ("none", None) else None,
+            "post_model": s.get("post_model") if meta.get("llm") not in ("none", None) else None,
+            "suspect_prompt_version": s.get("suspect_prompt_version"),
+            "code_access": s.get("code_access"),
+            "agent_output": "recorded" if any((c or {}).get("recorded_at") for c in s.get("model_calls") or []) else ("live" if meta.get("llm") == "ollama" else meta.get("llm")),
             "outcomes": [{k: o.get(k) for k in ("hypothesis_id", "class", "source", "status", "reason")} for o in s.get("outcomes", [])],
             "fix": (s.get("fix") or {}).get("status"),
             "verify_accepted": (s.get("verify") or {}).get("accepted"),

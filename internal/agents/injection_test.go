@@ -39,7 +39,7 @@ func TestFixerRedactsAndRejectsSecrets(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "secret") {
 		t.Fatalf("secret edit not rejected: %v", err)
 	}
-	_, _, err = ProposeFix(context.Background(), secretFixProvider{}, "m", h, map[string]string{"main.go": "const password = \"password=hunter2hunter2\"\n"}, "")
+	_, _, err = ProposeFix(context.Background(), secretFixProvider{}, "m", h, map[string]string{"main.go": "const k = \"AKIAABCDEFGHIJKLMNOP\"\n"}, "")
 	if err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("secret source sent to model: %v", err)
 	}

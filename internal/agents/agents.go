@@ -109,6 +109,8 @@ type Runner struct {
 	RepairCitations bool
 	LastRepaired    int
 	LastExact       bool
+	// LastRedactions counts secret-looking values redacted from the last prompt.
+	LastRedactions int
 }
 
 // Call executes one agent role end to end: build prompt, call model, validate
@@ -123,9 +125,12 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	if err != nil {
 		return nil, err
 	}
-	if llm.HasSecret(prompt) {
-		return nil, errors.New("agents: refusing to send prompt with secret-like content")
+	// Constraint 5: refuse only a high-confidence credential; redact the
+	// values of secret-looking assignments and keep the identifiers.
+	if llm.HasHighConfidenceSecret(prompt) {
+		return nil, errors.New("agents: refusing to send prompt containing a credential-shaped string")
 	}
+	prompt, r.LastRedactions = llm.RedactValues(prompt)
 	if r.Budget != nil {
 		if err := r.Budget.Reserve(2000, 0); err != nil {
 			return nil, err

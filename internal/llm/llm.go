@@ -2,10 +2,10 @@
 //
 // Three providers (Section 5, 11.3):
 //
-//   ollama    - local, default; models already pulled (qwen2.5:7b, llama3.1:8b).
-//   anthropic - disabled at runtime until Mohith sets a key AND a dollar cap.
-//   openai    - disabled at runtime until Mohith sets a key AND a dollar cap.
-//   cassette  - replay-only provider for deterministic tests and CI.
+//	ollama    - local, default; models already pulled (qwen2.5:7b, llama3.1:8b).
+//	anthropic - disabled at runtime until Mohith sets a key AND a dollar cap.
+//	openai    - disabled at runtime until Mohith sets a key AND a dollar cap.
+//	cassette  - replay-only provider for deterministic tests and CI.
 //
 // All provider calls flow through Record/Replay cassettes keyed by
 // (prompt hash, model, params). Tests use the cassette provider; CI uses it
