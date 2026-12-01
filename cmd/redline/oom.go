@@ -31,7 +31,7 @@ func infraService(svc string) bool {
 // with this investigation (docker events, bounded by until).
 func (rc *runCtx) oomEvents(ctx context.Context, since, until time.Time) ([]oomEvent, error) {
 	out, err := runCmdOut(ctx, "docker", []string{"events",
-		"--since", fmt.Sprint(since.Unix()), "--until", fmt.Sprint(until.Unix()+1),
+		"--since", fmt.Sprint(since.Unix()), "--until", fmt.Sprint(until.Unix() + 1),
 		"--filter", "type=container", "--filter", "event=oom",
 		"--filter", "label=redline.investigation=" + rc.invID,
 		"--format", "{{json .}}"}, 30*time.Second)

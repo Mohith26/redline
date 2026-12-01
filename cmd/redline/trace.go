@@ -24,7 +24,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/Mohith26/redline/internal/fixer"
@@ -251,6 +253,9 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 	// leave room for FIX and VERIFY before the deadline are left UNMEASURED
 	// and reported as such.
 	steps := 5
+	if v, err := strconv.Atoi(os.Getenv("REDLINE_EDGEMAP_STEPS")); err == nil && v >= 2 && v <= 9 {
+		steps = v // smaller grids only when the time budget forces it; recorded below
+	}
 	span := func(tl traceLever) search.AxisSpec {
 		hi := math.Min(tl.Max, tl.Confirm*1.25)
 		if hi <= tl.Benign {
@@ -325,7 +330,8 @@ func (rc *runCtx) edgeMap(ctx context.Context, h types.Hypothesis, edges []lever
 		"cells_total":    steps * steps,
 		"profile":        rc.profile,
 		"hypothesis_id":  h.ID,
-		"note":           "5x5 grid; each cell is one trial with both lever values applied; UNMEASURED cells were not run (investigation deadline)",
+		"grid_steps":     steps,
+		"note":           fmt.Sprintf("%dx%d grid (default 5x5; smaller only via REDLINE_EDGEMAP_STEPS for time); each cell is one trial with both lever values applied; UNMEASURED cells were not run (investigation deadline)", steps, steps),
 	}
 	rc.edgeMapPath = rc.runsDir + "/edge_map.json"
 	rc.edgeMapGridRows, rc.edgeMapGridCols = steps, steps
