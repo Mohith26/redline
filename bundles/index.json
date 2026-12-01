@@ -1,0 +1,65 @@
+{
+  "note": "Written by `go run ./internal/api/exportdemo`; each sample is a recorded investigation exported from its run directory. Numbers in titles are copied from values, which come from the run's measured trial records; results/web_demo_bundles.json carries the same values.",
+  "samples": [
+    {
+      "pack": "inv_20261201025720_23895",
+      "file": "inv_20261201025720_23895/003-trigger.replay.json.gz",
+      "investigation": "inv_20261201025720_23895",
+      "run": "003-trigger",
+      "target": "timeoutcascade",
+      "status": "CONFIRMED",
+      "title": "timeoutcascade, confirmed: trial 3 metastable load recoverable at 1.48x measured load",
+      "detail": "35 trials; this one 230 s recorded, goodput low 0%, at the end 100%; fix accepted by VERIFY",
+      "full_chain": true,
+      "fix": "accepted",
+      "values": {
+        "goodput_min_pct": 0,
+        "goodput_tail_pct": 100,
+        "load_x": 1.48,
+        "rows": 230,
+        "trial_n": 3,
+        "trials": 35
+      }
+    },
+    {
+      "pack": "inv_20261201030519_31364",
+      "file": "inv_20261201030519_31364/026-trigger.replay.json.gz",
+      "investigation": "inv_20261201030519_31364",
+      "run": "026-trigger",
+      "target": "mailgate",
+      "status": "CONFIRMED_UNEXPLAINED",
+      "title": "mailgate, confirmed unexplained: trial 26 metastable stuck at 1.53x measured load",
+      "detail": "55 trials; this one 230 s recorded, goodput low 0%, at the end 0%; fix rejected by VERIFY",
+      "full_chain": true,
+      "fix": "rejected",
+      "values": {
+        "goodput_min_pct": 0,
+        "goodput_tail_pct": 0,
+        "load_x": 1.53,
+        "rows": 230,
+        "trial_n": 26,
+        "trials": 55
+      }
+    },
+    {
+      "pack": "inv_20261130223029_52897",
+      "file": "inv_20261130223029_52897/005-screen.replay.json.gz",
+      "investigation": "inv_20261130223029_52897",
+      "run": "005-screen",
+      "target": "sinkhole",
+      "status": "CONFIRMED_UNEXPLAINED",
+      "title": "sinkhole, confirmed unexplained: trial 5 collapse recovered at 1.88x measured load",
+      "detail": "8 trials; this one 165 s recorded, goodput low 12%, at the end 100%",
+      "full_chain": false,
+      "fix": "none",
+      "values": {
+        "goodput_min_pct": 12,
+        "goodput_tail_pct": 100,
+        "load_x": 1.88,
+        "rows": 165,
+        "trial_n": 5,
+        "trials": 8
+      }
+    }
+  ]
+}
