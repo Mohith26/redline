@@ -138,3 +138,21 @@ func TestElidedSpanAndPrior(t *testing.T) {
 		t.Fatalf("prior: %s", out)
 	}
 }
+
+func TestJoinedSpanQuote(t *testing.T) {
+	lines := map[int]string{72: "\tif resp.StatusCode != http.StatusOK {", 73: "\t\treturn fmt.Errorf(\"mailbox session: %s\", resp.Status)", 74: "\t}"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	ok := []byte(`{"evidence":[{"file":"m.go","line":72,"quote":"if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"}]}`)
+	if err := validateCitations(context.Background(), ok, read); err != nil {
+		t.Fatalf("joined statement rejected: %v", err)
+	}
+	bad := []byte(`{"evidence":[{"file":"m.go","line":72,"quote":"if resp.StatusCode != http.StatusOK { retry(); }"}]}`)
+	if err := validateCitations(context.Background(), bad, read); err == nil {
+		t.Fatal("altered statement accepted")
+	}
+}

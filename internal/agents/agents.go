@@ -313,6 +313,9 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 		if len(qlines) == 1 && strings.Contains(qlines[0], "...") && elidedSpanMatches(ctx, read, e.File, e.Line, qlines[0]) {
 			continue
 		}
+		if len(qlines) == 1 && joinedSpanMatches(ctx, read, e.File, e.Line, qlines[0]) {
+			continue
+		}
 		for _, q := range qlines {
 			found := false
 			for line := e.Line - 3; line <= e.Line+3+len(qlines) && !found; line++ {
@@ -474,4 +477,38 @@ func normalizePrior(raw []byte) ([]byte, int) {
 		return raw, 0
 	}
 	return b, 1
+}
+
+var wsRE = regexp.MustCompile(`\s+`)
+var punctWS = regexp.MustCompile(`\s*([{}()\[\],;:=])\s*`)
+
+// normCode collapses whitespace (and the whitespace around punctuation) so a
+// multi-line statement quoted on one line compares equal to the source.
+func normCode(s string) string {
+	s = wsRE.ReplaceAllString(strings.TrimSpace(s), " ")
+	return strings.ToLower(punctWS.ReplaceAllString(s, "$1"))
+}
+
+// joinedSpanMatches accepts a one-line quote (at least 20 characters) of a
+// multi-line statement: the quote, whitespace-normalized, must be a substring
+// of the whitespace-normalized source from 3 lines before the cited line to
+// 30 lines after it.
+func joinedSpanMatches(ctx context.Context, read func(ctx context.Context, file string, line int) (string, error), file string, line int, q string) bool {
+	nq := normCode(q)
+	if len(nq) < 20 {
+		return false
+	}
+	var b strings.Builder
+	for l := line - 3; l <= line+30; l++ {
+		if l < 1 {
+			continue
+		}
+		t, err := read(ctx, file, l)
+		if err != nil {
+			continue
+		}
+		b.WriteString(t)
+		b.WriteString(" ")
+	}
+	return strings.Contains(normCode(b.String()), nq)
 }
