@@ -20,7 +20,8 @@ import (
 //                           proxy is dependency CPU: a non-entry container's CPU
 //                           in the trigger window or the 10 s after it peaks
 //                           above 3x its baseline median (baseline >= 0.5%).
-//   queue_unbounded         entry memory grows to >= 1.5x its baseline median
+//   queue_unbounded         memory of the entry or of a dependency grows to
+//                           >= 1.5x its baseline median
 //                           by the end of recovery, or p50 latency in the last
 //                           third of recovery is >= 3x baseline and >= 2x the
 //                           first third (work keeps aging in a queue).
@@ -174,10 +175,9 @@ func evalOne(in SignalInput, sig string) (bool, string) {
 		}
 		return false, "no dependency CPU spike above 3x baseline (QPS proxy; no toxiproxy)"
 	case SignalQueueUnbounded:
+		// Any service on the path may hold the queue (the entry or a
+		// dependency it waits on).
 		for _, c := range in.Containers {
-			if !c.Entry {
-				continue
-			}
 			b := medianF(window(c.MemBytes, bi, be))
 			end := window(c.MemBytes, re-3, re)
 			if b > 0 && len(end) > 0 && medianF(end) >= 1.5*b {
