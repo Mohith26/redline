@@ -1090,13 +1090,14 @@ type experimentRecord struct {
 	Verdict         judge.Verdict  `json:"verdict"`
 	Protocol        judge.Protocol `json:"protocol"`
 	Timeseries      string         `json:"timeseries"`
+	OOMs            []oomEvent     `json:"oom_events,omitempty"`
 }
 
 func (rc *runCtx) appendExperiment(tr trialResult) {
 	rec := experimentRecord{InvestigationID: rc.invID, N: tr.N, Kind: tr.Kind, HypothesisID: tr.HypID, Seed: tr.Seed,
 		ArrivalSeed: tr.Seed, TemplateSeed: tr.Seed ^ 0xdead, TriggerOn: tr.TriggerOn, Env: tr.Env, Trigger: tr.Trigger,
 		LoadL: tr.LoadL, Surge: tr.Surge, TriggerS: tr.TriggerS, Profile: rc.profile, StartedAt: tr.StartedAt,
-		LoadT0: tr.LoadT0, WallS: tr.WallS, Events: tr.Events, Verdict: tr.Verdict, Protocol: tr.proto, Timeseries: tr.Path}
+		LoadT0: tr.LoadT0, WallS: tr.WallS, Events: tr.Events, Verdict: tr.Verdict, Protocol: tr.proto, Timeseries: tr.Path, OOMs: tr.OOMs}
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return
