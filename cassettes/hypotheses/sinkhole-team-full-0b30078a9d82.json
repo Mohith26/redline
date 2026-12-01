@@ -5,7 +5,7 @@
   "model": "qwen2.5:7b",
   "code_access": "full",
   "prompt_version": "v4",
-  "recorded_at": "2026-11-30T21:24:58-05:00",
+  "recorded_at": "2026-11-30T21:26:12-05:00",
   "servicemap": {
     "services": [
       {
@@ -147,13 +147,13 @@
     },
     {
       "role": "suspect.recovery",
-      "ok": false,
-      "error": "agents: citation check: quote \"// index is the product index this node serves from, fetched from object storage after start.\" not found near src/main.go:13",
-      "dropped": "invalid output dropped (citation check)",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "recovery_backlog",
+      "dropped": "null hypothesis (agent found nothing)",
       "schema_ok": true,
-      "citation_ok": false,
-      "citation_exact": false,
-      "raw_tail": "that would cause a restart storm, warmup without slow start, or backlog replay after recovery. The service initializes its index from object storage and serves requests without any known issues.\",\n  \"class\": \"recovery_backlog\",\n  \"env\": {\n    \"cpu_cores\": [18],\n    \"memory_mb\": 0,\n    \"client_retry.max\": 1,\n    \"client_retry.backoff\": \"none\",\n    \"client_retry.timeout_ms\": 1000,\n    \"lb_policy.least_conn\": true\n  },\n  \"trigger\": {\n    \"duration_s\": 60\n  },\n  \"predicted_verdict\": \"STABLE\",\n  \"signals\": [\"cpu_saturated\"],\n  \"falsifier\": \"No evidence of instability under load.\",\n  \"prior\": 0.05\n}"
+      "citation_ok": true,
+      "citation_exact": true
     }
   ],
   "llm_calls": [
@@ -162,8 +162,8 @@
       "role": "cartographer",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.074777Z",
-      "wall_ms": 2,
+      "started_at": "2026-12-01T02:26:12.983801Z",
+      "wall_ms": 0,
       "model_ms": 16540,
       "prompt_tokens": 970,
       "completion_tokens": 55,
@@ -176,7 +176,7 @@
       "role": "suspect.retry_timeout",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.116949Z",
+      "started_at": "2026-12-01T02:26:12.985616Z",
       "wall_ms": 0,
       "model_ms": 9000,
       "prompt_tokens": 2381,
@@ -190,7 +190,7 @@
       "role": "suspect.cache_stampede",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.151027Z",
+      "started_at": "2026-12-01T02:26:12.990999Z",
       "wall_ms": 0,
       "model_ms": 15670,
       "prompt_tokens": 2389,
@@ -204,7 +204,7 @@
       "role": "suspect.pools_queues",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.17045Z",
+      "started_at": "2026-12-01T02:26:12.993639Z",
       "wall_ms": 0,
       "model_ms": 19344,
       "prompt_tokens": 2383,
@@ -218,8 +218,8 @@
       "role": "suspect.lock_core",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.234192Z",
-      "wall_ms": 1,
+      "started_at": "2026-12-01T02:26:12.99561Z",
+      "wall_ms": 0,
       "model_ms": 11675,
       "prompt_tokens": 2398,
       "completion_tokens": 200,
@@ -232,7 +232,7 @@
       "role": "suspect.memory_gc",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.260075Z",
+      "started_at": "2026-12-01T02:26:12.997625Z",
       "wall_ms": 0,
       "model_ms": 13895,
       "prompt_tokens": 2375,
@@ -246,7 +246,7 @@
       "role": "suspect.lb_failover",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.286795Z",
+      "started_at": "2026-12-01T02:26:12.99892Z",
       "wall_ms": 0,
       "model_ms": 7857,
       "prompt_tokens": 2401,
@@ -260,7 +260,7 @@
       "role": "suspect.recovery",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T02:24:58.304339Z",
+      "started_at": "2026-12-01T02:26:13.011165Z",
       "wall_ms": 0,
       "model_ms": 6440,
       "prompt_tokens": 2382,
@@ -276,6 +276,6 @@
     "prompt_tokens": 17679,
     "total_tokens": 19328,
     "usd": 0,
-    "wall_ms": 3
+    "wall_ms": 0
   }
 }
