@@ -204,6 +204,11 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	if rc.llmMode == "none" {
 		return fixRecord{Status: "no_fixer", Source: "none", Reason: "the Fixer is an LLM role and --llm none was set"}
 	}
+	// A redo of FIX must start from the unfixed code: put back any file an
+	// earlier FIX attempt wrote (originals are kept in runs/<inv>/fix.orig).
+	if n := rc.restoreFixOriginals(); n > 0 {
+		fmt.Printf("[FIX] restored %d file(s) an earlier FIX had patched\n", n)
+	}
 	paths, orig, ferr := rc.fixInputs(h)
 	if ferr != "" {
 		st := "failed"
@@ -258,6 +263,7 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 			continue
 		}
 		_ = os.WriteFile(filepath.Join(rc.runsDir, fmt.Sprintf("fix.attempt-%d.patch", attempt)), []byte(patch), 0o644)
+		rc.saveFixOriginals(orig)
 		var changed []string
 		for f, c := range newFiles {
 			if c != orig[f] {
@@ -312,6 +318,41 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	rec.Status = "failed"
 	rec.Reason = fmt.Sprintf("Fixer did not produce a patch that applies, passes the language check, builds, and comes up in %d attempts; last error: %s", fixMaxAttempts, firstLine(lastFail))
 	return rec
+}
+
+// saveFixOriginals keeps the unpatched contents of the files FIX is about to
+// write (first write wins, so a redo never snapshots patched code).
+func (rc *runCtx) saveFixOriginals(orig map[string]string) {
+	root := filepath.Join(rc.runsDir, "fix.orig")
+	for f, c := range orig {
+		dst := filepath.Join(root, f)
+		if fileExists(dst) {
+			continue
+		}
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		_ = os.WriteFile(dst, []byte(c), 0o644)
+	}
+}
+
+// restoreFixOriginals writes every snapshotted original back into the
+// worktree and returns how many files differed.
+func (rc *runCtx) restoreFixOriginals() int {
+	root := filepath.Join(rc.runsDir, "fix.orig")
+	n := 0
+	_ = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		want, _ := os.ReadFile(p)
+		dst := filepath.Join(rc.worktree, rel)
+		if have, _ := os.ReadFile(dst); string(have) != string(want) {
+			_ = os.WriteFile(dst, want, 0o644)
+			n++
+		}
+		return nil
+	})
+	return n
 }
 
 // fixMaxAttempts is one proposal plus two retries with the error fed back.

@@ -228,3 +228,23 @@ func TestNodeCheckCatchesSyntaxError(t *testing.T) {
 		t.Fatalf("broken patch not caught: %v", err)
 	}
 }
+
+// A redo of FIX starts from the unfixed code even if an earlier FIX left a
+// patched file in the worktree.
+func TestFixOriginalsRestoredOnRedo(t *testing.T) {
+	runs := t.TempDir()
+	wt := filepath.Join(runs, "worktree")
+	writeTree(t, wt, map[string]string{"src/s.js": "patched"})
+	rc := &runCtx{runsDir: runs, worktree: wt}
+	rc.saveFixOriginals(map[string]string{"src/s.js": "original"})
+	rc.saveFixOriginals(map[string]string{"src/s.js": "patched"}) // first write wins
+	if n := rc.restoreFixOriginals(); n != 1 {
+		t.Fatalf("restored %d", n)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, "src/s.js")); string(b) != "original" {
+		t.Fatalf("got %q", b)
+	}
+	if n := rc.restoreFixOriginals(); n != 0 {
+		t.Fatalf("second restore changed %d files", n)
+	}
+}
