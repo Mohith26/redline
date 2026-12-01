@@ -28,3 +28,5 @@ bench/external/sregym/src/
 bench/external/sregym/out/
 bench/external/sregym/__pycache__/
 web/dist-pages/
+internal/api/dist/fonts/
+internal/api/dist/favicon.svg

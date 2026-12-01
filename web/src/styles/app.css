@@ -150,7 +150,7 @@ a:hover .arr, button:hover .arr { transform: translate(2px, -2px); }
 
 /* ---------- landing ---------- */
 .hero { padding: clamp(56px, 11vh, 112px) 0 54px; display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: end; }
-.hero .intro { margin-top: 18px; max-width: 580px; font-size: 18px; line-height: 1.6; }
+.hero .intro { margin-top: 18px; max-width: 600px; font-size: 18px; line-height: 1.6; }
 .hero .intro em { font-style: normal; color: var(--ink); }
 .hero .links { margin-top: 22px; }
 .count { font-size: 13px; color: var(--meta); text-align: right; line-height: 1.5; }
@@ -174,7 +174,7 @@ a:hover .arr, button:hover .arr { transform: translate(2px, -2px); }
 .steps li { display: grid; grid-template-columns: 40px 170px 1fr; gap: 20px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 15.5px; line-height: 1.6; }
 .steps li .n { font-size: 13px; color: var(--meta); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .steps li b { font-weight: 560; }
-.notyet { list-style: none; margin: 22px 0 0; padding: 0; max-width: 820px; }
+.notyet { list-style: none; margin: 26px 0 0; padding: 0; max-width: 900px; border-top: 1px solid var(--line); }
 .notyet li { position: relative; padding: 9px 0 9px 22px; font-size: 15.5px; line-height: 1.6; border-bottom: 1px solid var(--line); }
 .notyet li::before { content: ''; position: absolute; left: 2px; top: 20px; width: 9px; height: 1px; background: var(--meta); }
 .start-input {
@@ -396,7 +396,7 @@ a:hover .arr, button:hover .arr { transform: translate(2px, -2px); }
   .top { gap: 14px; }
   .status { font-size: 12.5px; }
   .toplinks { gap: 14px; }
-  .toplinks .hide-s { display: none; }
+  .top .hide-s { display: none; }
   .hero { grid-template-columns: 1fr; padding-top: 48px; }
   .count { display: none; }
   .cards { grid-template-columns: 1fr; }

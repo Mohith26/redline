@@ -187,7 +187,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
           <div className="sec-head">
             <h2 className="h-section">Trials</h2>
             <span className="muted small">
-              {inv.runs.length} trials{fv.ledger?.run_budget ? ` of a ${fv.ledger.run_budget} run budget` : ''}. Red edge: confirming trial. Expand a row for the judge's reason and every lever action.
+              {inv.runs.length} trials{fv.ledger?.run_budget ? ` of a ${fv.ledger.run_budget} run budget` : ''}. Orange edge: a confirming trial. Expand a row for the judge's reason and every lever action.
             </span>
           </div>
           <TrialList runs={inv.runs} selected={runId} onSelect={selectRun} highlight={confRuns} earlier={earlier} />

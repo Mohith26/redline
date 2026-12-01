@@ -1,7 +1,7 @@
 {
   "numcheck_inputs": "plan_bug_targets=12, plan_controls=3, plan_methods=4",
   "note": "Landing page copy, drawn from README.md. Numbers here are declared inputs from README.md; tools/numcheck scans this file.",
-  "intro": "Redline finds the load that takes a service down and keeps it down. It drives real traffic at a small local fleet, and only a deterministic judge can confirm a collapse. This is an MVP, and every number here was measured, not projected.",
+  "intro": "Redline finds the load that takes a service down and keeps it down, on a small local fleet, and only a deterministic judge can confirm a collapse. This is v0.1.0, an MVP, and every number here was measured, not projected.",
   "cards": {
     "inv_20261201025720_23895": "Confirmed, but with the wrong mechanism; the fix VERIFY accepted removes a capacity cap, not the planted bug.",
     "inv_20261201030519_31364": "The agents named the right mechanism, lock contention. VERIFY rejected their fix when the gateway crash-looped.",

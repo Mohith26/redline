@@ -259,7 +259,10 @@ function LocalRuns() {
       setBusy(false);
     }
   };
-  const chips = examples.filter((e) => !e.name.startsWith('clean')).slice(0, 5);
+  const chips = examples
+    .filter((e) => !e.name.startsWith('clean'))
+    .sort((a, b) => rank(a.name) - rank(b.name))
+    .slice(0, 5);
 
   return (
     <>

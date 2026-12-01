@@ -29,11 +29,11 @@ export function App() {
         <header className="top">
           <Link to="/" className="status" aria-label="Redline home">
             <i aria-hidden />
-            Redline, a durability tester
+            <span>Redline<span className="hide-s">, a durability tester</span></span>
           </Link>
           <nav className="toplinks">
             <Link to={`/demo/${DEMO_PACK}`}>Demo</Link>
-            <Link to={{ pathname: '/', hash: '#how' }}>How it works</Link>
+            <Link to={{ pathname: '/', hash: '#how' }} className="hide-s">How it works</Link>
             <a href={REPO_URL} title={STATIC ? 'The source repository is private for now' : undefined}>{STATIC ? 'Source (private)' : 'GitHub'}</a>
             <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={`switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               {theme === 'dark' ? 'Light' : 'Dark'}

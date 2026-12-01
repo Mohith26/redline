@@ -54,12 +54,17 @@ export function BenchPage() {
   return (
     <div className="page">
       <h1 className="h-display">Bench</h1>
-      <p className="lede" style={{ marginTop: 18 }}>
-        Does each search method find the planted bug, and what does it cost? One dot per recorded cell of {b.study}
-        {b.ts ? `, written ${fmtDate(b.ts)}` : ''}.
-        {nNotRun > 0 && ` ${nNotRun} of ${b.cells.length} cells ended in under 5 s, so no investigation ran for them; they are drawn dashed and are not counted.`}
-      </p>
-      {b.missing && <p className="static-note" style={{ marginTop: 16 }}>There is no results/S1.json yet: the S1 benchmark matrix has not run, so no detection rate is claimed.</p>}
+      {b.missing ? (
+        <p className="lede" style={{ marginTop: 18 }}>
+          Does each search method find the planted bug, and what does it cost? That is the S1 matrix, and there is no results/S1.json yet: it has not run, so no detection rate is claimed.
+        </p>
+      ) : (
+        <p className="lede" style={{ marginTop: 18 }}>
+          Does each search method find the planted bug, and what does it cost? One dot per recorded cell of {b.study}
+          {b.ts ? `, written ${fmtDate(b.ts)}` : ''}.
+          {nNotRun > 0 && ` ${nNotRun} of ${b.cells.length} cells ended in under 5 s, so no investigation ran for them; they are drawn dashed and are not counted.`}
+        </p>
+      )}
 
       {b.cells.length > 0 && (
       <div className="card plot" style={{ padding: '18px 18px 8px', marginTop: 22, position: 'relative' }}>
@@ -127,7 +132,7 @@ export function BenchPage() {
           <span><i style={{ background: 'var(--red)', borderRadius: '50%' }} />found the planted bug</span>
           <span><i style={{ border: '1.5px solid var(--text-2)', borderRadius: '50%' }} />ran, not found (size grows with wall time)</span>
           <span><i style={{ border: '1.5px dashed var(--text-3)', borderRadius: '50%' }} />ended in under 5 s, no investigation ran</span>
-          <span className="faint">Controls (clean-*) have no planted bug; a red dot there is a false positive.</span>
+          <span className="faint">Controls (clean-*) have no planted bug; an orange dot there is a false positive.</span>
         </div>
       </div>
       )}
