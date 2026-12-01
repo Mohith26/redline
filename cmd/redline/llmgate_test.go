@@ -67,3 +67,29 @@ func TestPostModelWindow(t *testing.T) {
 		t.Fatalf("after window got %q", got)
 	}
 }
+
+func TestLLMGateConcurrencyCap(t *testing.T) {
+	t.Setenv("REDLINE_LLM_GATE", "on")
+	t.Setenv("REDLINE_LLM_GATE_WAIT_S", "30")
+	t.Setenv("REDLINE_LLM_MAX_CONCURRENT", "2")
+	old, oldDir := generatorsRunning, llmGateDir
+	t.Cleanup(func() { generatorsRunning, llmGateDir = old, oldDir })
+	llmGateDir = t.TempDir()
+	generatorsRunning = func(context.Context) int { return 0 }
+	a := enterLLM(context.Background())
+	b := enterLLM(context.Background())
+	if activeCalls() != 2 {
+		t.Fatalf("active=%d", activeCalls())
+	}
+	go func() { time.Sleep(300 * time.Millisecond); a() }()
+	t0 := time.Now()
+	c := enterLLM(context.Background())
+	if time.Since(t0) < 250*time.Millisecond {
+		t.Fatal("third call did not wait for a free slot")
+	}
+	b()
+	c()
+	if activeCalls() != 0 || llmActive() {
+		t.Fatal("markers left behind")
+	}
+}

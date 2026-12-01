@@ -8,7 +8,8 @@
 //   - before a trial, waitHostLoad also waits (up to the same limit) while
 //     any fresh marker exists.
 //
-// REDLINE_LLM_GATE=off disables both (it is off under go test unless
+// At most REDLINE_LLM_MAX_CONCURRENT (default 2) calls run at once across
+// processes. REDLINE_LLM_GATE=off disables all of this (it is off under go test unless
 // REDLINE_LLM_GATE=on). Markers older than 15 minutes are
 // ignored (a crashed process cannot block trials forever).
 package main
@@ -71,8 +72,20 @@ func enterLLM(ctx context.Context) func() {
 		case <-time.After(5 * time.Second):
 		}
 	}
+	// At most REDLINE_LLM_MAX_CONCURRENT (default 2) model calls run at once
+	// across Redline processes.
+	for activeCalls() >= llmMaxConcurrent() && time.Since(t0) < llmGateLimit() && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+	run := p + ".run"
+	if os.Rename(p, run) == nil {
+		p = run
+	}
 	if w := time.Since(t0); w > 5*time.Second {
-		fmt.Printf("[LLM] waited %.0fs for running trials to finish before a model call\n", w.Seconds())
+		fmt.Printf("[LLM] waited %.0fs for running trials (and the concurrency cap) before a model call\n", w.Seconds())
 	}
 	return func() { _ = os.Remove(p) }
 }
@@ -106,4 +119,30 @@ func waitNoLLM(ctx context.Context) {
 	if w := time.Since(t0); w > 3*time.Second {
 		fmt.Printf("[RUN] waited %.0fs for a model call to finish before the trial\n", w.Seconds())
 	}
+}
+
+func llmMaxConcurrent() int {
+	if v, err := strconv.Atoi(os.Getenv("REDLINE_LLM_MAX_CONCURRENT")); err == nil && v > 0 {
+		return v
+	}
+	return 2
+}
+
+// activeCalls counts fresh markers of model calls that are running (not
+// waiting).
+func activeCalls() int {
+	ents, err := os.ReadDir(llmGateDir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".run") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) < 15*time.Minute {
+			n++
+		}
+	}
+	return n
 }
