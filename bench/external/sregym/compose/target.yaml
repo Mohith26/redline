@@ -1,0 +1,18 @@
+# Redline target config (spec 6.4) for the compose twin of SREGym's Blueprint
+# Hotel Reservation, with the rpc config at SREGym's drill values (50ms / 30).
+name: sregym-hotel
+entry: frontend-service
+port: 2000
+replicas: 1
+dependencies: [search-service, geo-service, rate-service, profile-service, recomd-service, reserv-service, user-service, geo-db, rate-db, profile-db, recomd-db, reserv-db, user-db, rate-cache, profile-cache, reserv-cache]
+traffic:
+  baseline_rps: 200
+  mix:
+    - {method: GET, path: "/SearchHandler?customerName=x&inDate=2015-04-09&outDate=2015-04-10&lat=38.0235&lon=-122.095&locale=en", weight: 0.3}
+    - {method: GET, path: "/SearchHandler?customerName=x&inDate=2015-04-12&outDate=2015-04-15&lat=37.7867&lon=-122.4112&locale=en", weight: 0.3}
+    - {method: GET, path: "/RecommendHandler?lat=38.0235&lon=-122.095&require=rate&locale=en", weight: 0.14}
+    - {method: GET, path: "/RecommendHandler?lat=37.7867&lon=-122.4112&require=dis&locale=en", weight: 0.13}
+    - {method: GET, path: "/RecommendHandler?lat=37.79&lon=-122.40&require=price&locale=en", weight: 0.13}
+  slo_ms: 500
+  client_retry: {max: 0, backoff: none, timeout_ms: 1000}
+flush_commands: []

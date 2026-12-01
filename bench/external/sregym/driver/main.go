@@ -94,6 +94,7 @@ func run() error {
 		label     = flag.String("label", "trial", "label for this trial")
 		thrPath   = flag.String("judge-config", "", "configs/judge.yaml (empty: spec defaults)")
 		hooks     = flag.Bool("hooks", false, "write TRIGGER_ON / TRIGGER_OFF marker files")
+		hookDir   = flag.String("hook-dir", "", "directory for the hook marker files (default: --out)")
 		warmup    = flag.Int("warmup", 30, "warmup seconds")
 		baseline  = flag.Int("baseline", 30, "baseline seconds")
 		trigger   = flag.Int("trigger", 30, "trigger seconds")
@@ -136,8 +137,11 @@ func run() error {
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		return err
 	}
+	if *hookDir == "" {
+		*hookDir = *outDir
+	}
 	for _, f := range []string{"TRIGGER_ON", "TRIGGER_OFF"} {
-		_ = os.Remove(filepath.Join(*outDir, f))
+		_ = os.Remove(filepath.Join(*hookDir, f))
 	}
 	mainS := ph.Warmup + ph.Baseline + ph.Trigger + ph.Recovery
 	total := mainS + ph.HystLow + ph.HystBack + *postStopS
@@ -178,7 +182,7 @@ func run() error {
 			_ = postRate(ctl, *base**surge)
 		}
 		if *hooks {
-			_ = os.WriteFile(filepath.Join(*outDir, "TRIGGER_ON"), []byte(time.Now().Format(time.RFC3339Nano)), 0o644)
+			_ = os.WriteFile(filepath.Join(*hookDir, "TRIGGER_ON"), []byte(time.Now().Format(time.RFC3339Nano)), 0o644)
 			ev("hook", "TRIGGER_ON")
 		}
 		at(trigStart + ph.Trigger)
@@ -187,7 +191,7 @@ func run() error {
 			_ = postRate(ctl, *base)
 		}
 		if *hooks {
-			_ = os.WriteFile(filepath.Join(*outDir, "TRIGGER_OFF"), []byte(time.Now().Format(time.RFC3339Nano)), 0o644)
+			_ = os.WriteFile(filepath.Join(*hookDir, "TRIGGER_OFF"), []byte(time.Now().Format(time.RFC3339Nano)), 0o644)
 			ev("hook", "TRIGGER_OFF")
 		}
 		at(mainS)
