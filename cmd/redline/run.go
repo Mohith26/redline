@@ -102,6 +102,7 @@ func cmdRunImpl(args []string) error {
 	detectOnly := fs.Bool("detect-only", false, "stop after TEST: skip edge trace, fixer and verify (bench detection cells)")
 	exportScen := fs.String("export-scenarios", "", "after a confirmed finding, write a redline check scenarios file here (e.g. .redline/scenarios.yaml)")
 	resumeInv := fs.String("resume", "", "resume investigation <inv-id> under --runs-dir after a crash or kill")
+	redoFrom := fs.String("redo-from", "", "with --resume: re-run the investigation from this state (TRACE, FIX, VERIFY, or REPORT), e.g. after an infrastructure failure in FIX; earlier steps are kept")
 	ownToken := fs.String("ownership-token", "", "URL mode (Section 6.5): the challenge token published at the target")
 	maxRPS := fs.Float64("max-rps", 0, "URL mode: raise the 50 RPS cap (up to 500, needs --i-own-this)")
 	iOwnThis := fs.Bool("i-own-this", false, "URL mode: confirm ownership to allow --max-rps above 50")
@@ -156,6 +157,9 @@ func cmdRunImpl(args []string) error {
 	if *ownToken != "" || *maxRPS != 0 || *iOwnThis {
 		return errURLModeFlags
 	}
+	if *redoFrom != "" && *resumeInv == "" {
+		return errors.New("--redo-from needs --resume <inv-id>")
+	}
 	// Section 6.1 intake: GitHub repo URL (cloned read-only), image
 	// reference, compose file path, or local directory.
 	src, err := intake.Materialize(context.Background(), targetRef, filepath.Join(*runsDir, ".sources"))
@@ -185,6 +189,14 @@ func cmdRunImpl(args []string) error {
 			return err
 		}
 		fmt.Printf("redline: resuming %s (resume #%d) method=%s\n", rc.invID, rc.resumes, rc.method)
+		if *redoFrom != "" {
+			if err := rc.redoFrom(ctx, orch.State(strings.ToUpper(*redoFrom))); err != nil {
+				cctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				rc.cleanup(cctx)
+				cancel()
+				return err
+			}
+		}
 	} else {
 		rc, err = newRunCtx(ctx, targetRef, *profile, *llmMode, *cassettePath, *runsDir)
 		if err != nil {
@@ -1283,4 +1295,28 @@ func runCmdCombined(ctx context.Context, name string, args []string, timeout tim
 	out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
 	os.Stdout.Write(out)
 	return string(out), err
+}
+
+// redoFrom rewinds a finished or failed investigation to state st (one of
+// TRACE, FIX, VERIFY, REPORT). The orchestrator's step ids count completed
+// visits, so the re-run steps get fresh ids (<inv>/FIX/2, ...) and the
+// earlier records stay in the event log. The fleet is brought back up first,
+// since the earlier process reaped it on exit.
+func (rc *runCtx) redoFrom(ctx context.Context, st orch.State) error {
+	switch st {
+	case orch.StateTrace, orch.StateFix, orch.StateVerify, orch.StateReport:
+	default:
+		return fmt.Errorf("--redo-from must be TRACE, FIX, VERIFY, or REPORT, got %q", st)
+	}
+	inv, err := rc.store.GetInvestigation(ctx, rc.invID)
+	if err != nil {
+		return err
+	}
+	_ = rc.store.LogEvent(ctx, store.Event{InvestigationID: rc.invID, StepID: fmt.Sprintf("%s/redo/%d", rc.invID, time.Now().UnixNano()),
+		State: string(st), Kind: "note", Details: map[string]any{"redo_from": string(st), "previous_state": inv.State}})
+	if err := rc.store.UpdateState(ctx, rc.invID, string(st)); err != nil {
+		return err
+	}
+	fmt.Printf("redline: redo from %s (was %s); bringing the fleet back up\n", st, inv.State)
+	return rc.stepFleetUp(ctx)
 }
