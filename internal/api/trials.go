@@ -45,6 +45,7 @@ type TrialMeta struct {
 	EntryRestarts int                   `json:"entry_restarts"`
 	Band          *replay.TriggerBand   `json:"trigger_band,omitempty"`
 	Replicas      int                   `json:"replicas,omitempty"`
+	Protocol      *replay.TrialProtocol `json:"protocol,omitempty"`
 	// Complete is false while the trial is still running (rows only).
 	Complete bool `json:"complete"`
 }
@@ -158,6 +159,8 @@ func fillTrialMeta(tm *TrialMeta, t *replay.Trial) {
 		tm.Band = &b
 	}
 	tm.Replicas = len(t.LB)
+	p := t.Protocol
+	tm.Protocol = &p
 	tm.Complete = true
 }
 
@@ -493,4 +496,16 @@ func trigOffered(t *replay.Trial) float64 {
 		return 0
 	}
 	return sum / float64(n)
+}
+
+// liveTopology is the topology the investigation view draws: for trial
+// engines, the per-replica layout rl-lb measured (from the first finished
+// trial that recorded upstreams), so frames and nodes share ids.
+func liveTopology(inv *Investigation, top replay.Topology) replay.Topology {
+	for _, r := range inv.Runs {
+		if r.trial != nil && len(r.trial.LB) > 0 {
+			return replay.TopologyForTrial(top, r.trial)
+		}
+	}
+	return top
 }

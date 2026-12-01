@@ -96,7 +96,7 @@ func (s *Server) streamRecorded(w http.ResponseWriter, f http.Flusher, r *http.R
 	ctx := r.Context()
 	_ = writeSSE(w, f, "investigation", inv)
 	if top, err := replay.TopologyFromRunDir(inv.dir); err == nil {
-		_ = writeSSE(w, f, "topology", top)
+		_ = writeSSE(w, f, "topology", liveTopology(inv, top))
 	}
 	_ = writeSSE(w, f, "cards", caseBoard(inv))
 
@@ -107,6 +107,7 @@ func (s *Server) streamRecorded(w http.ResponseWriter, f http.Flusher, r *http.R
 			Name: e.Step, Kind: e.Kind, At: e.At.UTC().Format(time.RFC3339Nano), T: e.At.Sub(inv.created).Seconds()}})
 	}
 	top, _ := replay.TopologyFromRunDir(inv.dir)
+	top = liveTopology(inv, top)
 	slo := targetSLO(inv.dir)
 	for _, ri := range inv.Runs {
 		if ri.trial != nil {
@@ -168,6 +169,7 @@ func (s *Server) streamLive(w http.ResponseWriter, f http.Flusher, r *http.Reque
 	deadline := time.Now().Add(3 * time.Hour)
 	var lastEventID int64
 	sentRows := map[string]int{}
+	trialSent := map[string]bool{}
 	topoSent := ""
 	cardsSent := ""
 	invSent := ""
@@ -185,6 +187,7 @@ func (s *Server) streamLive(w http.ResponseWriter, f http.Flusher, r *http.Reque
 		}
 		top, terr := replay.TopologyFromRunDir(dir)
 		if terr == nil {
+			top = liveTopology(inv, top)
 			if b, _ := json.Marshal(top); string(b) != topoSent {
 				topoSent = string(b)
 				_ = writeSSE(w, f, "topology", top)
@@ -215,6 +218,13 @@ func (s *Server) streamLive(w http.ResponseWriter, f http.Flusher, r *http.Reque
 			sent, seen := sentRows[ri.ID]
 			if !seen {
 				_ = writeSSE(w, f, "run", ri)
+			}
+			// A trial's record (verdict, lever timing) lands when it ends.
+			if ri.Trial != nil && ri.Trial.Complete && !trialSent[ri.ID] {
+				trialSent[ri.ID] = true
+				if seen {
+					_ = writeSSE(w, f, "run", ri)
+				}
 			}
 			if len(rows) <= sent {
 				sentRows[ri.ID] = sent

@@ -4,13 +4,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, openLive, type CaseCard, type FrameMsg, type Investigation, type PhaseSpan, type RunInfo } from '../lib/api';
+import { dataSource, openLive, openRecordedPack, type CaseCard, type FrameMsg, type Investigation, type PhaseSpan, type RunInfo } from '../lib/api';
 import type { Topology, ReplayEvent } from '../types/replay';
 import { PhaseRail } from '../components/PhaseRail';
 import { TopologyCanvas } from '../components/TopologyCanvas';
 import { GoodputChart } from '../components/GoodputChart';
 import { CaseCardView } from '../components/CaseCard';
-import { fmtDuration, fmtLoad, fmtNum, fmtPct, goodputColor, shortRun } from '../lib/format';
+import { fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, goodputColor, humanClass, shortRun, verdictColor } from '../lib/format';
 
 // Mirrors replay.InferWindows in Go.
 export function windowsFor(rows: number): ReplayEvent[] {
@@ -23,8 +23,27 @@ export function windowsFor(rows: number): ReplayEvent[] {
   ];
 }
 
-export function InvestigationPage() {
+// eventsForRun returns the chart bands for a run: the trial's recorded
+// protocol windows and lever-timed trigger band when the engine wrote a
+// trial record, otherwise the inferred windows.
+export function eventsForRun(r: RunInfo | undefined, rows: number): ReplayEvent[] {
+  const t = r?.trial;
+  if (!t?.protocol) return windowsFor(rows);
+  const p = t.protocol;
+  const ev: ReplayEvent[] = [{ t: p.WarmupEnd, kind: 'baseline_window', band_end_t: p.BaselineEnd, label: 'baseline window' }];
+  if (t.trigger_band) {
+    const b = t.trigger_band;
+    ev.push({ t: b.on_s, kind: 'trigger_on', band_end_t: b.off_s, label: (b.levers ?? []).join(', ') || 'trigger on' });
+    if (p.RecoveryEnd > b.off_s) ev.push({ t: b.off_s, kind: 'trigger_off', band_end_t: p.RecoveryEnd, label: 'trigger removed' });
+  } else if (p.RecoveryEnd > p.VulnerableEnd) {
+    ev.push({ t: p.VulnerableEnd, kind: 'control_window', band_end_t: p.RecoveryEnd, label: 'trigger off (control)' });
+  }
+  return ev;
+}
+
+export function InvestigationPage({ demo }: { demo?: boolean } = {}) {
   const { id = '' } = useParams();
+  const src = useMemo(() => dataSource(demo ? id : undefined), [demo, id]);
   const [inv, setInv] = useState<Investigation | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<{ mode: 'live' | 'recorded'; speed?: number } | null>(null);
@@ -42,14 +61,14 @@ export function InvestigationPage() {
 
   useEffect(() => {
     setErr(null);
-    api
+    src
       .investigation(id)
       .then((r) => {
         setInv(r.investigation);
         createdRef.current = r.investigation.created_at ? Date.parse(r.investigation.created_at) : 0;
       })
       .catch((e) => setErr((e as Error).message));
-  }, [id]);
+  }, [id, src]);
 
   useEffect(() => {
     if (!inv) return;
@@ -57,7 +76,8 @@ export function InvestigationPage() {
     setRuns([]);
     setFrames({});
     setDone(false);
-    const close = openLive(
+    const open = demo ? openRecordedPack : openLive;
+    const close = open(
       id,
       {
         mode: setMode,
@@ -83,7 +103,7 @@ export function InvestigationPage() {
           });
         },
         run: (r) => {
-          setRuns((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]));
+          setRuns((prev) => (prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [...prev, r]));
           setStreamRun(r.id);
         },
         frame: (f) => {
@@ -93,7 +113,7 @@ export function InvestigationPage() {
         done: () => setDone(true),
         error: (m) => setStreamErr(m),
       },
-      undefined,
+      demo ? 24 : undefined,
     );
     return close;
   }, [id, inv?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -106,6 +126,9 @@ export function InvestigationPage() {
   }, [mode?.mode, done]);
 
   const shown = pinned ?? streamRun;
+  // In a recorded replay a trial's verdict is shown once its rows have
+  // played, as it would appear live.
+  const verdictKnown = (r: RunInfo) => mode?.mode !== 'recorded' || (frames[r.id]?.length ?? 0) >= r.stats.rows;
   const fr = shown ? frames[shown] ?? [] : [];
   const last = fr[fr.length - 1];
   const runInfo = runs.find((r) => r.id === shown);
@@ -129,7 +152,25 @@ export function InvestigationPage() {
   }
   if (!inv) return <div className="page"><div className="empty">Loading investigation</div></div>;
 
-  const budgetRuns = inv.budget?.runs;
+  const budgetRuns = inv.budget?.runs ?? inv.ledger?.run_budget;
+  // A recorded replay reveals each card's state as the replay reaches it:
+  // hidden before SUSPECT, testing once its first trial plays, and its
+  // recorded outcome once TEST has ended.
+  const phaseStarted = (n: string) => phases.some((p) => p.name === n && p.start);
+  const phaseEnded = (n: string) => phases.some((p) => p.name === n && p.end);
+  const seenRuns = new Set(runs.map((r) => r.id));
+  const shownCards: CaseCard[] =
+    mode?.mode !== 'recorded' || done
+      ? cards
+      : !phaseStarted('SUSPECT')
+        ? []
+        : cards.map((c) => {
+            if (phaseEnded('TEST')) return c;
+            const started = c.runs.some((r) => seenRuns.has(r));
+            return { ...c, state: started ? 'testing' : 'suspected', status: undefined, reason: undefined, signals: undefined };
+          });
+  const tot = inv.ledger?.llm_totals;
+  const findingLink = demo ? `/demo/${inv.id}/finding` : `/finding/${inv.id}`;
   return (
     <div className="page wide">
       <div className="inv-head">
@@ -144,7 +185,7 @@ export function InvestigationPage() {
               <span className="dot" style={{ color: 'var(--blue)' }} />Recorded investigation, {mode.speed}x
             </span>
           )}
-          {done && inv.finding_id && <Link className="btn" to={`/finding/${inv.id}`}>Open finding</Link>}
+          {inv.finding_id && (done || demo) && <Link className="btn" to={findingLink}>Open finding</Link>}
         </div>
       </div>
 
@@ -152,8 +193,19 @@ export function InvestigationPage() {
       <div className="rail-meta" style={{ marginTop: 12 }}>
         <span>elapsed <b className="num">{fmtDuration(clock)}</b></span>
         <span>runs <b className="num">{runs.length}{budgetRuns ? ` of ${budgetRuns}` : ''}</b></span>
-        <span>tokens <b>not recorded</b></span>
-        <span>LLM spend <b>not recorded</b>{inv.budget?.llm_usd != null && <span className="faint"> (budget ${inv.budget.llm_usd})</span>}</span>
+        {tot ? (
+          <>
+            <span>tokens <b className="num">{fmtTokens(tot.total_tokens)}</b>{tot.calls ? <span className="faint"> in {tot.calls} calls</span> : null}</span>
+            <span>model wall <b className="num">{fmtDuration(tot.wall_ms / 1000)}</b></span>
+            <span>LLM spend <b className="num">${tot.usd.toFixed(2)}</b></span>
+          </>
+        ) : (
+          <>
+            <span>tokens <b>not recorded</b></span>
+            <span>LLM spend <b>not recorded</b>{inv.budget?.llm_usd != null && <span className="faint"> (budget ${inv.budget.llm_usd})</span>}</span>
+          </>
+        )}
+        {inv.ledger?.method && <span>method <b>{inv.ledger.method}</b></span>}
         {inv.profile && <span>profile <b>{inv.profile}</b></span>}
       </div>
       {streamErr && !done && <div className="error-box" style={{ marginTop: 12 }}>{streamErr}</div>}
@@ -167,6 +219,8 @@ export function InvestigationPage() {
                   <b style={{ color: 'var(--text)' }}>{shortRun(shown, runInfo?.started_at)}</b>
                   {runInfo?.phase && <> in {runInfo.phase.toLowerCase()}</>}
                   {runInfo?.load_x != null && <>, {fmtLoad(runInfo.load_x)} of baseline</>}
+                  {runInfo?.trial?.verdict && verdictKnown(runInfo) && <>, judge: <b style={{ color: verdictColor(runInfo.trial.verdict) }}>{humanClass(runInfo.trial.verdict)}</b></>}
+                  {runInfo?.trial?.infra_invalid && <>, infra OOM (invalid)</>}
                 </>
               ) : (
                 'Waiting for the first run'
@@ -175,12 +229,12 @@ export function InvestigationPage() {
             <div className="stage-readout num">
               <span>goodput<b>{last ? fmtPct(last.goodput) : 'n/a'}</b></span>
               <span>offered<b>{last ? `${fmtNum(last.offered_rps)} rps` : 'n/a'}</b></span>
-              <span>p99<b>{last ? `${fmtNum(last.p99_ms)} ms` : 'n/a'}</b></span>
+              {(!last || Number.isFinite(last.p99_ms)) && <span>p99<b>{last ? `${fmtNum(last.p99_ms)} ms` : 'n/a'}</b></span>}
             </div>
           </div>
           <TopologyCanvas topology={topo} frame={last?.frame ?? null} height={320} />
           <div className="chart-wrap">
-            <GoodputChart series={series} events={windowsFor(finalRows)} duration={Math.max(finalRows, fr.length)} time={last ? last.i : null} height={140} />
+            <GoodputChart series={series} events={eventsForRun(runInfo?.trial ? runInfo : inv.runs.find((r) => r.id === shown) ?? runInfo, finalRows)} duration={Math.max(finalRows, fr.length)} time={last ? last.i : null} height={140} />
           </div>
           <div className="runs-strip" aria-label="runs">
             {runs.map((r) => {
@@ -191,10 +245,12 @@ export function InvestigationPage() {
                   type="button"
                   className={`run-pip ${r.id === shown ? 'on' : ''}`}
                   onClick={() => setPinned(r.id === pinned ? null : r.id)}
-                  title={`${shortRun(r.id, r.started_at)}${r.phase ? `, ${r.phase.toLowerCase()}` : ''}`}
+                  title={`${shortRun(r.id, r.started_at)}${r.phase ? `, ${r.phase.toLowerCase()}` : ''}${r.trial?.verdict ? `, ${humanClass(r.trial.verdict)}` : ''}${r.load_x != null ? `, ${fmtLoad(r.load_x)}` : ''}`}
                 >
-                  <span className="sw" style={{ background: tail == null ? 'var(--text-3)' : goodputColor(tail) }} />
-                  <span className="num">{r.load_x != null ? fmtLoad(r.load_x) : shortRun(r.id).replace(/ at .*/, '')}</span>
+                  <span className="sw" style={{ background: r.trial?.infra_invalid ? 'var(--text-3)' : r.trial?.verdict && verdictKnown(r) ? verdictColor(r.trial.verdict) : tail == null ? 'var(--text-3)' : goodputColor(tail) }} />
+                  <span className="num" style={r.trial?.infra_invalid ? { textDecoration: 'line-through' } : undefined}>
+                    {r.trial ? `${r.trial.n} ${r.trial.kind.replace(/_/g, ' ')}` : r.load_x != null ? fmtLoad(r.load_x) : shortRun(r.id).replace(/ at .*/, '')}
+                  </span>
                 </button>
               );
             })}
@@ -210,8 +266,8 @@ export function InvestigationPage() {
             <h2 className="h-section">Case Board</h2>
             <span className="faint small">{cards.length} {cards.length === 1 ? 'hypothesis' : 'hypotheses'}</span>
           </div>
-          {cards.length === 0 && <div className="case empty">No hypotheses recorded yet.</div>}
-          {cards.map((c) => (
+          {shownCards.length === 0 && <div className="case empty">No hypotheses recorded yet.</div>}
+          {shownCards.map((c) => (
             <CaseCardView
               key={c.id}
               card={c}

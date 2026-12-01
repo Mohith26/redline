@@ -363,6 +363,23 @@ func TopologyForTrial(top Topology, t *Trial) Topology {
 			}
 		}
 	}
+	// A node with no edge that the trial measured nothing for (no
+	// container stats) is a service-map guess with no data behind it.
+	measured := map[string]bool{}
+	for _, c := range t.Containers {
+		measured[c.Service] = true
+	}
+	linked := map[string]bool{}
+	for _, e := range out.Edges {
+		linked[e.From], linked[e.To] = true, true
+	}
+	kept := out.Nodes[:0]
+	for _, n := range out.Nodes {
+		if linked[n.ID] || measured[n.Service] {
+			kept = append(kept, n)
+		}
+	}
+	out.Nodes = kept
 	layout(&out)
 	return out
 }

@@ -69,6 +69,7 @@ func ExportPack(runsDir, invID, outDir string) (*DemoSample, error) {
 	if err != nil {
 		return nil, err
 	}
+	top = liveTopology(inv, top)
 	pack := &DemoPack{Version: 1, Investigation: inv, Cards: caseBoard(inv), Topology: top,
 		ExportedAt: time.Now().UTC().Format(time.RFC3339), Source: "internal/api ExportPack from " + inv.ID}
 	if fv, err := buildFindingView(inv); err == nil {

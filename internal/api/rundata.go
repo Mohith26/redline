@@ -852,7 +852,13 @@ func buildFindingView(inv *Investigation) (*findingView, error) {
 	fv.EdgeMap = edgeMapMeasured(rawJSONFile(filepath.Join(inv.dir, "edge_map.json")), inv)
 	fv.Ledger = inv.Ledger
 	fv.Verify = rawJSONFile(filepath.Join(inv.dir, "verify.json"))
-	if sc := rawJSONFile(filepath.Join(inv.dir, "repro.scenario.json")); sc != nil {
+	if rm, ok := readJSONFile(filepath.Join(inv.dir, "repro.json")); ok {
+		cmd, _ := rm["how_to_rerun"].(string)
+		delete(rm, "confirming_trial") // shown in the trial list
+		delete(rm, "how_to_rerun")
+		sc, _ := json.Marshal(rm)
+		fv.Repro = &reproView{Path: "repro.json", Scenario: sc, Command: cmd}
+	} else if sc := rawJSONFile(filepath.Join(inv.dir, "repro.scenario.json")); sc != nil {
 		fv.Repro = &reproView{Path: "repro.scenario.json", Scenario: sc,
 			Command: "rl-load --scenario repro.scenario.json"}
 	}
