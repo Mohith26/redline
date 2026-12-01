@@ -11,10 +11,12 @@ services:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: api}}
     labels: {redline.managed: "true"}
     environment: {PORT: "8081", STORE_URL: "http://store:8082"}
+    cpus: 2.0
     mem_limit: 1g
     depends_on: [store]
   store:
     build: {context: ., dockerfile: Dockerfile, args: {SVC: store}}
     labels: {redline.managed: "true"}
     environment: {PORT: "8082"}
+    cpus: 1.0
     mem_limit: 512m
