@@ -243,16 +243,18 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		stopStats()
 		return tr, err
 	}
-	t0 = time.Now()
-	tr.LoadT0 = t0.UTC().Format(time.RFC3339Nano)
-	stats.setT0(t0)
-	lbPoll := startLBPoll(statsCtx, env.LBControlURL, t0)
 	proc, err := rc.startLoad(ctx, baseRPS, total, gen, seed, aggPath, ctl)
 	if err != nil {
 		stopStats()
 		return tr, err
 	}
 	_ = waitControl(ctx, ctl, 5*time.Second)
+	// The trial clock starts when the generator's control endpoint answers
+	// (rl-load starts its own clock right after binding it).
+	t0 = time.Now()
+	tr.LoadT0 = t0.UTC().Format(time.RFC3339Nano)
+	stats.setT0(t0)
+	lbPoll := startLBPoll(statsCtx, env.LBControlURL, t0)
 
 	// 5. Window switches.
 	vulnStart := time.Duration(ph.Warmup+ph.Baseline) * time.Second
@@ -592,6 +594,10 @@ func (p *loadProc) Wait() error {
 }
 
 func (rc *runCtx) startLoad(ctx context.Context, rate float64, durS int, g genConfig, seed int64, aggPath, ctl string) (*loadProc, error) {
+	if generatorInFleet() {
+		return rc.startLoadInFleet(ctx, rate, durS, g, seed, aggPath, ctl)
+	}
+	_ = writeJSON(generatorRecordPath(aggPath), generatorRecord{Where: "host", Target: fmt.Sprintf("http://127.0.0.1:%d", rc.entryHostPort), Control: ctl})
 	rlLoad := findRLLoad()
 	if rlLoad == "" {
 		return nil, fmt.Errorf("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
