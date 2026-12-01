@@ -168,5 +168,5 @@
   ],
   "verdict": "22.7 shown: check PASSES on the fixed target (C) and FAILS after reverting the fix (D). In D the repro trial collapsed (min goodput 0.000, recovery goodput 0.000, versus 0.968 and 1.000 on the fixed target) but the judge classified it INCONCLUSIVE (host load average about 27 at the time; baseline noise or generator lag gate), so check failed closed on INCONCLUSIVE rather than reporting 'verdict worsened'. A repeat of D at lower load is queued; see notes.",
   "earlier_attempt": "An earlier check of the unchanged target (before 3f291af) failed because the repro landed in METASTABLE_STUCK while the export recorded METASTABLE_LOAD_RECOVERABLE; check now ranks the three METASTABLE subclasses equally (run-to-run noise on an unchanged target), log /tmp/wiring-logs/check2_unchanged.log.",
-  "ts": "2026-11-30T21:10:00-05:00"
+  "ts": "2026-11-30T21:06:32-0500"
 }

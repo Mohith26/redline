@@ -10,3 +10,4 @@ invalidates any claim about M2 / M3 agent performance on the zoo.
 
 The replacement runs live in `results/` under the same names and were
 produced after the integrity fix.
+- S_check_retrystorm.json: superseded by results/S_check_mailgate.json (old check compared overall goodput on a load-only path; the engine-backed check replaces it).
