@@ -485,9 +485,16 @@ var punctWS = regexp.MustCompile(`\s*([{}()\[\],;:=])\s*`)
 // normCode collapses whitespace (and the whitespace around punctuation) so a
 // multi-line statement quoted on one line compares equal to the source.
 func normCode(s string) string {
+	// A statement separator written as ";" on one line is a newline in the
+	// source; a trailing comma before a closing bracket is layout only.
+	s = strings.ReplaceAll(s, ";", " ")
 	s = wsRE.ReplaceAllString(strings.TrimSpace(s), " ")
-	return strings.ToLower(punctWS.ReplaceAllString(s, "$1"))
+	s = punctWS.ReplaceAllString(s, "$1")
+	s = trailingComma.ReplaceAllString(s, "$1")
+	return strings.ToLower(s)
 }
+
+var trailingComma = regexp.MustCompile(`,([}\])])`)
 
 // joinedSpanMatches accepts a one-line quote (at least 20 characters) of a
 // multi-line statement: the quote, whitespace-normalized, must be a substring

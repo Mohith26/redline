@@ -5,7 +5,7 @@
   "model": "qwen2.5:7b",
   "code_access": "full",
   "prompt_version": "v4",
-  "recorded_at": "2026-11-30T20:48:21-05:00",
+  "recorded_at": "2026-11-30T20:54:06-05:00",
   "servicemap": {
     "services": [
       {
@@ -65,6 +65,33 @@
   "candidates": [
     {
       "hypothesis": {
+        "id": "hyp_001_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The retry loop is triggered when the HTTP response from the mailbox service is not OK (200). The gateway service retries the request, but the timeout is set to 2 seconds, which is shorter than the downstream mailbox service's p99 latency. This can lead to a retry loop where the gateway keeps retrying the request, causing the goodput to collapse.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 72,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 10
+        },
+        "predicted_verdict": "COLLAPSE_RECOVERED",
+        "signals": [
+          "HTTP_502",
+          "RETRY_LOOP"
+        ],
+        "falsifier": "Increase the timeout in the retry loop to match the p99 latency of the mailbox service or use a backoff strategy to avoid a retry loop.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
         "id": "hyp_cache_stampede_c671305e",
         "author": "suspect.cache_stampede",
         "class": "cache_stampede",
@@ -99,6 +126,65 @@
         "prior": 0.3
       },
       "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lb_sinkhole_fa27a4a1",
+        "author": "suspect.lb_failover",
+        "class": "lb_failover",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. This can cause the gateway to sinkhole traffic to a failing replica if the mailbox service is unhealthy, leading to a self-sustaining bad state where the gateway continuously retries and fails, causing load imbalance and potential service degradation.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "DEGRADED_RECOVERED",
+        "signals": [
+          "HTTP_502",
+          "LOAD_IMBALANCE"
+        ],
+        "falsifier": "Ensure the mailbox service is healthy and returns 200 OK consistently to prevent the gateway from sinking traffic to a failing replica.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_001_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. However, this error handling does not account for transient failures or retries, leading to a backlog of requests when the mailbox service is temporarily unavailable.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 512
+        },
+        "trigger": {
+          "duration_s": 10
+        },
+        "predicted_verdict": "DEGRADED_RECOVERED",
+        "signals": [
+          "HTTP_5XX",
+          "BACKLOG"
+        ],
+        "falsifier": "A temporary failure in the mailbox service that returns a 503 status code should not cause the gateway to return a permanent error, but should instead handle the failure transiently and retry the request.",
+        "prior": 0.5
+      },
+      "source": "team.ollama"
     }
   ],
   "model_calls": [
@@ -112,13 +198,12 @@
     },
     {
       "role": "suspect.retry_timeout",
-      "ok": false,
-      "error": "agents: citation check: quote \"if resp.StatusCode != http.StatusOK { return fmt.Errorf(\\\"mailbox session: %s\\\", resp.Status) }\" not found near src/gateway/main.go:72",
-      "dropped": "invalid output dropped (citation check)",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "retry_timeout",
       "schema_ok": true,
-      "citation_ok": false,
-      "citation_exact": false,
-      "raw_tail": "an the downstream mailbox service's p99 latency. This can lead to a retry loop where the gateway keeps retrying the request, causing the goodput to collapse.\",\n  \"class\": \"retry_timeout\",\n  \"env\": {\n    \"PORT\": \"8080\",\n    \"MAILBOX_URL\": \"http://localhost:8081\"\n  },\n  \"trigger\": {\n    \"duration_s\": 10,\n    \"concurrency\": 100\n  },\n  \"predicted_verdict\": \"COLLAPSE_RECOVERED\",\n  \"signals\": [\n    \"HTTP_502\",\n    \"RETRY_LOOP\"\n  ],\n  \"falsifier\": \"Increase the timeout in the retry loop to match the p99 latency of the mailbox service or use a backoff strategy to avoid a retry loop.\",\n  \"prior\": 0.8\n}"
+      "citation_ok": true,
+      "citation_exact": true
     },
     {
       "role": "suspect.cache_stampede",
@@ -132,7 +217,7 @@
     {
       "role": "suspect.pools_queues",
       "ok": false,
-      "error": "agents: citation check: quote \"Timeout: 2 * time.Second, Transport: \u0026http.Transport{ MaxIdleConns: 512, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second, }\" not found near src/gateway/main.go:30",
+      "error": "agents: citation check: quote \"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock(); s, ok := sessions[user]; if !ok || time.Now().After(s.Expires) { s = \u0026Session{User: user, Expires: time.Now().Add(5 * time.Minute)}; sessions[user] = s; } next := nonceCtr + 1; if err := registerNonce(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\" not found near src/gateway/main.go:171",
       "dropped": "invalid output dropped (citation check)",
       "schema_ok": true,
       "citation_ok": false,
@@ -161,24 +246,35 @@
     },
     {
       "role": "suspect.lb_failover",
-      "ok": false,
-      "error": "agents: citation check: quote \"if resp.StatusCode != http.StatusOK { return fmt.Errorf(\\\"mailbox session: %s\\\", resp.Status) }\" not found near src/gateway/main.go:75",
-      "dropped": "invalid output dropped (citation check)",
+      "ok": true,
+      "hypothesis_id": "hyp_lb_sinkhole",
+      "class": "lb_failover",
       "schema_ok": true,
-      "citation_ok": false,
-      "citation_exact": false,
-      "raw_tail": "healthy, leading to a self-sustaining bad state where the gateway continuously retries and fails, causing load imbalance and potential service degradation.\",\n  \"class\": \"lb_failover\",\n  \"env\": {\n    \"PORT\": \"8080\",\n    \"MAILBOX_URL\": \"http://mailbox-service\"\n  },\n  \"trigger\": {\n    \"duration_s\": 60,\n    \"num_failures\": 5\n  },\n  \"predicted_verdict\": \"DEGRADED_RECOVERED\",\n  \"signals\": [\n    \"HTTP_502\",\n    \"LOAD_IMBALANCE\"\n  ],\n  \"falsifier\": \"Ensure the mailbox service is healthy and returns 200 OK consistently to prevent the gateway from sinking traffic to a failing replica.\",\n  \"prior\": 0.7\n}"
+      "citation_ok": true,
+      "citation_exact": true
     },
     {
       "role": "suspect.recovery",
-      "ok": false,
-      "error": "agents: citation check: quote \"if resp.StatusCode != http.StatusOK { return fmt.Errorf(\\\"mailbox session: %s\\\", resp.Status) }\" not found near src/gateway/main.go:75",
-      "dropped": "invalid output dropped (citation check)",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "recovery_backlog",
       "schema_ok": true,
-      "citation_ok": false,
-      "citation_exact": false,
-      "raw_tail": "t failures or retries, leading to a backlog of requests when the mailbox service is temporarily unavailable.\",\n  \"class\": \"recovery_backlog\",\n  \"env\": {\n    \"cpu_cores\": [4],\n    \"memory_mb\": 512\n  },\n  \"trigger\": {\n    \"duration_s\": 10,\n    \"status_code\": 503\n  },\n  \"predicted_verdict\": \"DEGRADED_RECOVERED\",\n  \"signals\": [\n    \"HTTP_5XX\",\n    \"BACKLOG\"\n  ],\n  \"falsifier\": \"A temporary failure in the mailbox service that returns a 503 status code should not cause the gateway to return a permanent error, but should instead handle the failure transiently and retry the request.\",\n  \"prior\": 0.5\n}"
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "planner",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
     }
+  ],
+  "planner_order": [
+    "hyp_001_6134051a",
+    "hyp_lb_sinkhole_fa27a4a1",
+    "hyp_001_c42c4ac7",
+    "hyp_cache_stampede_c671305e"
   ],
   "llm_calls": [
     {
@@ -186,9 +282,9 @@
       "role": "cartographer",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:48:21.012944Z",
-      "wall_ms": 10265,
-      "model_ms": 10264,
+      "started_at": "2026-12-01T01:54:06.021899Z",
+      "wall_ms": 12515,
+      "model_ms": 12513,
       "prompt_tokens": 2557,
       "completion_tokens": 319,
       "total_tokens": 2876,
@@ -200,9 +296,9 @@
       "role": "suspect.retry_timeout",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:48:31.283423Z",
-      "wall_ms": 10027,
-      "model_ms": 10026,
+      "started_at": "2026-12-01T01:54:18.546905Z",
+      "wall_ms": 21107,
+      "model_ms": 21103,
       "prompt_tokens": 3927,
       "completion_tokens": 316,
       "total_tokens": 4243,
@@ -214,9 +310,9 @@
       "role": "suspect.cache_stampede",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:48:41.324668Z",
-      "wall_ms": 10659,
-      "model_ms": 10656,
+      "started_at": "2026-12-01T01:54:39.669054Z",
+      "wall_ms": 22192,
+      "model_ms": 22186,
       "prompt_tokens": 3935,
       "completion_tokens": 340,
       "total_tokens": 4275,
@@ -228,9 +324,9 @@
       "role": "suspect.pools_queues",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:48:51.985398Z",
-      "wall_ms": 13568,
-      "model_ms": 13565,
+      "started_at": "2026-12-01T01:55:01.867357Z",
+      "wall_ms": 24839,
+      "model_ms": 24832,
       "prompt_tokens": 3929,
       "completion_tokens": 454,
       "total_tokens": 4383,
@@ -242,9 +338,9 @@
       "role": "suspect.lock_core",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:49:05.568398Z",
-      "wall_ms": 11369,
-      "model_ms": 11365,
+      "started_at": "2026-12-01T01:55:26.727606Z",
+      "wall_ms": 21540,
+      "model_ms": 21532,
       "prompt_tokens": 3944,
       "completion_tokens": 347,
       "total_tokens": 4291,
@@ -256,9 +352,9 @@
       "role": "suspect.memory_gc",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:49:16.939772Z",
-      "wall_ms": 11905,
-      "model_ms": 11901,
+      "started_at": "2026-12-01T01:55:48.273527Z",
+      "wall_ms": 20645,
+      "model_ms": 20635,
       "prompt_tokens": 3921,
       "completion_tokens": 347,
       "total_tokens": 4268,
@@ -270,9 +366,9 @@
       "role": "suspect.lb_failover",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:49:28.852664Z",
-      "wall_ms": 10454,
-      "model_ms": 10449,
+      "started_at": "2026-12-01T01:56:08.936705Z",
+      "wall_ms": 19340,
+      "model_ms": 19329,
       "prompt_tokens": 3947,
       "completion_tokens": 306,
       "total_tokens": 4253,
@@ -284,22 +380,36 @@
       "role": "suspect.recovery",
       "provider": "cassette:cassette.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:49:39.313621Z",
-      "wall_ms": 21592,
-      "model_ms": 21584,
+      "started_at": "2026-12-01T01:56:28.281455Z",
+      "wall_ms": 19655,
+      "model_ms": 19641,
       "prompt_tokens": 3928,
       "completion_tokens": 302,
       "total_tokens": 4230,
       "usd": 0,
       "ok": true
+    },
+    {
+      "seq": 9,
+      "role": "planner",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:56:47.939917Z",
+      "wall_ms": 2406,
+      "model_ms": 2398,
+      "prompt_tokens": 553,
+      "completion_tokens": 44,
+      "total_tokens": 597,
+      "usd": 0,
+      "ok": true
     }
   ],
   "llm_totals": {
-    "calls": 8,
-    "completion_tokens": 2731,
-    "prompt_tokens": 30088,
-    "total_tokens": 32819,
+    "calls": 9,
+    "completion_tokens": 2775,
+    "prompt_tokens": 30641,
+    "total_tokens": 33416,
     "usd": 0,
-    "wall_ms": 99839
+    "wall_ms": 164239
   }
 }

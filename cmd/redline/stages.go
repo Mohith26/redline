@@ -229,10 +229,18 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 		mc.OK = true
 		mc.Hypothesis = h.ID
 		mc.Class = h.Class
-		if h.Class == "other" || strings.EqualFold(h.PredictedVerdict, "STABLE") || h.Prior < 0.1 {
+		if h.Class == "other" || h.Prior < 0.1 {
 			mc.Dropped = "null hypothesis (agent found nothing)"
 			calls = append(calls, mc)
 			continue
+		}
+		if pv := strings.ToUpper(h.PredictedVerdict); pv == "STABLE" || pv == "DEGRADED_RECOVERED" {
+			// A failure class with cited evidence but a "no failure"
+			// prediction is a malformed prediction, not a null hypothesis:
+			// it is treated as unset, which normalize() turns into the
+			// strictest bad verdict (METASTABLE).
+			mc.Dropped = "predicted_verdict " + pv + " contradicts a failure hypothesis; treated as unset (METASTABLE)"
+			h.PredictedVerdict = ""
 		}
 		calls = append(calls, mc)
 		if h.ID == "" {

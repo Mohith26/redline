@@ -156,3 +156,22 @@ func TestJoinedSpanQuote(t *testing.T) {
 		t.Fatal("altered statement accepted")
 	}
 }
+
+func TestJoinedSpanSemicolonsAndCommas(t *testing.T) {
+	lines := map[int]string{29: "var httpClient = &http.Client{", 30: "\tTimeout: 2 * time.Second,", 31: "\tTransport: &http.Transport{", 32: "\t\tMaxIdleConns:        512,", 33: "\t},", 34: "}",
+		48: "func getSession(user string) (*Session, error) {", 49: "\tsessionsMu.Lock()", 50: "\tdefer sessionsMu.Unlock()"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	for _, q := range []string{
+		`{"evidence":[{"file":"m.go","line":29,"quote":"var httpClient = &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConns: 512}}"}]}`,
+		`{"evidence":[{"file":"m.go","line":48,"quote":"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock();"}]}`,
+	} {
+		if err := validateCitations(context.Background(), []byte(q), read); err != nil {
+			t.Fatalf("real joined code rejected: %v", err)
+		}
+	}
+}
