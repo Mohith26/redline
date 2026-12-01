@@ -259,3 +259,13 @@ func TestErrorContextShowsPatchedLines(t *testing.T) {
 		t.Fatal("context without a position")
 	}
 }
+
+func TestWhitespaceOnlyPatch(t *testing.T) {
+	o := map[string]string{"a.go": "func f() {\n\tx()\n}\n"}
+	if !whitespaceOnly(o, map[string]string{"a.go": "func f() {\n    x()\n}\n"}) {
+		t.Fatal("re-indent not detected")
+	}
+	if whitespaceOnly(o, map[string]string{"a.go": "func f() {\n\ty()\n}\n"}) {
+		t.Fatal("real change flagged")
+	}
+}

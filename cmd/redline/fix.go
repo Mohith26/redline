@@ -264,6 +264,10 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 			fail("edits produced no change")
 			continue
 		}
+		if whitespaceOnly(orig, newFiles) {
+			fail("your edit changed only whitespace or indentation, which does not change behavior; change the code that causes the mechanism")
+			continue
+		}
 		_ = os.WriteFile(filepath.Join(rc.runsDir, fmt.Sprintf("fix.attempt-%d.patch", attempt)), []byte(patch), 0o644)
 		rc.saveFixOriginals(orig)
 		var changed []string
@@ -356,6 +360,23 @@ func (rc *runCtx) restoreFixOriginals() int {
 		return nil
 	})
 	return n
+}
+
+// whitespaceOnly reports whether every changed file differs from the
+// original only in whitespace.
+func whitespaceOnly(orig, after map[string]string) bool {
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	changed := false
+	for f, c := range after {
+		if c == orig[f] {
+			continue
+		}
+		changed = true
+		if squash(c) != squash(orig[f]) {
+			return false
+		}
+	}
+	return changed
 }
 
 var errPosRe = regexp.MustCompile(`([\w./-]+\.(?:go|js|mjs|cjs|py)):(\d+)`)
