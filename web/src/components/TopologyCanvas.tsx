@@ -133,8 +133,17 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
     // neighbours do not overlap.
     let crowd = 1;
     let cardH = 44;
+    let byX = new Map<number, number>();
+    // On a narrow (vertical) stage a layer of several replicas sits side by
+    // side, so each card gets an equal share of the width; below about 80
+    // px it becomes a numbered card (the replica's index, no subtitle).
+    const nodeW = (n: TopologyNode) => {
+      const k = byX.get(n.x ?? -1) ?? 1;
+      if (!vertical() || k <= 2) return cardW();
+      return Math.max(30, Math.min(cardW(), (w - 48) / (k + 1) - 4));
+    };
     const fitCards = (topo: Topology) => {
-      const byX = new Map<number, number>();
+      byX = new Map<number, number>();
       topo.nodes.forEach((n) => byX.set(n.x ?? -1, (byX.get(n.x ?? -1) ?? 0) + 1));
       crowd = Math.max(1, ...byX.values());
       const across = vertical() ? w - 48 : h - 2 * (crowd > 4 ? 30 : 56);
@@ -297,8 +306,8 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
       });
 
       // Nodes.
-      const cw = cardW();
       topo.nodes.forEach((n) => {
+        const cw = nodeW(n);
         const p = pos.get(n.id)!;
         const st = fr?.nodes[n.id]?.state ?? 'up';
         const sat = st === 'saturated' ? 1 : 0;
@@ -333,7 +342,16 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         const label = n.role === 'generator' ? 'rl-load' : n.id;
         const sub = dead ? (st === 'restart' ? 'restarting' : st === 'down' ? 'down' : 'paused') : g > 0.05 ? 'saturated' : roleLabel[n.role] ?? n.role;
         const compactCard = cardH < 40;
-        if (compactCard) {
+        const numbered = cw < 80;
+        if (numbered) {
+          const num = /(\d+)$/.exec(n.id)?.[1] ?? label.slice(0, 2);
+          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(num, x + cw / 2 - 3, y + cardH / 2 + 0.5);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        } else if (compactCard) {
           ctx.font = '600 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
           ctx.textBaseline = 'middle';
           ctx.fillText(clip(ctx, label, cw - 30), x + 10, y + cardH / 2 + 0.5);
@@ -352,7 +370,7 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         }
         // status dot
         ctx.beginPath();
-        ctx.arc(x + cw - 11, compactCard ? y + cardH / 2 : y + 15, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + cw - (numbered ? 7 : 11), compactCard || numbered ? y + cardH / 2 : y + 15, numbered ? 3 : 3.5, 0, Math.PI * 2);
         ctx.fillStyle = dead ? colors.text3 : g > 0.05 ? colors.red : colors.green;
         ctx.fill();
         ctx.globalAlpha = 1;

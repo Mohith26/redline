@@ -284,6 +284,8 @@ export interface FindingView {
   ledger?: RunLedger;
   fix_run?: string;
   fix_run_note?: string;
+  verify_runs?: string[];
+  earlier_verify_runs?: string[];
   provenance: Record<string, unknown>;
 }
 

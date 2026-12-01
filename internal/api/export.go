@@ -37,16 +37,19 @@ type DemoPack struct {
 // DemoSample is one entry of web/public/bundles/index.json. Every number in
 // Title and Detail is copied from Values, which come from the run record.
 type DemoSample struct {
-	Pack          string             `json:"pack"`
-	File          string             `json:"file"`
-	Investigation string             `json:"investigation"`
-	Run           string             `json:"run"`
-	Target        string             `json:"target"`
-	Status        string             `json:"status"`
-	Title         string             `json:"title"`
-	Detail        string             `json:"detail"`
-	FullChain     bool               `json:"full_chain"`
-	Values        map[string]float64 `json:"values"`
+	Pack          string `json:"pack"`
+	File          string `json:"file"`
+	Investigation string `json:"investigation"`
+	Run           string `json:"run"`
+	Target        string `json:"target"`
+	Status        string `json:"status"`
+	Title         string `json:"title"`
+	Detail        string `json:"detail"`
+	FullChain     bool   `json:"full_chain"`
+	// Fix is the recorded VERIFY outcome: "accepted", "rejected", or
+	// "none" when no fix was verified (for example --detect-only).
+	Fix    string             `json:"fix"`
+	Values map[string]float64 `json:"values"`
 }
 
 // ExportPack writes <outDir>/<invID>/pack.json.gz and one
@@ -149,11 +152,20 @@ func sampleFor(inv *Investigation, pack *DemoPack) *DemoSample {
 	}
 	s.Detail = fmt.Sprintf("%d trials; this one %d s recorded, goodput low %.0f%%, at the end %.0f%%",
 		len(inv.Runs), kr.Stats.Rows, s.Values["goodput_min_pct"], s.Values["goodput_tail_pct"])
+	s.Fix = "none"
 	if pack.Finding != nil && pack.Finding.Fix != nil && pack.Finding.Fix.Patch != "" {
-		if v, ok := inv.finding["verify"].(map[string]any); ok {
-			if _, ok := v["repeats"].(float64); ok {
-				s.FullChain = true
+		var v struct {
+			Accepted bool  `json:"accepted"`
+			Repeats  int   `json:"repeats"`
+			Trials   []int `json:"trials"`
+		}
+		if len(pack.Finding.Verify) > 0 && json.Unmarshal(pack.Finding.Verify, &v) == nil && v.Repeats > 0 && len(v.Trials) > 0 {
+			s.FullChain = true
+			s.Fix = "rejected"
+			if v.Accepted {
+				s.Fix = "accepted"
 			}
+			s.Detail += "; fix " + s.Fix + " by VERIFY"
 		}
 	}
 	return s
@@ -166,12 +178,21 @@ type DemoIndex struct {
 	Samples        []DemoSample `json:"samples"`
 }
 
-// WriteIndex writes index.json for the given samples (sorted: full chains
-// first, then by target).
+// WriteIndex writes index.json for the given samples (sorted: an accepted
+// fix first, then other full chains, then by target).
 func WriteIndex(outDir string, samples []DemoSample) error {
+	rank := func(d DemoSample) int {
+		switch {
+		case d.Fix == "accepted":
+			return 0
+		case d.FullChain:
+			return 1
+		}
+		return 2
+	}
 	sort.SliceStable(samples, func(i, j int) bool {
-		if samples[i].FullChain != samples[j].FullChain {
-			return samples[i].FullChain
+		if ri, rj := rank(samples[i]), rank(samples[j]); ri != rj {
+			return ri < rj
 		}
 		return samples[i].Target < samples[j].Target
 	})

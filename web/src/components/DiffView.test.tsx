@@ -22,3 +22,29 @@ describe('DiffView', () => {
     expect(screen.getByText('-1')).toBeInTheDocument();
   });
 });
+
+// fix.patch as the engine writes it: a plain unified diff with no
+// "diff --git" line. The --- and +++ headers name the file; they are not
+// changed lines.
+const plain = `
+--- a/src/back/server.js
++++ b/src/back/server.js
+@@ -12,7 +12,10 @@
+     busy += 1;
+-  return new Promise((resolve) => waiting.push(resolve));
++  if (waiting.length < SLOTS) {
++    waiting.push(new Promise((resolve) => resolve()));
++  }
++  return waiting.shift();
+ }
+`;
+
+describe('DiffView plain unified diff', () => {
+  it('reads the file name from the headers and does not count them', () => {
+    render(<DiffView patch={plain} />);
+    expect(screen.getAllByTestId('diff-file')).toHaveLength(1);
+    expect(screen.getByText('src/back/server.js')).toBeInTheDocument();
+    expect(screen.getByText('+4')).toBeInTheDocument();
+    expect(screen.getByText('-1')).toBeInTheDocument();
+  });
+});

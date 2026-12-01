@@ -20,6 +20,13 @@ interface DemoSample {
   title: string;
   detail: string;
   full_chain: boolean;
+  fix?: 'accepted' | 'rejected' | 'none';
+}
+
+export function fixLabel(d: { fix?: string }): string {
+  if (d.fix === 'accepted') return 'fix accepted';
+  if (d.fix === 'rejected') return 'fix rejected';
+  return 'detect only';
 }
 
 export function StartPage() {
@@ -35,17 +42,27 @@ export function StartPage() {
   const [bundle, setBundle] = useState<ReplayBundle | null>(null);
   const [demos, setDemos] = useState<DemoSample[]>([]);
   const [demoBundle, setDemoBundle] = useState<ReplayBundle | null>(null);
+  const [sel, setSel] = useState(0);
 
   useEffect(() => {
     fetch('/bundles/index.json')
       .then((r) => (r.ok ? r.json() : { samples: [] }))
-      .then(async (j: { samples?: DemoSample[] }) => {
-        const ss = (j.samples ?? []).filter((x) => x.pack);
-        setDemos(ss);
-        if (ss[0]?.file) setDemoBundle(await readBundleFromURL<ReplayBundle>(`/bundles/${ss[0].file}`));
-      })
+      .then((j: { samples?: DemoSample[] }) => setDemos((j.samples ?? []).filter((x) => x.pack)))
       .catch(() => setDemos([]));
   }, []);
+
+  // The stage plays the key run of the selected recorded investigation.
+  useEffect(() => {
+    const d = demos[sel];
+    if (!d?.file) return;
+    let live = true;
+    readBundleFromURL<ReplayBundle>(`/bundles/${d.file}`)
+      .then((b) => live && setDemoBundle(b))
+      .catch(() => live && setDemoBundle(null));
+    return () => {
+      live = false;
+    };
+  }, [demos, sel]);
 
   useEffect(() => {
     api.examples().then((r) => setExamples(r.examples)).catch(() => setExamples([]));
@@ -65,11 +82,18 @@ export function StartPage() {
     ...PREFERRED.map((n) => examples.find((e) => e.name === n)).filter(Boolean),
     ...examples.filter((e) => !PREFERRED.includes(e.name) && !e.name.startsWith('clean')),
   ].slice(0, 4) as Example[];
-  // With no backend (static hosting) the chips still name the demo targets.
+  // With no backend (static hosting) the chips name the recorded demo
+  // targets. A chip fills the input and, when that target has a recorded
+  // investigation, plays it on the stage below.
   const chips: Example[] = fromApi.length
     ? fromApi
-    : PREFERRED.filter((n) => n !== 'retrystorm' || demos.some((d) => d.target === n)).map((n) => ({ name: n, path: `bench/targets/${n}`, description: '' }));
-  const demo = demos[0];
+    : [...PREFERRED.filter((n) => demos.some((d) => d.target === n)), ...demos.map((d) => d.target).filter((n) => !PREFERRED.includes(n))].map((n) => ({ name: n, path: `bench/targets/${n}`, description: '' }));
+  const demo = demos[sel];
+  const pick = (c: Example) => {
+    setTarget(c.path);
+    const i = demos.findIndex((d) => d.target === c.name);
+    if (i >= 0) setSel(i);
+  };
 
   const start = async () => {
     setErr(null);
@@ -127,14 +151,17 @@ export function StartPage() {
           </div>
         )}
         <div className="start-row">
-          {chips.map((c) => (
-            <button key={c.name} type="button" className="ex-chip" onClick={() => setTarget(c.path)} title={c.description}>
-              {c.name}
-            </button>
-          ))}
+          {chips.map((c) => {
+            const d = demos.find((x) => x.target === c.name);
+            return (
+              <button key={c.name} type="button" className={`ex-chip ${d && d === demo ? 'on' : ''}`} onClick={() => pick(c)} title={d ? `${c.description ? `${c.description}. ` : ''}Recorded: ${d.title}` : c.description}>
+                {c.name}
+              </button>
+            );
+          })}
           <span style={{ flex: 1 }} />
-          {demo ? (
-            <Link className="btn ghost" to={`/demo/${demo.pack}`} title={demo.title}>
+          {demos[0] ? (
+            <Link className="btn ghost" to={`/demo/${demos[0].pack}`} title={demos[0].title}>
               Watch a recorded investigation
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 3l4 4-4 4" /></svg>
             </Link>
@@ -152,16 +179,21 @@ export function StartPage() {
           <div className="stage-caption">
             <div>
               <span style={{ fontWeight: 600 }}>{demo.target}</span>
-              <span className="muted"> {demo.title.replace(new RegExp(`^${demo.target},\\s*`), '')}</span>
+              <span className="muted"> {demo.title.replace(new RegExp(`^${demo.target},\\s*`), '')}; {fixLabel(demo)}</span>
             </div>
-            <Link to={`/demo/${demo.pack}/finding`} className="small muted">Open finding</Link>
+            <span style={{ display: 'flex', gap: 14 }}>
+              <Link to={`/demo/${demo.pack}`} className="small muted">Watch it run</Link>
+              <Link to={`/demo/${demo.pack}/finding`} className="small muted">Open finding</Link>
+            </span>
           </div>
           <ReplayPlayer bundle={demoBundle} topoHeight={300} speeds={[1, 4]} compact />
           {demos.length > 1 && (
-            <div className="start-row" style={{ marginTop: 12 }}>
-              <span className="faint small">More recorded investigations:</span>
-              {demos.slice(1).map((d) => (
-                <Link key={d.pack} className="ex-chip" to={`/demo/${d.pack}/finding`} title={d.title}>{d.target}</Link>
+            <div className="start-row" style={{ marginTop: 12 }} data-testid="recorded-list">
+              <span className="faint small">Recorded investigations:</span>
+              {demos.map((d, i) => (
+                <button key={d.pack} type="button" className={`ex-chip ${i === sel ? 'on' : ''}`} onClick={() => setSel(i)} title={d.title}>
+                  {d.target}, {fixLabel(d)}
+                </button>
               ))}
             </div>
           )}
