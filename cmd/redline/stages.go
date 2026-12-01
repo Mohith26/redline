@@ -549,6 +549,7 @@ func (rc *runCtx) summary() map[string]any {
 		"llm_tokens":                 rc.llmTokens,
 		"llm_errors":                 rc.llmErrors,
 		"test_runs_used":             rc.runsUsed,
+		"inconclusive_trials":        inconclusiveTrials[rc],
 		"run_budget":                 rc.runBudget,
 		"runs_to_first_confirmation": rc.firstConfirmRun,
 		"total_trials":               len(rc.trials),

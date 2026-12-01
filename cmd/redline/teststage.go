@@ -282,8 +282,11 @@ func (rc *runCtx) processCandidate(ctx context.Context, c candidate, pre []trial
 	ctrlStable, ctrlRuns := 0, 0
 	signalSeen := false
 	if own.Bad >= 2 || (esc != nil && esc.Bad >= 2) {
-		for _, seed := range []int64{1, 2, 3} {
-			if ctrlStable >= 2 || ctrlRuns-ctrlStable >= 2 {
+		// Controls: an INCONCLUSIVE control is replaced by another seed (at
+		// most 2 extra), like the trigger repeats.
+		ctrlInc := 0
+		for seed := int64(1); seed <= 5; seed++ {
+			if ctrlStable >= 2 || ctrlRuns-ctrlStable >= 2 || ctrlRuns >= 3 || ctrlInc > 2 {
 				break
 			}
 			if rc.budgetLeft() <= 0 {
@@ -294,8 +297,12 @@ func (rc *runCtx) processCandidate(ctx context.Context, c candidate, pre []trial
 			if err != nil {
 				return out, err
 			}
-			ctrlRuns++
 			out.ControlTrials = append(out.ControlTrials, t.N)
+			if t.Verdict.Class == judge.Inconclusive {
+				ctrlInc++
+				continue
+			}
+			ctrlRuns++
 			if t.Verdict.Class == judge.Stable {
 				ctrlStable++
 			}
