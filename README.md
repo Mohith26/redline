@@ -28,6 +28,10 @@ That sentence is where I am headed, not what v0.1.0 already proves. This release
 > - Wild runs on open-source services are partial: baselines only, no candidate findings.
 > - The SREGym metastable drill is unresolved (every trigger run was INCONCLUSIVE).
 
+## Hosted demo
+
+The recorded investigations are hosted as a static site at https://mohith26.github.io/redline/ (GitHub Pages, `gh-pages` branch). It needs no server: everything replays from exported artifacts in your browser. To rebuild and republish it: `scripts/publish_pages.sh` (it runs `pnpm --prefix web build:pages` and pushes `web/dist-pages` to `gh-pages`).
+
 ## What it does
 
 Load tests usually pass. Then production falls over under a mix of conditions that no single test combined, and it stays down after the trigger is gone. That shape is called a metastable failure (Bronson et al., HotOS 2021). Redline hunts for it on a real running service.
