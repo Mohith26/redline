@@ -143,7 +143,7 @@ func TestAgentsLLMReport(t *testing.T) {
 		}
 	}
 	doc := map[string]any{
-		"id": "agents_llm_report", "model": model, "roles": mode, "code_access": codeAccess(), "num_ctx": llm.NumCtx(),
+		"id": "agents_llm_report", "model": model, "prompt_version": agents.SuspectPromptVersion, "roles": mode, "code_access": codeAccess(), "num_ctx": llm.NumCtx(),
 		"calls": n, "schema_valid": sOK, "citation_valid": cOK, "null_hypotheses": nulls,
 		"schema_validity": frac(sOK, n), "citation_accuracy": frac(cOK, n),
 		"citation_exact": exact, "citation_accuracy_exact": frac(exact, n), "classes_by_role": classes,
@@ -165,4 +165,153 @@ func frac(a, b int) float64 {
 		return 0
 	}
 	return float64(a) / float64(b)
+}
+
+// TestHypothesisPrepass records the agent SUSPECT phase (Cartographer, class
+// hunters, single agent, LLM Planner ranking) for every zoo target with no
+// fleet, into the hypotheses cache that `redline run` reuses
+// (REDLINE_HYPOTHESES_CACHE). Work order: team/full, single_agent/full,
+// team/topology, single_agent/topology; 2 workers (at most 2 concurrent
+// Ollama requests). Progress is logged per entry, so a cut-short window
+// shows exactly what was covered.
+//
+//	REDLINE_AGENTS_MODEL=qwen2.5:7b REDLINE_PREPASS_DIR=cassettes/hypotheses \
+//	go test -tags agentsllm -run TestHypothesisPrepass -timeout 100m -v ./cmd/redline/
+func TestHypothesisPrepass(t *testing.T) {
+	model := os.Getenv("REDLINE_AGENTS_MODEL")
+	if model == "" {
+		model = "qwen2.5:7b"
+	}
+	dir := os.Getenv("REDLINE_PREPASS_DIR")
+	if dir == "" {
+		dir = "../../cassettes/hypotheses"
+	}
+	only := os.Getenv("REDLINE_PREPASS_TARGETS") // comma list of target dir names; empty = all
+	plan := os.Getenv("REDLINE_PREPASS_PLAN")    // e.g. "team/full,single_agent/full"; empty = all four
+	if plan == "" {
+		plan = "team/full,single_agent/full,team/topology,single_agent/topology"
+	}
+	cas := filepath.Join("..", "..", "cassettes", "prepass_"+strings.ReplaceAll(model, ":", "_")+".json")
+	base, err := llm.New(llm.Config{Provider: "ollama", Model: model, CassettePath: cas, CassetteMode: "record"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	root := filepath.Join("..", "..", "bench", "targets")
+	ents, _ := os.ReadDir(root)
+	var targets []string
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, e.Name(), "src")); err != nil {
+			continue
+		}
+		if only != "" && !strings.Contains(","+only+",", ","+e.Name()+",") {
+			continue
+		}
+		targets = append(targets, e.Name())
+	}
+	sort.Strings(targets)
+	ctx := context.Background()
+	host := (&runCtx{}).hostCPUs(ctx)
+	type job struct{ target, method, access string }
+	var jobs []job
+	for _, step := range strings.Split(plan, ",") {
+		ma := strings.SplitN(strings.TrimSpace(step), "/", 2)
+		if len(ma) != 2 {
+			continue
+		}
+		for _, tg := range targets {
+			jobs = append(jobs, job{tg, ma[0], ma[1]})
+		}
+	}
+	ch := make(chan job)
+	type done struct {
+		J     job
+		Key   string
+		Cands int
+		Calls int
+		OK    int
+		WallS float64
+		Err   string
+	}
+	res := make(chan done)
+	worker := func() {
+		for j := range ch {
+			t0 := time.Now()
+			d := done{J: j}
+			tdir, _ := filepath.Abs(filepath.Join(root, j.target))
+			ty, err := readTargetYAML(filepath.Join(tdir, "target.yaml"))
+			if err != nil {
+				d.Err = err.Error()
+				res <- d
+				continue
+			}
+			sm, err := intake.Draft(tdir)
+			if err != nil {
+				d.Err = err.Error()
+				res <- d
+				continue
+			}
+			key, tree := suspectCacheKey(tdir, j.method, model, j.access)
+			d.Key = key
+			if _, err := os.Stat(filepath.Join(dir, key+".json")); err == nil {
+				d.Err = "already recorded"
+				res <- d
+				continue
+			}
+			svcs := composeServices(tdir, ty)
+			facts := factsText(ty, ty.Replicas, svcs, len(ty.Dependencies) > 0, ty.Replicas > 1, (&runCtx{target: ty}).lbPolicy(), host)
+			in := suspectInput{TargetDir: tdir, ServiceMap: sm, Facts: facts, CodeAccess: j.access}
+			rec := agentSuspectPhase(ctx, base, model, j.method, in, ty.Entry, j.method+".ollama", 30)
+			rec.Key, rec.TreeHash = key, tree
+			for _, c := range rec.Calls {
+				d.Calls++
+				if c.OK {
+					d.OK++
+				}
+			}
+			d.Cands = len(rec.Candidates)
+			if err := writeJSON(filepath.Join(dir, key+".json"), rec); err != nil {
+				d.Err = err.Error()
+			}
+			d.WallS = time.Since(t0).Seconds()
+			res <- d
+		}
+	}
+	go worker()
+	go worker()
+	go func() {
+		for _, j := range jobs {
+			ch <- j
+		}
+		close(ch)
+	}()
+	var all []done
+	for range jobs {
+		d := <-res
+		all = append(all, d)
+		t.Logf("%s PREPASS %d/%d %s %s/%s key=%s calls=%d ok=%d candidates=%d %.0fs %s", time.Now().Format("15:04:05"), len(all), len(jobs), d.J.target, d.J.method, d.J.access, d.Key, d.Calls, d.OK, d.Cands, d.WallS, d.Err)
+	}
+	b, _ := json.MarshalIndent(map[string]any{"model": model, "prompt_version": agents.SuspectPromptVersion, "finished_at": time.Now().Format(time.RFC3339), "entries": all}, "", "  ")
+	_ = os.WriteFile(filepath.Join(dir, "_prepass_"+strings.ReplaceAll(model, ":", "_")+"_"+time.Now().Format("20060102T150405")+".json"), b, 0o644)
+}
+
+// composeServices lists the target's compose services (what the running
+// fleet would show), falling back to entry + dependencies.
+func composeServices(dir string, ty targetYAML) []string {
+	out, err := runCmdOut(context.Background(), "docker", []string{"compose", "-f", filepath.Join(dir, "compose.yaml"), "config", "--services"}, 30*time.Second)
+	if err == nil {
+		var s []string
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				s = append(s, l)
+			}
+		}
+		if len(s) > 0 {
+			return s
+		}
+	}
+	return append([]string{ty.Entry}, ty.Dependencies...)
 }

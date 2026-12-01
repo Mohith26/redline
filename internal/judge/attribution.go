@@ -27,6 +27,16 @@ import (
 //   pool_exhausted          p99 during trigger >= 5x baseline p99 while the
 //                           entry container's median CPU stays below 50% of
 //                           its limit (requests wait, they do not work).
+//   lock_wait               requests queue on a shared resource the entry
+//                           holds while it waits (a lock held across I/O, a
+//                           semaphore, a tiny pool): during trigger and
+//                           recovery the fleet completes at most 80% of the
+//                           offered load and p99 is >= 5x baseline while the
+//                           entry tier's median CPU stays below 50% of its
+//                           limit (a throughput ceiling that is not CPU).
+//                           pool_exhausted and lock_wait describe the same
+//                           measurable shape; either name is accepted for
+//                           either mechanism.
 //   backlog_after_restart   a restart lever fired in the trigger window and
 //                           goodput fell below 0.5 x G0 after it.
 //   gc_thrash               entry memory >= 90% of its limit while its CPU is
@@ -183,6 +193,8 @@ func evalOne(in SignalInput, sig string) (bool, string) {
 			}
 		}
 		return false, "no entry memory growth or rising recovery latency"
+	case SignalLockWait:
+		return lockWait(in, base, after)
 	case SignalPoolExhausted:
 		bp := medianF(fieldP99(base))
 		tp := medianF(fieldP99(trig))
@@ -342,4 +354,38 @@ func lbSinkhole(ups []UpstreamSeries, a, b int) (bool, string) {
 		return true, fmt.Sprintf("%d s of sinkholing; first: %s", n, best)
 	}
 	return false, fmt.Sprintf("%d s where one upstream drew >= 50%% of requests while failing them (need 3)", n)
+}
+
+// lockWait applies the lock_wait rule (see the table above).
+func lockWait(in SignalInput, base, after []Tick) (bool, string) {
+	bp := medianF(fieldP99(base))
+	ap := medianF(fieldP99(after))
+	if bp <= 0 || ap < 5*bp {
+		return false, fmt.Sprintf("p99 after trigger start %.0f ms vs baseline %.0f ms (< 5x)", ap, bp)
+	}
+	off := medianF(fieldOffered(after))
+	var done []float64
+	for _, t := range after {
+		done = append(done, t.CompletedRPS)
+	}
+	comp := medianF(done)
+	if off <= 0 || comp > 0.8*off {
+		return false, fmt.Sprintf("completed %.0f of %.0f offered req/s (no throughput ceiling)", comp, off)
+	}
+	ti, re := int(in.P.VulnerableEnd), int(in.P.RecoveryEnd)
+	var cpus []float64
+	for _, c := range in.Containers {
+		if !c.Entry || c.CPULimitCores <= 0 {
+			continue
+		}
+		cpus = append(cpus, medianF(window(c.CPUPct, ti, re))/(100*c.CPULimitCores))
+	}
+	if len(cpus) == 0 {
+		return false, "no entry CPU data"
+	}
+	cpu := medianF(cpus)
+	if cpu >= 0.5 {
+		return false, fmt.Sprintf("entry CPU at %.0f%% of its limit (busy, not waiting)", 100*cpu)
+	}
+	return true, fmt.Sprintf("completed %.0f of %.0f offered req/s, p99 %.0f ms vs %.0f ms, entry CPU %.0f%% of limit", comp, off, ap, bp, 100*cpu)
 }

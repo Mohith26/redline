@@ -128,6 +128,7 @@ type trialResult struct {
 	WallS       float64              `json:"wall_s"`
 	Hysteresis  bool                 `json:"hysteresis_probe"`
 	RestartsObs int                  `json:"entry_restarts"`
+	OOMs        []oomEvent           `json:"oom_events,omitempty"`
 
 	ts         *judge.Timeseries
 	proto      judge.Protocol
@@ -311,6 +312,8 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	loadErr := proc.Wait()
 	close(done)
 	swWG.Wait()
+	// End of W: are all entry replicas down (Section 8.2 CRASH_LOOP input)?
+	allDown := rc.allEntryDown(ctx, fleet)
 	if loadErr != nil {
 		stopStats()
 		return tr, fmt.Errorf("rl-load: %v (%s)", loadErr, tailStr(proc.stderr.String(), 300))
@@ -330,7 +333,7 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 		LoadMultiplier: L,
 		RecoveryTailS:  float64(ph.RecoveryTail),
 	}
-	ts := &judge.Timeseries{Ticks: ticks}
+	ts := &judge.Timeseries{Ticks: ticks, AllUpstreamsDownAtEnd: allDown}
 	v := judge.Classify(ts, p, rc.thresholds)
 
 	// 6. Hysteresis probe when not recovered at L.
@@ -376,6 +379,19 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	if tr.RestartsObs > 0 && !tr.restarted {
 		ts.RestartEvents = tr.RestartsObs
 		v = judge.Classify(ts, p, rc.thresholds)
+	}
+	// OOM kills during the trial: an OOM of Redline's own infrastructure
+	// (rl-lb, ingress, toxiproxy) invalidates the trial; a target-service
+	// OOM is a real failure mode and is kept as evidence.
+	if ooms, err := rc.oomEvents(context.Background(), started, time.Now()); err == nil {
+		tr.OOMs = ooms
+		for _, o := range ooms {
+			if o.Infra {
+				v.Class = judge.Inconclusive
+				v.Reason = "infra_oom: " + o.Service + " was OOM-killed during the trial; " + v.Reason
+				break
+			}
+		}
 	}
 	tr.Verdict = v
 	tr.ts = ts
@@ -1074,13 +1090,14 @@ type experimentRecord struct {
 	Verdict         judge.Verdict  `json:"verdict"`
 	Protocol        judge.Protocol `json:"protocol"`
 	Timeseries      string         `json:"timeseries"`
+	OOMs            []oomEvent     `json:"oom_events,omitempty"`
 }
 
 func (rc *runCtx) appendExperiment(tr trialResult) {
 	rec := experimentRecord{InvestigationID: rc.invID, N: tr.N, Kind: tr.Kind, HypothesisID: tr.HypID, Seed: tr.Seed,
 		ArrivalSeed: tr.Seed, TemplateSeed: tr.Seed ^ 0xdead, TriggerOn: tr.TriggerOn, Env: tr.Env, Trigger: tr.Trigger,
 		LoadL: tr.LoadL, Surge: tr.Surge, TriggerS: tr.TriggerS, Profile: rc.profile, StartedAt: tr.StartedAt,
-		LoadT0: tr.LoadT0, WallS: tr.WallS, Events: tr.Events, Verdict: tr.Verdict, Protocol: tr.proto, Timeseries: tr.Path}
+		LoadT0: tr.LoadT0, WallS: tr.WallS, Events: tr.Events, Verdict: tr.Verdict, Protocol: tr.proto, Timeseries: tr.Path, OOMs: tr.OOMs}
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return
@@ -1091,4 +1108,23 @@ func (rc *runCtx) appendExperiment(tr trialResult) {
 	}
 	defer f.Close()
 	_, _ = f.Write(append(b, '\n'))
+}
+
+// allEntryDown reports whether no entry replica is running (exited, dead,
+// restarting, or paused) right now. Used at the end of the recovery window.
+func (rc *runCtx) allEntryDown(ctx context.Context, fleet map[string][]*sandboxContainer) bool {
+	cs := fleet[rc.target.Entry]
+	if len(cs) == 0 {
+		return false
+	}
+	for _, c := range cs {
+		out, err := runCmdOut(ctx, "docker", []string{"inspect", "--format", "{{.State.Running}} {{.State.Paused}} {{.State.Restarting}}", c.ID}, 10*time.Second)
+		if err != nil {
+			continue // unknown counts as down
+		}
+		if strings.TrimSpace(out) == "true false false" {
+			return false
+		}
+	}
+	return true
 }

@@ -131,6 +131,10 @@ func (rc *runCtx) llmLedger() ([]llmCallRec, map[string]any) {
 		calls = append(calls, cp.calls...)
 		cp.mu.Unlock()
 	}
+	return ledgerTotals(calls)
+}
+
+func ledgerTotals(calls []llmCallRec) ([]llmCallRec, map[string]any) {
 	var tok, ptok, ctok int
 	var wall int64
 	usd := 0.0
@@ -143,6 +147,28 @@ func (rc *runCtx) llmLedger() ([]llmCallRec, map[string]any) {
 	}
 	return calls, map[string]any{"calls": len(calls), "prompt_tokens": ptok, "completion_tokens": ctok,
 		"total_tokens": tok, "wall_ms": wall, "usd": usd}
+}
+
+// recordingProvider keeps a per-call ledger without touching run counters
+// (used by the agent SUSPECT phase, live or offline).
+type recordingProvider struct {
+	inner llm.Provider
+	mu    sync.Mutex
+	calls []llmCallRec
+}
+
+func (r *recordingProvider) Name() string { return r.inner.Name() }
+func (r *recordingProvider) Generate(ctx context.Context, req llm.Request) (llm.Response, error) {
+	start := time.Now()
+	resp, err := r.inner.Generate(ctx, req)
+	role, _ := ctx.Value(roleKey{}).(string)
+	r.mu.Lock()
+	r.calls = append(r.calls, llmCallRec{Seq: len(r.calls) + 1, Role: role, Provider: r.inner.Name(), Model: req.Model,
+		StartedAt: start.UTC().Format(time.RFC3339Nano), WallMS: time.Since(start).Milliseconds(), ModelMS: resp.Elapsed,
+		PromptTokens: resp.Tokens.Prompt, CompletionTokens: resp.Tokens.Completion, TotalTokens: resp.Tokens.Total,
+		USD: resp.Usd, OK: err == nil, Error: errStr(err)})
+	r.mu.Unlock()
+	return resp, err
 }
 
 func (rc *runCtx) stepFix(ctx context.Context) error {
@@ -196,7 +222,7 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	rec := fixRecord{Source: "llm." + rc.llmMode, Files: paths}
 	prevErr := ""
 	for attempt := 1; attempt <= 2; attempt++ {
-		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.model, h, orig, prevErr)
+		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prevErr)
 		at := fixAttempt{N: attempt, Rationale: fp.Rationale, Edits: fp.Edits, Tokens: tok.Total}
 		if err != nil {
 			at.Error = err.Error()
@@ -298,4 +324,15 @@ func unifiedDiff(runsDir string, before, after map[string]string) (string, error
 		out.Write(o)
 	}
 	return out.String(), nil
+}
+
+// postModel is the model for the roles that run after a confirmation
+// (Analyst, Reporter, Fixer). REDLINE_POST_MODEL overrides --model, so a run
+// whose suspects came from recorded output of one model can use another
+// local model that is available now; every call's model is in llm_calls.json.
+func (rc *runCtx) postModel() string {
+	if m := os.Getenv("REDLINE_POST_MODEL"); m != "" {
+		return m
+	}
+	return rc.model
 }

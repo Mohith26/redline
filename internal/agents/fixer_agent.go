@@ -81,11 +81,12 @@ func ProposeFix(ctx context.Context, p llm.Provider, model string, h types.Hypot
 		fmt.Fprintf(&b, "\nYour previous proposal failed with this error; fix it:\n%s\n", truncate(prevErr, 1500))
 	}
 	b.WriteString("\nReturn the fix JSON.")
-	if llm.HasSecret(b.String()) {
-		// Constraint 5: never send secret-like text to a model (or a cassette).
-		return FixProposal{}, llm.Tokens{}, errors.New("fixer: refusing to send source with secret-like content to the model")
+	if llm.HasHighConfidenceSecret(b.String()) {
+		// Constraint 5: never send a credential to a model (or a cassette).
+		return FixProposal{}, llm.Tokens{}, errors.New("fixer: refusing to send source containing a credential-shaped string to the model")
 	}
-	req := llm.Request{Model: model, System: fixerSystem, User: b.String(), Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: fixSchema, MaxTokens: 2000}
+	userText, _ := llm.RedactValues(b.String())
+	req := llm.Request{Model: model, System: fixerSystem, User: userText, Temperature: 0, Seed: 1, FormatJSON: true, JSONSchema: fixSchema, MaxTokens: 2000}
 	resp, err := p.Generate(ctx, req)
 	if err != nil {
 		return FixProposal{}, llm.Tokens{}, err
@@ -96,7 +97,10 @@ func ProposeFix(ctx context.Context, p llm.Provider, model string, h types.Hypot
 	}
 	fp.Rationale = llm.Redact(fp.Rationale)
 	for _, e := range fp.Edits {
-		if llm.HasSecret(e.Replace) {
+		// Reject an edit that introduces a credential or a secret-looking
+		// assignment the code did not already have, or that copies a
+		// redaction marker into the source.
+		if llm.HasHighConfidenceSecret(e.Replace) || strings.Contains(e.Replace, "[REDACTED]") || (llm.HasSecret(e.Replace) && !llm.HasSecret(e.Find)) {
 			return FixProposal{Rationale: fp.Rationale}, resp.Tokens, errors.New("fixer: proposed edit contains secret-like text; rejected")
 		}
 	}
