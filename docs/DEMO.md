@@ -1,37 +1,104 @@
-<!-- inputs: viewport_w=1440, viewport_h=900 -->
+<!-- inputs: default_port=7070, viewport_w=1440, viewport_h=900 -->
 
-# Redline demo (three minutes)
+# How to demo Redline
 
-This is the script for the video and for walking an interviewer through Redline. The script holds no literal results. Every number I say out loud is read from a results file at recording time; the placeholders below name the file and field. If a field is missing or a study is pending, I say "pending" and move on. I do not round up, and I do not say a number I cannot point to.
+Three demos, from cheapest to most real. The first needs no Docker and no model, so it always works. Every number I say out loud comes from a file on screen or in `results/`; if a field is missing, I say "pending".
 
-## Before recording
+Investigation ids written as `<DEMO_ID_...>` are placeholders for recorded runs that are not committed yet. The ids that are committed today are listed in `results/web_demo_bundles.json`.
 
-1. `make build`
-2. Pick a recorded `mailgate` investigation directory (from `redline run bench/targets/mailgate --export-scenarios .redline/scenarios.yaml`). Prefer one whose `finding.json` status is CONFIRMED. If none is confirmed, the finding page will say "Not confirmed", and I say that on camera instead of cutting it.
-3. `./bin/redline serve --runs-dir <runs dir>` and open the start page at 1440 by 900, dark theme.
-4. Open `results/S4.json` and, once it exists, `results/S1.json` in an editor off screen, so I read numbers from the files.
+## Setup (once)
 
-## Script
+```sh
+git clone https://github.com/Mohith26/redline.git && cd redline
+make build
+./bin/redline --help
+```
 
-| time | screen | what I do and say |
-|---|---|---|
-| 0:00 | Start page (`/`) | Paste `bench/targets/mailgate`. "This is a toy mail gateway with the same failure shape as the one described in Microsoft's public report for the Nov 12 outage. It is not Microsoft's system." |
-| 0:20 | Investigation page (`/investigation/<id>`), left side | The topology appears, particles flow, the goodput line is steady. "Redline built it, put the gateway behind its own load balancer, and is driving open-loop traffic, so a slow service cannot slow the load down." |
-| 0:40 | Investigation page, Case Board on the right | Point at the lock card: its one-line claim and the cited code line. "A local model read the code and named a suspect. It cites the file and line, and Redline checks the quote is really there." |
-| 1:00 | Investigation page, then Finding page `#replay` | Skip ahead through testing (recorded). The card turns to the judge's status. On the collapse replay: trigger band on, trigger band off, and the goodput line staying flat after the trigger ends. "That flat line after the trigger is gone is the metastable signature. The judge, not the model, made this call." |
-| 1:40 | Finding page `#edgemap`, then the core study at the bottom of `/bench` | The core-count story, read from `results/S4.json`: goodput at 8 cores at `rows[cores=8].goodput_1_0x` and `rows[cores=8].goodput_1_4x`, versus 2 cores at the same loads (`rows[cores=2]`). Then the traced redline tuple from the run's `edge_trace.json`. If S4 has not been re-run on the current protocol, I say "first measurement, re-run pending". |
-| 2:10 | Finding page `#fix` | The diff from `fix.patch`, then the fix overlay on the replay. Read `verify.json`: accepted or rejected, and the reason as written. If the fix was rejected, I say so. |
-| 2:35 | Bench page (`/bench`) | "Here is how often each method found planted bugs, and what it cost." Read recall per method and the false positives on controls from `results/S1.json`. Close with what the agents did and did not add, from the same file. If `results/S1.json` does not exist yet, I say the benchmark is pending and show nothing as a result. |
-| 2:55 | Finding page footer | "Everything you saw ran locally. Model spend was zero dollars." |
+## (a) Offline demo: recorded investigations, no backend work
 
-## If something is not ready
+```sh
+./bin/redline serve                  # http://127.0.0.1:7070
+```
 
-- **No confirmed mailgate finding.** Use the recorded `retrystorm` bundle in replay mode (`/replay`, choose a shipped bundle). It needs no backend. Say what it is: a recorded run, with its verdict as recorded.
-- **Live run too slow.** The script already uses a recorded run from 1:00 on. Never speed up or edit a replay's timeline.
-- **A number differs from an earlier take.** Use the number in the file today.
+Open these in a browser at 1440 by 900:
+
+| what | URL |
+|---|---|
+| sinkhole, recorded sweep investigation (committed) | `http://127.0.0.1:7070/demo/inv_20261130223029_52897` |
+| its finding page | `http://127.0.0.1:7070/demo/inv_20261130223029_52897/finding` |
+| timeoutcascade, recorded sweep investigation (committed) | `http://127.0.0.1:7070/demo/inv_20261130225643_93034` |
+| timeoutcascade full chain (team, trace, fix, verify) | `http://127.0.0.1:7070/demo/<DEMO_ID_TIMEOUTCASCADE>` |
+| mailgate recorded investigation | `http://127.0.0.1:7070/demo/<DEMO_ID_MAILGATE>` |
+| replay mode (load any shipped bundle) | `http://127.0.0.1:7070/replay` |
+
+`/demo/<id>` plays a static pack from `web/public/bundles/<id>/pack.json.gz`, built into the binary, so it works on any machine. The same bundles also read in the terminal:
+
+```sh
+./bin/redline replay web/public/bundles/inv_20261130223029_52897/005-screen.replay.json.gz
+```
+
+What to point at: the topology with replicas greying out when a lever hits them, the trigger band on the goodput line, the line after the band (recovered, or flat), and the trial list on the finding page with each trial's verdict. The two committed packs are CONFIRMED_UNEXPLAINED: sweep search found the collapse but carries no mechanism, which is the honest label.
+
+## (b) Live run on sinkhole (needs Docker)
+
+`sinkhole` is the fastest demo target: least-connections balancing sends most traffic to a replica that fails fast while it restarts.
+
+```sh
+# terminal 1: the web app, reading the same runs directory
+./bin/redline serve --runs-dir runs
+
+# terminal 2: the investigation (Docker, roughly 15 to 30 minutes, not timed)
+./bin/redline run bench/targets/sinkhole --method sweep --profile fast --runs-dir runs
+```
+
+<!-- inputs: run_minutes_estimate_low=15, run_minutes_estimate_high=30 -->
+
+The run prints `redline: investigation=<id>`. Open `http://127.0.0.1:7070/investigation/<id>` to watch it live over SSE, then `/finding/<id>` when it ends. You can also start a run from the start page when `serve` has `--runs-dir`.
+
+To show the agent team instead of search, without depending on a live model, reuse the recorded `qwen2.5:7b` hypotheses:
+
+```sh
+REDLINE_HYPOTHESES_CACHE=cassettes/hypotheses \
+  ./bin/redline run bench/targets/sinkhole --method team --profile fast --runs-dir runs
+```
+
+If the host is busy, trials wait for the load average to drop (`REDLINE_MAX_HOST_LOAD`, default 12) and a trial the host still spoils is INCONCLUSIVE and replaced. That is the judge doing its job, not a hang.
+
+## (c) The CI gate: `redline check`
+
+`redline check` reruns the repro and the edge probe that a confirmed run exported, and fails closed. This is the sequence recorded in `results/S_check_mailgate.json`, on a scratch copy so the repo stays clean:
+
+```sh
+REPO=$PWD; R=$REPO/bin/redline; J="--judge-config $REPO/configs/judge.yaml"
+rm -rf /tmp/mg && cp -R bench/targets/mailgate /tmp/mg
+$R run /tmp/mg --method extractor --profile fast --runs-dir runs \
+  --export-scenarios /tmp/mg/.redline/scenarios.yaml
+
+# the hand-written fix used in the recorded check
+python3 -c "import json;print(json.load(open('results/S_check_mailgate.json'))['developer_fix']['patch'])" > /tmp/mg-fix.patch
+
+cd /tmp/mg
+$R check $J                 # unchanged code: PASS (the bug reproduces as recorded)
+patch -p1 < /tmp/mg-fix.patch
+$R check $J --update        # record the fixed verdicts
+$R check $J                 # fixed code: PASS
+patch -R -p1 < /tmp/mg-fix.patch
+$R check $J                 # fix reverted: FAIL
+```
+
+The run needs a confirmed finding to export anything; if it ends UNRESOLVED, say so and use the recorded result file instead. The fix is hand-written because the Fixer's patch for mailgate crashed the service. In the recorded run the reverted check failed closed on an INCONCLUSIVE rerun rather than on a clean "verdict worsened"; say that too.
+
+## A three-minute walkthrough
+
+1. Start page: "Load tests pass, then production falls over under a mix of conditions and stays down after the trigger is gone. Redline searches for that on the real service."
+2. `/demo/inv_20261130223029_52897`: the fleet behind Redline's own balancer, open-loop traffic, a trigger band, and the goodput line. "The judge, not a model, decides the verdict, from goodput alone, with repeats and a control run that has the trigger off."
+3. Finding page: the trial list and the verdict chips. "This one is a collapse that recovered. Sweep search found it, so it carries no mechanism, and the page says so."
+4. `<DEMO_ID_TIMEOUTCASCADE>` finding page: the agent's hypothesis card with its cited line, the edge, the Fixer's patch, and the verify result as written in `verify.json`. If the fix was rejected, say why.
+5. Close with the status box from the README: what works, and that the benchmark comparing agents to plain search has not run yet.
 
 ## What not to say
 
-- That Redline reproduces Microsoft's systems, or that I know anything about them beyond the public report.
-- That the agents beat plain search, unless `results/S1.json` shows it.
-- That a finding in third-party code is a real bug. It is a candidate until the maintainers confirm.
+- That Redline reproduces Microsoft's systems. `mailgate` is a toy service with the same failure shape as the one described in Microsoft's public report.
+- That the agents beat plain search. There is no measurement yet.
+- That a candidate in third-party code is a real bug.
+- Any number not in a file you can point to.
