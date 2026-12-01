@@ -1,0 +1,374 @@
+{
+  "study": "S6 wild run (spec Sections 2.2 S2 and 15 S6)",
+  "status_note": "Anything Redline flags on these services is a candidate finding only (constraint 7). Nothing was reported to maintainers.",
+  "engine_commit": "81458c127db0e06ac25046172d4e1cf7979d3362",
+  "engine_note": "redline and rl-load built from ws/wild, whose cmd/ and internal/ equal main 81458c1",
+  "baseline_source": "results/S6_baseline.json",
+  "baseline_command": "go test -tags=wildvalidate -run TestWildBaseline -timeout 120m -v ./bench/wild/ -args --targets=openfga,postgrest,dex,memos,hasura --repeats=3 --out=results/S6_baseline.json",
+  "generator": "python3 bench/wild/s6_report.py",
+  "services": {
+    "openfga": {
+      "source": "https://github.com/openfga/openfga",
+      "tag": "v1.23.0",
+      "commit": "d67ba7b1d2eaf945cffab3a9129ca1a4c7ad5251",
+      "image": "openfga/openfga:v1.23.0",
+      "license": "Apache-2.0 (see LICENSE.md)",
+      "target_config": "bench/wild/openfga/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 200,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 12.721,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.053475935828877004,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 5.211,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.06796116504854369,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 7.1,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.14622641509433962,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [
+        {
+          "investigation_id": "inv_20261130235143_64798",
+          "command": "/tmp/rl-wild/bin/redline run bench/wild/openfga --method team --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/openfga-team.log",
+          "method": "team",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 12,
+            "verdict": "STABLE",
+            "wall_s": 89
+          },
+          "candidates": 0,
+          "test_runs_used": 0,
+          "total_trials": 1,
+          "trial_verdict_counts": {
+            "STABLE": 1
+          },
+          "llm_calls": 0,
+          "llm_errors": 0,
+          "llm_tokens": 0,
+          "model_call_errors": [
+            "agents: refusing to send prompt with secret-like content"
+          ],
+          "outcomes": [],
+          "finding_hypothesis": null,
+          "wall_s": 96
+        }
+      ],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": null
+    },
+    "dex": {
+      "source": "https://github.com/dexidp/dex",
+      "tag": "v2.46.1",
+      "commit": "75eb19238e10fc4750e7efb05a4031b254b04029",
+      "image": "ghcr.io/dexidp/dex:v2.46.1",
+      "license": "Apache-2.0 (see LICENSE.md)",
+      "target_config": "bench/wild/dex/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 150,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 29.699,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.16455696202531644,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.176,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.014814814814814815,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.698,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.013157894736842105,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": null
+    },
+    "postgrest": {
+      "source": "https://github.com/PostgREST/postgrest",
+      "tag": "v13.0.8",
+      "commit": "f9e1af2fa55dbc9f505e11814aaf90ddf7ec3659",
+      "image": "postgrest/postgrest:v13.0.8",
+      "license": "MIT (see LICENSE.md)",
+      "target_config": "bench/wild/postgrest/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 300,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 3.91,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.02912621359223301,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 6.698,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.08934707903780069,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 4.27,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.3227848101265823,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": null
+    },
+    "memos": {
+      "source": "https://github.com/usememos/memos",
+      "tag": "v0.31.0",
+      "commit": "2b2192d4e153bd04f1d325b60fd880cf00d68b01",
+      "image": "neosmemo/memos:0.31.0",
+      "license": "MIT (see LICENSE.md)",
+      "target_config": "bench/wild/memos/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 150,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "INCONCLUSIVE",
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "INCONCLUSIVE",
+            "seed": 1,
+            "G0": 0.8362068965517241,
+            "min_G": 0,
+            "G_rec": 0,
+            "p0_ms": 930.987,
+            "baseline_cv": 0.5349876870503883,
+            "generator_lag_max": 0.6232876712328768,
+            "reason": "baseline noisy or generator lag too high"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 9.515,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.05755395683453238,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 14.409,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.0390625,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 4,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 5.811,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.019736842105263157,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": null
+    },
+    "hasura": {
+      "source": "https://github.com/hasura/graphql-engine",
+      "tag": "v2.51.9",
+      "commit": "ff4c853daf2a5b01bc59d8b6e8e2ac3885dcf722",
+      "image": "hasura/graphql-engine:v2.51.9-ce",
+      "license": "Apache-2.0 (the `server/` engine; the community-edition image is used, not the EE binary) (see LICENSE.md)",
+      "target_config": "bench/wild/hasura/target.yaml",
+      "baseline": {
+        "replicas": 4,
+        "baseline_rps": 200,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 3.395,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.02564102564102564,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.366,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.027777777777777776,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 6.558,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.05025125628140704,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": null
+    }
+  }
+}
