@@ -109,6 +109,21 @@ func (s *Server) streamRecorded(w http.ResponseWriter, f http.Flusher, r *http.R
 	top, _ := replay.TopologyFromRunDir(inv.dir)
 	slo := targetSLO(inv.dir)
 	for _, ri := range inv.Runs {
+		if ri.trial != nil {
+			b, err := trialBundle(inv, &ri, top)
+			if err != nil {
+				continue
+			}
+			items = append(items, tlItem{at: ri.started, event: "run", data: ri})
+			base := ri.loadT0
+			for i, tk := range ri.trial.Ticks {
+				at := base.Add(time.Duration(i) * time.Second)
+				items = append(items, tlItem{at: at, event: "frame", data: frameMsg{
+					Run: ri.ID, I: i, T: at.Sub(inv.created).Seconds(), Goodput: b.Goodput[i][1],
+					Offered: tk.OfferedRPS, P99MS: tk.P99MS, Frame: b.Frames[i]}})
+			}
+			continue
+		}
 		rows, err := replay.ReadAgg(ri.path)
 		if err != nil {
 			continue
