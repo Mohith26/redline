@@ -175,3 +175,22 @@ func TestJoinedSpanSemicolonsAndCommas(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedCommentAndWrongFile(t *testing.T) {
+	src := map[string]map[int]string{"src/main.go": {13: "// index is the product index this node serves from, fetched from object", 14: "// storage after start.", 15: "var index atomic.Pointer[map[int]string]"}}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := src[f][l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	c := []byte(`{"evidence":[{"file":"src/main.go","line":13,"quote":"// index is the product index this node serves from, fetched from object storage after start."}]}`)
+	if err := validateCitations(context.Background(), c, read); err != nil {
+		t.Fatalf("wrapped comment rejected: %v", err)
+	}
+	w := []byte(`{"evidence":[{"file":"main.go","line":15,"quote":"var index atomic.Pointer[map[int]string]"}]}`)
+	fixed, n := repairCitations(context.Background(), w, read, "src/main.go")
+	if n != 1 || validateCitations(context.Background(), fixed, read) != nil {
+		t.Fatalf("wrong file not repaired: %s", fixed)
+	}
+}

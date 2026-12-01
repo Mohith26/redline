@@ -193,7 +193,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 	} else {
 		excerpts, shown = numberedExcerpts(in.TargetDir, suspectFilesFromMap(in.ServiceMap), excerptBudget())
 	}
-	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true}
+	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true, Files: shown}
 	smBytes, _ := json.Marshal(in.ServiceMap)
 	var cands []candidate
 	var calls []modelCall

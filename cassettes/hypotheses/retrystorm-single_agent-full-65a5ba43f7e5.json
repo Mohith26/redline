@@ -5,7 +5,7 @@
   "model": "qwen2.5:7b",
   "code_access": "full",
   "prompt_version": "v4",
-  "recorded_at": "2026-11-30T20:41:30-05:00",
+  "recorded_at": "2026-11-30T21:24:59-05:00",
   "servicemap": {
     "services": [
       {
@@ -65,12 +65,12 @@
     {
       "role": "suspect.all",
       "ok": false,
-      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1\n- at '/trigger/load': maximum: got 100, want 10",
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/trigger/load': maximum: got 100, want 10",
       "dropped": "invalid output dropped (schema)",
       "schema_ok": false,
       "citation_ok": false,
       "citation_exact": false,
-      "raw_tail": "ies, causing the edge and api services to exceed their timeout limits and fail, resulting in 502 and 503 errors being returned to the client.\",\n  \"class\": \"retry_timeout\",\n  \"env\": {\n    \"PORT\": \"8080\",\n    \"STORE_URL\": \"http://store:8082\",\n    \"API_URL\": \"http://api:8081\"\n  },\n  \"trigger\": {\n    \"duration_s\": 10,\n    \"load\": 100\n  },\n  \"predicted_verdict\": \"CRASH_LOOP\",\n  \"signals\": [\n    \"502 Bad Gateway\",\n    \"503 Service Unavailable\"\n  ],\n  \"falsifier\": \"Increase the timeout in the edge and api services to match or exceed the in-flight request latency in the store service.\",\n  \"prior\": 3\n}"
+      "raw_tail": " store service.\",\"id\":\"hyp_retry_timeout\",\"mechanism\":\"The `callAPI` and `callStore` functions in the edge and api services use a fixed timeout of 1500ms and 500ms respectively, which are shorter than the 2000ms and 1000ms required to handle the in-flight requests in the store service. This can lead to frequent retries, causing the edge and api services to exceed their timeout limits and fail, resulting in 502 and 503 errors being returned to the client.\",\"predicted_verdict\":\"CRASH_LOOP\",\"prior\":0.3,\"signals\":[\"502 Bad Gateway\",\"503 Service Unavailable\"],\"trigger\":{\"duration_s\":10,\"load\":100}}"
     }
   ],
   "llm_calls": [
@@ -79,8 +79,8 @@
       "role": "suspect.all",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:41:30.210349Z",
-      "wall_ms": 19999,
+      "started_at": "2026-12-01T02:24:59.689394Z",
+      "wall_ms": 0,
       "model_ms": 19966,
       "prompt_tokens": 3892,
       "completion_tokens": 438,
@@ -95,6 +95,6 @@
     "prompt_tokens": 3892,
     "total_tokens": 4330,
     "usd": 0,
-    "wall_ms": 19999
+    "wall_ms": 0
   }
 }

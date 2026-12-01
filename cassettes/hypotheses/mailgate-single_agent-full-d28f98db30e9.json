@@ -1,0 +1,96 @@
+{
+  "key": "mailgate-single_agent-full-d28f98db30e9",
+  "tree_hash": "c05986c2316d7798",
+  "method": "single_agent",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T21:24:58-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "gateway",
+        "replicas": 1,
+        "port": 8080,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "lock",
+            "name": "sync.Mutex",
+            "evidence": "src/gateway/main.go:22"
+          },
+          {
+            "kind": "timeout",
+            "name": "2",
+            "evidence": "src/gateway/main.go:30"
+          },
+          {
+            "kind": "timeout",
+            "name": "60",
+            "evidence": "src/gateway/main.go:34"
+          },
+          {
+            "kind": "timeout",
+            "name": "3",
+            "evidence": "src/gateway/main.go:171"
+          }
+        ]
+      },
+      {
+        "name": "mailbox",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go"
+      }
+    ],
+    "edges": [
+      {
+        "from": "gateway",
+        "to": "mailbox",
+        "proto": "tcp"
+      }
+    ],
+    "routes": null
+  },
+  "fleet_facts": "entry service: gateway, running replicas: 6\nservices: gateway, mailbox\nbaseline load: 130 requests/s, SLO 500 ms, client retry max=3 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/gateway/main.go"
+  ],
+  "candidates": null,
+  "model_calls": [
+    {
+      "role": "suspect.all",
+      "ok": false,
+      "error": "agents: citation check: quote \"func registerNonce(user string, nonce uint64) error\" not found near gateway.go:65",
+      "dropped": "invalid output dropped (citation check)",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": ",\"line\":65,\"quote\":\"func registerNonce(user string, nonce uint64) error\"},{\"file\":\"gateway.go\",\"line\":98,\"quote\":\"w.Header().Set(\\\"Content-Type\\\", \\\"application/json\\\")\"},{\"file\":\"gateway.go\",\"line\":126,\"quote\":\"w.WriteHeader(resp.StatusCode)\"}],\"falsifier\":\"Set the mailbox URL to a non-existent or unreachable endpoint and observe if the gateway retries the request or returns a consistent error.\",\"id\":\"hyp_0001\",\"mechanism\":\"Potential Information Disclosure\",\"predicted_verdict\":\"CRASH_LOOP\",\"prior\":0.3,\"signals\":[\"HTTP_502\",\"HTTP_503\"],\"trigger\":{\"duration_s\":20,\"method\":\"POST\",\"url\":\"/send\"}}"
+    }
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "suspect.all",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:24:58.956457Z",
+      "wall_ms": 1,
+      "model_ms": 16435,
+      "prompt_tokens": 2050,
+      "completion_tokens": 304,
+      "total_tokens": 2354,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 1,
+    "completion_tokens": 304,
+    "prompt_tokens": 2050,
+    "total_tokens": 2354,
+    "usd": 0,
+    "wall_ms": 1
+  }
+}

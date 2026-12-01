@@ -111,6 +111,10 @@ type Runner struct {
 	LastExact       bool
 	// LastRedactions counts secret-looking values redacted from the last prompt.
 	LastRedactions int
+	// Files lists the source files the agent was shown; repair may move a
+	// citation whose file does not exist to the one shown file holding the
+	// quote.
+	Files []string
 }
 
 // Call executes one agent role end to end: build prompt, call model, validate
@@ -177,7 +181,7 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 		err := validateCitations(ctx, raw, r.FileReader)
 		r.LastExact = err == nil
 		if err != nil && r.RepairCitations {
-			if fixed, n := repairCitations(ctx, raw, r.FileReader); n > 0 {
+			if fixed, n := repairCitations(ctx, raw, r.FileReader, r.Files...); n > 0 {
 				if err2 := validateCitations(ctx, fixed, r.FileReader); err2 == nil {
 					r.LastRepaired = n
 					return fixed, nil
@@ -228,7 +232,7 @@ func stripLinePrefixes(raw []byte) []byte {
 
 // repairCitations corrects line numbers of quotes that match exactly one
 // line of the cited file (first non-blank quoted line, >= 12 characters).
-func repairCitations(ctx context.Context, raw []byte, read func(ctx context.Context, file string, line int) (string, error)) ([]byte, int) {
+func repairCitations(ctx context.Context, raw []byte, read func(ctx context.Context, file string, line int) (string, error), shown ...string) ([]byte, int) {
 	var h map[string]any
 	if json.Unmarshal(raw, &h) != nil {
 		return raw, 0
@@ -260,18 +264,33 @@ func repairCitations(ctx context.Context, raw []byte, read func(ctx context.Cont
 		if len(first) < 12 {
 			continue
 		}
-		hit, hits := 0, 0
-		for i := 1; i <= 5000; i++ {
-			t, err := read(ctx, file, i)
-			if err != nil {
-				break
-			}
-			if strings.TrimSpace(t) != "" && containsFold(t, first) {
-				hit, hits = i, hits+1
+		// The cited file first; if it does not exist, every shown file.
+		files := []string{file}
+		exists := false
+		for i := 1; i <= 50 && !exists; i++ {
+			_, err := read(ctx, file, i)
+			exists = err == nil
+		}
+		if !exists {
+			files = shown
+		}
+		hitFile, hit, hits := "", 0, 0
+		for _, f := range files {
+			misses := 0
+			for i := 1; i <= 5000 && misses < 50; i++ {
+				t, err := read(ctx, f, i)
+				if err != nil {
+					misses++
+					continue
+				}
+				misses = 0
+				if strings.TrimSpace(t) != "" && containsFold(t, first) {
+					hitFile, hit, hits = f, i, hits+1
+				}
 			}
 		}
-		if hits == 1 && float64(hit) != line {
-			m["line"] = hit
+		if hits == 1 && (float64(hit) != line || hitFile != file) {
+			m["line"], m["file"] = hit, hitFile
 			n++
 		}
 	}
@@ -501,7 +520,7 @@ var trailingComma = regexp.MustCompile(`,([}\])])`)
 // of the whitespace-normalized source from 3 lines before the cited line to
 // 30 lines after it.
 func joinedSpanMatches(ctx context.Context, read func(ctx context.Context, file string, line int) (string, error), file string, line int, q string) bool {
-	nq := normCode(q)
+	nq := normCode(stripCommentMarker(q))
 	if len(nq) < 20 {
 		return false
 	}
@@ -514,8 +533,20 @@ func joinedSpanMatches(ctx context.Context, read func(ctx context.Context, file 
 		if err != nil {
 			continue
 		}
-		b.WriteString(t)
+		b.WriteString(stripCommentMarker(t))
 		b.WriteString(" ")
 	}
-	return strings.Contains(normCode(b.String()), nq)
+	return strings.Contains(normCode(b.String()), normCode(stripCommentMarker(q)))
+}
+
+// stripCommentMarker removes a leading line-comment marker, so a comment that
+// wraps over several lines can be quoted as one sentence.
+func stripCommentMarker(s string) string {
+	t := strings.TrimSpace(s)
+	for _, m := range []string{"//", "#", "*", "/*"} {
+		if strings.HasPrefix(t, m) {
+			return strings.TrimSpace(strings.TrimPrefix(t, m))
+		}
+	}
+	return s
 }

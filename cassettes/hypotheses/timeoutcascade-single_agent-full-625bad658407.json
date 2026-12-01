@@ -5,7 +5,7 @@
   "model": "qwen2.5:7b",
   "code_access": "full",
   "prompt_version": "v4",
-  "recorded_at": "2026-11-30T20:42:02-05:00",
+  "recorded_at": "2026-11-30T21:25:00-05:00",
   "servicemap": {
     "services": [
       {
@@ -111,8 +111,8 @@
       "role": "suspect.all",
       "provider": "cassette:prepass_qwen2.5_7b.json",
       "model": "qwen2.5:7b",
-      "started_at": "2026-12-01T01:42:02.595348Z",
-      "wall_ms": 12758,
+      "started_at": "2026-12-01T02:25:00.949534Z",
+      "wall_ms": 0,
       "model_ms": 12734,
       "prompt_tokens": 2931,
       "completion_tokens": 312,
@@ -127,6 +127,6 @@
     "prompt_tokens": 2931,
     "total_tokens": 3243,
     "usd": 0,
-    "wall_ms": 12758
+    "wall_ms": 0
   }
 }
