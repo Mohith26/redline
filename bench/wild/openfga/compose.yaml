@@ -1,0 +1,49 @@
+# OpenFGA v1.23.0 (official image, default config) with its Postgres datastore.
+# migrate and seed are one-shot jobs; Redline scales the openfga service.
+services:
+  openfga:
+    image: openfga/openfga:v1.23.0@sha256:2a1b4ef95f2f27e6d420f11cf14390b4f537e699de8d18b6a07d8b355e11cf02
+    command: run
+    labels: {redline.managed: "true"}
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: "postgres://fga:fga@db:5432/fga?sslmode=disable"
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+      OPENFGA_LOG_LEVEL: warn
+    ports: ["8080:8080"]
+    cpus: 1.0
+    mem_limit: 192m
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  migrate:
+    image: openfga/openfga:v1.23.0@sha256:2a1b4ef95f2f27e6d420f11cf14390b4f537e699de8d18b6a07d8b355e11cf02
+    command: migrate
+    labels: {redline.managed: "true"}
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: "postgres://fga:fga@db:5432/fga?sslmode=disable"
+    depends_on:
+      db: {condition: service_healthy}
+  seed:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    labels: {redline.managed: "true"}
+    entrypoint: ["/bin/sh", "/seed/seed.sh"]
+    environment:
+      PGPASSWORD: fga
+    volumes: ["./seed:/seed:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  db:
+    expose: ["5432"]
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: fga
+      POSTGRES_PASSWORD: fga
+      POSTGRES_DB: fga
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fga"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    mem_limit: 512m

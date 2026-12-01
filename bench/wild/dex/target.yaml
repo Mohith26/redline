@@ -1,0 +1,13 @@
+name: dex
+entry: dex
+port: 5556
+replicas: 6
+dependencies: [db]
+traffic:
+  baseline_rps: 150
+  mix:
+    - {method: GET, path: "/auth?client_id=example-app&redirect_uri=http%3A%2F%2F127.0.0.1%3A5555%2Fcallback&response_type=code&scope=openid&state={word}{user}", weight: 0.6}
+    - {method: GET, path: "/keys", weight: 0.2}
+    - {method: GET, path: "/.well-known/openid-configuration", weight: 0.2}
+  slo_ms: 300
+  client_retry: {max: 1, backoff: none, timeout_ms: 1000}

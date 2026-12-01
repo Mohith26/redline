@@ -1,0 +1,13 @@
+name: hasura
+entry: hasura
+port: 8080
+replicas: 4
+dependencies: [db]
+traffic:
+  baseline_rps: 200
+  mix:
+    - {method: GET, path: "/api/rest/authors/{user}/posts", weight: 0.45}
+    - {method: GET, path: "/api/rest/authors/{user}", weight: 0.35}
+    - {method: GET, path: "/api/rest/search?q={word}%25", weight: 0.2}
+  slo_ms: 300
+  client_retry: {max: 1, backoff: none, timeout_ms: 1000}

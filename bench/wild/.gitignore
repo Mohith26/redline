@@ -1,0 +1,6 @@
+# Upstream source trees are fetched by each target's fetch.sh at the pinned commit.
+*/src/
+# Baseline-only validation stub written by run_baseline.sh (not an answer key).
+*/truth.yaml
+# Scratch for baseline validation and redline runs.
+.runs/

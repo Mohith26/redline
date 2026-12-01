@@ -1,0 +1,28 @@
+# Dex v2.46.1 (official image) with its Postgres storage. Redline scales the
+# dex service; every replica shares the one database.
+services:
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    labels: {redline.managed: "true"}
+    volumes: ["./config/config.yaml:/etc/dex/config.yaml:ro"]
+    ports: ["5556:5556"]
+    cpus: 1.0
+    mem_limit: 160m
+    restart: on-failure
+    depends_on:
+      db: {condition: service_healthy}
+  db:
+    expose: ["5432"]
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    labels: {redline.managed: "true"}
+    environment:
+      POSTGRES_USER: dex
+      POSTGRES_PASSWORD: dex
+      POSTGRES_DB: dex
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dex"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    mem_limit: 512m

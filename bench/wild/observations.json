@@ -1,0 +1,48 @@
+{
+  "_note": "Hand-curated context for results/S6_wild.json. Every number here comes from a command recorded next to it. Not Redline verdicts.",
+  "memos": {
+    "candidate_findings": [],
+    "incidental_observations": [
+      {
+        "title": "Concurrent CreateMemo returns HTTP 500 on Postgres serialization failures",
+        "source": "seen while seeding the fixture, not flagged by Redline; reported here as an observation, not a Redline finding and not a confirmed bug",
+        "mechanism_evidence": [
+          "src/store/db/postgres/memo_attachment.go:16 ApplyMemoMutation opens a sql.LevelSerializable transaction",
+          "no retry on SQLSTATE 40001 on that path; src/store/db/postgres/auth_config.go:19 has a 40001/40P01 retryable check for auth config writes only",
+          "Postgres log: 'ERROR: could not serialize access due to read/write dependencies among transactions'"
+        ],
+        "setup": "bench/wild/memos compose, one memos replica (smoke project rl-wild-smoke-memos), MEMOS_RATE_LIMIT=false, 10 concurrent writers x 30 creates, one admin token",
+        "command": "docker compose -f bench/wild/memos/compose.yaml -p rl-wild-smoke-memos run --rm -T --entrypoint sh -v \"$PWD/bench/wild/memos/repro_concurrent_create.sh:/r.sh:ro\" memos-init /r.sh trialN",
+        "trials": [
+          {"trial": 1, "creates": 300, "http500": 18, "other_errors": 0},
+          {"trial": 2, "creates": 300, "http500": 15, "other_errors": 0},
+          {"trial": 3, "creates": 300, "http500": 29, "other_errors": 0}
+        ],
+        "reproduced": "3 of 3",
+        "postgres_serialization_errors_logged": 71,
+        "date": "2026-11-30"
+      }
+    ],
+    "agent_input_limits": "agents saw 5 Go files with knob evidence; none tripped the prompt secret guard"
+  },
+  "dex": {
+    "candidate_findings": [],
+    "incidental_observations": [],
+    "agent_input_limits": "the most relevant file (src/storage/sql/config.go, pool settings) trips internal/llm.HasSecret on line 228 'Passwd: s.Password,', so the engine refuses every agent prompt (agents.go:116); team runs on Dex make no model calls"
+  },
+  "openfga": {
+    "candidate_findings": [],
+    "incidental_observations": [],
+    "agent_input_limits": "first team run used the full tree incl. tests; src/internal/authn/oidc/oidc_test.go tripped the secret guard and all 7 roles were refused. After fetch.sh dropped tests, the 5 knob files pass the guard; the team run was repeated"
+  },
+  "postgrest": {
+    "candidate_findings": [],
+    "incidental_observations": [],
+    "agent_input_limits": "Haskell: internal/intake scans only .go/.py/.js/.ts, so the ServiceMap has no knobs and the fallback scan finds no files; agents see topology and fleet facts only (no code)"
+  },
+  "hasura": {
+    "candidate_findings": [],
+    "incidental_observations": [],
+    "agent_input_limits": "Haskell: same as PostgREST, agents see no code"
+  }
+}
