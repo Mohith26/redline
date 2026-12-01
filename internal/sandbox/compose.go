@@ -99,6 +99,7 @@ func ComposeOverride(spec ComposeSpec) (string, error) {
 		b.WriteString("    build:\n      context: " + strconv.Quote(spec.IngressBuildContext) + "\n      dockerfile: cmd/rl-lb/Dockerfile\n")
 	}
 	b.WriteString(labels("    "))
+	b.WriteString("    mem_limit: 512m\n")
 	b.WriteString("    networks: [default, " + ComposeIngressService + "]\n")
 	b.WriteString("    ports: [\"127.0.0.1::" + port + "\"]\n")
 	b.WriteString("    depends_on: [" + spec.Entry + "]\n")

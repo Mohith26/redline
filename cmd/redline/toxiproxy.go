@@ -205,7 +205,7 @@ func (rc *runCtx) writeToxiproxyOverride() (string, []string, error) {
 	sb.WriteString("    command: [\"-host=0.0.0.0\", \"-config=/etc/toxiproxy.json\"]\n")
 	sb.WriteString("    volumes:\n      - \"" + cfgPath + ":/etc/toxiproxy.json:ro\"\n")
 	sb.WriteString(fmt.Sprintf("    ports: [\"127.0.0.1::%d\"]\n", toxiproxyAdmin))
-	sb.WriteString("    mem_limit: 64m\n")
+	sb.WriteString("    mem_limit: 256m\n")
 	sb.WriteString("    networks:\n")
 	sb.WriteString("      default:\n        aliases: [" + names("") + "]\n")
 	// Internal networks cannot publish ports: the admin API is published

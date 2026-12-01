@@ -124,7 +124,7 @@ func (rc *runCtx) writeFleetOverride() (string, error) {
 	sb.WriteString("    environment:\n      RL_LB_CONFIG: /etc/rl-lb/config.json\n")
 	sb.WriteString("    volumes:\n      - \"" + lbPath + ":/etc/rl-lb/config.json:ro\"\n")
 	sb.WriteString(fmt.Sprintf("    ports:\n      - \"127.0.0.1:%d:8080\"\n      - \"127.0.0.1:%d:9090\"\n", rc.hostPorts[0], rc.hostPorts[1]))
-	sb.WriteString("    mem_limit: 128m\n")
+	sb.WriteString("    mem_limit: 512m\n")
 	sb.WriteString("    networks: [default, " + sandbox.ComposeIngressService + "]\n")
 	sb.WriteString("    depends_on: [" + rc.target.Entry + "]\n")
 	return path, os.WriteFile(path, []byte(sb.String()), 0o644)
