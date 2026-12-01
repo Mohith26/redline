@@ -144,6 +144,13 @@ const webNotBuiltPage = `<!doctype html><html lang="en"><head><meta charset="UTF
 
 func (s *Server) spaHandler() http.Handler {
 	dist := WebDist()
+	// REDLINE_WEB_DIR serves a built web app from disk instead of the
+	// embedded copy (development: rebuild the web app without relinking).
+	if d := os.Getenv("REDLINE_WEB_DIR"); d != "" {
+		if _, err := os.Stat(filepath.Join(d, "index.html")); err == nil {
+			dist = os.DirFS(d)
+		}
+	}
 	fileServer := http.FileServer(http.FS(dist))
 	missing := missingWebAssets(dist)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

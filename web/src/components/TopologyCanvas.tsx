@@ -124,12 +124,23 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         return { x: 24 + across * (w - 48), y: padY + along * (h - padY - 40) };
       }
       const padX = Math.min(110, w * 0.11);
-      const padY = 56;
+      const padY = crowd > 4 ? 30 : 56;
       return { x: padX + along * (w - 2 * padX), y: padY + across * (h - 2 * padY) };
     };
 
     const cardW = () => (vertical() ? Math.min(170, w * 0.46) : Math.max(96, Math.min(150, w * 0.12)));
-    const cardH = 44;
+    // Dense layers (a 6-replica fleet) get shorter single-line cards so
+    // neighbours do not overlap.
+    let crowd = 1;
+    let cardH = 44;
+    const fitCards = (topo: Topology) => {
+      const byX = new Map<number, number>();
+      topo.nodes.forEach((n) => byX.set(n.x ?? -1, (byX.get(n.x ?? -1) ?? 0) + 1));
+      crowd = Math.max(1, ...byX.values());
+      const across = vertical() ? w - 48 : h - 2 * (crowd > 4 ? 30 : 56);
+      const gap = across / (crowd + 1);
+      cardH = vertical() ? 44 : Math.max(24, Math.min(44, gap - 4));
+    };
 
     // Bezier from the trailing side of a to the leading side of b.
     const curve = (ax: number, ay: number, bx: number, by: number, t: number) => {
@@ -177,6 +188,7 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
       ctx.clearRect(0, 0, w, h);
       if (!topo || topo.nodes.length === 0) return;
 
+      fitCards(topo);
       const pos = new Map<string, { x: number; y: number }>();
       topo.nodes.forEach((n, i) => pos.set(n.id, nodePos(n, i, topo.nodes.length)));
       if (spawnAcc.length !== topo.edges.length) spawnAcc = topo.edges.map(() => 0);
@@ -292,7 +304,7 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         const sat = st === 'saturated' ? 1 : 0;
         const g = (glow.get(n.id) ?? 0) + (sat - (glow.get(n.id) ?? 0)) * Math.min(1, dt * 4);
         glow.set(n.id, g);
-        const dead = st === 'down' || st === 'hang';
+        const dead = st === 'down' || st === 'hang' || st === 'restart';
         const x = p.x - cw / 2;
         const y = p.y - cardH / 2;
         ctx.save();
@@ -319,14 +331,28 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         const label = n.role === 'generator' ? 'rl-load' : n.id;
-        ctx.fillText(clip(ctx, label, cw - 28), x + 12, y + 19);
-        ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
-        ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
-        const sub = dead ? 'paused' : g > 0.05 ? 'saturated' : roleLabel[n.role] ?? n.role;
-        ctx.fillText(sub, x + 12, y + 34);
+        const sub = dead ? (st === 'restart' ? 'restarting' : st === 'down' ? 'down' : 'paused') : g > 0.05 ? 'saturated' : roleLabel[n.role] ?? n.role;
+        const compactCard = cardH < 40;
+        if (compactCard) {
+          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(clip(ctx, label, cw - 30), x + 10, y + cardH / 2 + 0.5);
+          const lw = ctx.measureText(label).width;
+          ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
+          ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.textAlign = 'right';
+          if (lw + ctx.measureText(sub).width + 40 <= cw) ctx.fillText(sub, x + cw - 20, y + cardH / 2 + 0.5);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        } else {
+          ctx.fillText(clip(ctx, label, cw - 28), x + 12, y + 19);
+          ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
+          ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.fillText(sub, x + 12, y + 34);
+        }
         // status dot
         ctx.beginPath();
-        ctx.arc(x + cw - 14, y + 15, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + cw - 11, compactCard ? y + cardH / 2 : y + 15, 3.5, 0, Math.PI * 2);
         ctx.fillStyle = dead ? colors.text3 : g > 0.05 ? colors.red : colors.green;
         ctx.fill();
         ctx.globalAlpha = 1;

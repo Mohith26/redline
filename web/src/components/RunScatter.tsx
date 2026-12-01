@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import type { RunInfo } from '../lib/api';
-import { fmtLoad, fmtPct, shortRun } from '../lib/format';
+import { fmtLoad, fmtPct, humanClass, shortRun, verdictColor } from '../lib/format';
 
 export function RunScatter({ runs, selected, onSelect, frontier, wide }: { runs: RunInfo[]; selected?: string; onSelect?: (id: string) => void; frontier?: number; wide?: boolean }) {
   const [hover, setHover] = useState<RunInfo | null>(null);
@@ -14,6 +14,10 @@ export function RunScatter({ runs, selected, onSelect, frontier, wide }: { runs:
   const T = 16;
   const B = 44;
   const pts = runs.filter((r) => r.stats.rows > 0 && r.load_x != null);
+  // Trial engines recover between trials, so the tail is flat; the lowest
+  // goodput in the trial and the judge's verdict say more.
+  const trialMode = pts.some((r) => r.trial?.verdict);
+  const gv = (r: RunInfo) => (trialMode ? r.stats.goodput_min : r.stats.goodput_tail);
   const maxX = Math.max(2, ...pts.map((r) => r.load_x!)) * 1.08;
   const minX = Math.min(1, ...pts.map((r) => r.load_x!)) * 0.92;
   const x = (v: number) => L + ((v - minX) / (maxX - minX)) * (W - L - R);
@@ -41,15 +45,15 @@ export function RunScatter({ runs, selected, onSelect, frontier, wide }: { runs:
           </g>
         )}
         <text className="axis-title" x={L + (W - L - R) / 2} y={H - 6} textAnchor="middle">offered load, multiple of the baseline run</text>
-        <text className="axis-title" transform={`translate(14 ${T + (H - T - B) / 2}) rotate(-90)`} textAnchor="middle">goodput, last 10 s</text>
+        <text className="axis-title" transform={`translate(14 ${T + (H - T - B) / 2}) rotate(-90)`} textAnchor="middle">{trialMode ? 'lowest goodput in the trial' : 'goodput, last 10 s'}</text>
         {pts.map((r) => {
-          const key = `${r.load_x!.toFixed(2)}-${r.stats.goodput_tail.toFixed(2)}`;
+          const key = `${r.load_x!.toFixed(2)}-${gv(r).toFixed(2)}`;
           const n = seen.get(key) ?? 0;
           seen.set(key, n + 1);
           const cx = x(r.load_x!) + (n % 2 === 0 ? 1 : -1) * Math.ceil(n / 2) * 9;
-          const cy = y(r.stats.goodput_tail);
-          const fixed = r.phase === 'VERIFY';
-          const col = r.stats.goodput_tail >= 0.9 ? 'var(--green)' : r.stats.goodput_tail >= 0.5 ? 'var(--amber)' : 'var(--red)';
+          const cy = y(gv(r));
+          const fixed = r.trial ? r.trial.kind.startsWith('verify') : r.phase === 'VERIFY';
+          const col = r.trial?.infra_invalid ? 'var(--text-3)' : trialMode ? verdictColor(r.trial?.verdict) : r.stats.goodput_tail >= 0.9 ? 'var(--green)' : r.stats.goodput_tail >= 0.5 ? 'var(--amber)' : 'var(--red)';
           return (
             <g key={r.id}>
               {selected === r.id && <circle cx={cx} cy={cy} r={11} fill="none" stroke="var(--text)" strokeOpacity={0.5} />}
@@ -72,14 +76,15 @@ export function RunScatter({ runs, selected, onSelect, frontier, wide }: { runs:
         })}
       </svg>
       {hover && (
-        <div className="tip" style={{ left: `${(x(hover.load_x!) / W) * 100}%`, top: `${(y(hover.stats.goodput_tail) / H) * 100}%`, transform: 'translate(12px, -110%)' }}>
+        <div className="tip" style={{ left: `${(x(hover.load_x!) / W) * 100}%`, top: `${(y(gv(hover)) / H) * 100}%`, transform: 'translate(12px, -110%)' }}>
           <div style={{ fontWeight: 600 }}>{shortRun(hover.id, hover.started_at)}</div>
           <div className="faint">
-            {hover.phase?.toLowerCase()} · {fmtLoad(hover.load_x)} · tail goodput {fmtPct(hover.stats.goodput_tail)} · min {fmtPct(hover.stats.goodput_min)}
+            {hover.trial ? `${humanClass(hover.trial.verdict)} · ` : `${hover.phase?.toLowerCase()} · `}{fmtLoad(hover.load_x)} · tail goodput {fmtPct(hover.stats.goodput_tail)} · min {fmtPct(hover.stats.goodput_min)}
           </div>
         </div>
       )}
       <div className="legend">
+        {trialMode && <span>color: judge verdict</span>}
         <span><i style={{ background: 'var(--text-2)', borderRadius: '50%' }} />before fix (baseline, test, trace)</span>
         <span><i style={{ border: '2px solid var(--text-2)', borderRadius: '50%' }} />verify run, fix applied</span>
       </div>

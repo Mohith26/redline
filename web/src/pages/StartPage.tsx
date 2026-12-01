@@ -4,10 +4,23 @@ import { api, type Example, type Investigation } from '../lib/api';
 import type { ReplayBundle } from '../types/replay';
 import { ReplayPlayer } from '../components/ReplayPlayer';
 import { fmtDate, fmtLoad, fmtPct, goodputColor, shortRun } from '../lib/format';
+import { readBundleFromURL } from '../lib/gzip';
 
-// Example chips: Section 17.2 names these three; any that are not on disk
-// are replaced by other discovered targets.
-const PREFERRED = ['mailgate', 'retrystorm', 'stampede'];
+// Example chips: the MVP demo targets; any that are not on disk are
+// replaced by other discovered targets.
+const PREFERRED = ['mailgate', 'sinkhole', 'timeoutcascade', 'retrystorm'];
+
+// DemoSample mirrors internal/api DemoSample (web/public/bundles/index.json).
+interface DemoSample {
+  pack: string;
+  file: string;
+  run: string;
+  target: string;
+  status: string;
+  title: string;
+  detail: string;
+  full_chain: boolean;
+}
 
 export function StartPage() {
   const nav = useNavigate();
@@ -20,10 +33,23 @@ export function StartPage() {
   const [featured, setFeatured] = useState<{ id: string; reason: string } | null>(null);
   const [featuredInv, setFeaturedInv] = useState<Investigation | null>(null);
   const [bundle, setBundle] = useState<ReplayBundle | null>(null);
+  const [demos, setDemos] = useState<DemoSample[]>([]);
+  const [demoBundle, setDemoBundle] = useState<ReplayBundle | null>(null);
+
+  useEffect(() => {
+    fetch('/bundles/index.json')
+      .then((r) => (r.ok ? r.json() : { samples: [] }))
+      .then(async (j: { samples?: DemoSample[] }) => {
+        const ss = (j.samples ?? []).filter((x) => x.pack);
+        setDemos(ss);
+        if (ss[0]?.file) setDemoBundle(await readBundleFromURL<ReplayBundle>(`/bundles/${ss[0].file}`));
+      })
+      .catch(() => setDemos([]));
+  }, []);
 
   useEffect(() => {
     api.examples().then((r) => setExamples(r.examples)).catch(() => setExamples([]));
-    api.investigations().then((r) => setInvs(r.investigations)).catch(() => setInvs([]));
+    api.investigations().then((r) => setInvs(r.investigations)).catch(() => setInvs(null));
     api
       .featured()
       .then(async (f) => {
@@ -35,10 +61,15 @@ export function StartPage() {
       .catch(() => setFeatured(null));
   }, []);
 
-  const chips = [
+  const fromApi = [
     ...PREFERRED.map((n) => examples.find((e) => e.name === n)).filter(Boolean),
     ...examples.filter((e) => !PREFERRED.includes(e.name) && !e.name.startsWith('clean')),
-  ].slice(0, 3) as Example[];
+  ].slice(0, 4) as Example[];
+  // With no backend (static hosting) the chips still name the demo targets.
+  const chips: Example[] = fromApi.length
+    ? fromApi
+    : PREFERRED.filter((n) => n !== 'retrystorm' || demos.some((d) => d.target === n)).map((n) => ({ name: n, path: `bench/targets/${n}`, description: '' }));
+  const demo = demos[0];
 
   const start = async () => {
     setErr(null);
@@ -102,7 +133,12 @@ export function StartPage() {
             </button>
           ))}
           <span style={{ flex: 1 }} />
-          {featured && (
+          {demo ? (
+            <Link className="btn ghost" to={`/demo/${demo.pack}`} title={demo.title}>
+              Watch a recorded investigation
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 3l4 4-4 4" /></svg>
+            </Link>
+          ) : featured && (
             <Link className="btn ghost" to={`/investigation/${featured.id}`}>
               Watch a recorded investigation
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 3l4 4-4 4" /></svg>
@@ -111,7 +147,26 @@ export function StartPage() {
         </div>
       </section>
 
-      {bundle && featuredInv && kr && (
+      {demo && demoBundle ? (
+        <section className="start-stage">
+          <div className="stage-caption">
+            <div>
+              <span style={{ fontWeight: 600 }}>{demo.target}</span>
+              <span className="muted"> {demo.title.replace(new RegExp(`^${demo.target},\\s*`), '')}</span>
+            </div>
+            <Link to={`/demo/${demo.pack}/finding`} className="small muted">Open finding</Link>
+          </div>
+          <ReplayPlayer bundle={demoBundle} topoHeight={300} speeds={[1, 4]} compact />
+          {demos.length > 1 && (
+            <div className="start-row" style={{ marginTop: 12 }}>
+              <span className="faint small">More recorded investigations:</span>
+              {demos.slice(1).map((d) => (
+                <Link key={d.pack} className="ex-chip" to={`/demo/${d.pack}/finding`} title={d.title}>{d.target}</Link>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : bundle && featuredInv && kr && (
         <section className="start-stage">
           <div className="stage-caption">
             <div>
@@ -124,7 +179,7 @@ export function StartPage() {
         </section>
       )}
 
-      <section className="inv-list">
+      {invs && <section className="inv-list">
         <div className="stage-caption">
           <h2 className="h-section">Investigations on disk</h2>
           <span className="faint small">{invs ? `${invs.length} found` : ''}</span>
@@ -145,7 +200,7 @@ export function StartPage() {
             </Link>
           );
         })}
-      </section>
+      </section>}
     </div>
   );
 }

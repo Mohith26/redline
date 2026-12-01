@@ -251,6 +251,18 @@ func TopologyFromRunDir(dir string) (Topology, error) {
 			addEdge(n, dep, "http")
 		}
 	}
+	// Redline's compose override (written next to the run) carries the
+	// fleet size the engine actually ran, for example deploy.replicas: 6.
+	if raw, err := os.ReadFile(filepath.Join(dir, "compose.override.yaml")); err == nil {
+		var ov composeFile
+		if yaml.Unmarshal(raw, &ov) == nil {
+			for n, c := range ov.Services {
+				if i, ok := idx[n]; ok && c.Deploy.Replicas > services[i].replicas {
+					services[i].replicas = c.Deploy.Replicas
+				}
+			}
+		}
+	}
 	if len(services) == 0 {
 		return Topology{}, fmt.Errorf("replay: no services found in %s", dir)
 	}
