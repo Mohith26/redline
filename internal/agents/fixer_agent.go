@@ -278,6 +278,15 @@ func applyRangeEdits(orig, out map[string]string, edits []FixEdit) error {
 			if strings.TrimSpace(e.Replace) != "" {
 				repl = strings.Split(strings.TrimSuffix(cleanReplace(e.Replace), "\n"), "\n")
 			}
+			// Off-by-one ranges: a replacement that starts with a copy of
+			// the line just above the range, or ends with a copy of the
+			// line just below it, would duplicate that line.
+			if len(repl) > 0 && e.StartLine >= 2 && strings.TrimSpace(repl[0]) != "" && strings.TrimSpace(repl[0]) == strings.TrimSpace(ls[e.StartLine-2]) {
+				repl = repl[1:]
+			}
+			if len(repl) > 0 && e.EndLine < len(ls) && strings.TrimSpace(repl[len(repl)-1]) != "" && strings.TrimSpace(repl[len(repl)-1]) == strings.TrimSpace(ls[e.EndLine]) {
+				repl = repl[:len(repl)-1]
+			}
 			nl := append([]string{}, ls[:e.StartLine-1]...)
 			nl = append(nl, repl...)
 			nl = append(nl, ls[e.EndLine:]...)

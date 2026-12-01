@@ -211,6 +211,11 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	if n := rc.restoreFixOriginals(); n > 0 {
 		fmt.Printf("[FIX] restored %d file(s) an earlier FIX had patched\n", n)
 	}
+	// Patches from an earlier FIX run are stale now (earlier fix.json
+	// copies keep the history).
+	for _, f := range append([]string{filepath.Join(rc.runsDir, "fix.patch")}, globOrNil(filepath.Join(rc.runsDir, "fix.attempt-*.patch"))...) {
+		_ = os.Remove(f)
+	}
 	paths, orig, ferr := rc.fixInputs(h)
 	if ferr != "" {
 		st := "failed"
@@ -360,6 +365,11 @@ func (rc *runCtx) restoreFixOriginals() int {
 		return nil
 	})
 	return n
+}
+
+func globOrNil(p string) []string {
+	m, _ := filepath.Glob(p)
+	return m
 }
 
 // whitespaceOnly reports whether every changed file differs from the

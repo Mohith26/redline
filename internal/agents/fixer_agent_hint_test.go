@@ -78,3 +78,14 @@ func TestApplyRangeEdits(t *testing.T) {
 		t.Fatalf("numberLines %q", got)
 	}
 }
+
+func TestApplyRangeEditDropsDuplicatedBoundaryLines(t *testing.T) {
+	src := "// doc\nfunc f() {\n\tx()\n}\nfunc g() {}\n"
+	out, err := ApplyEdits(map[string]string{"f": src}, []FixEdit{{File: "f", StartLine: 3, EndLine: 3, Replace: "func f() {\n\ty()\n}"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["f"] != "// doc\nfunc f() {\n\ty()\n}\nfunc g() {}\n" {
+		t.Fatalf("got %q", out["f"])
+	}
+}
