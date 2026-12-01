@@ -1,0 +1,68 @@
+{
+  "key": "sinkhole-single_agent-full-0413cb320ab2",
+  "tree_hash": "9eca0beaa39c1be8",
+  "method": "single_agent",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T20:41:50-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "node",
+        "replicas": 1,
+        "port": 0,
+        "lang": "unknown"
+      },
+      {
+        "name": "go",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go"
+      }
+    ],
+    "edges": null,
+    "routes": null
+  },
+  "fleet_facts": "entry service: node, running replicas: 6\nservices: node\nbaseline load: 120 requests/s, SLO 300 ms, client retry max=1 backoff=none timeout=1000ms\ncache flush: not available\nnetwork proxy: none (dep_latency_ms, dep_errors_pct, partition_edge cannot run)\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/main.go"
+  ],
+  "candidates": null,
+  "model_calls": [
+    {
+      "role": "suspect.all",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "other",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    }
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "suspect.all",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:41:50.377859Z",
+      "wall_ms": 12058,
+      "model_ms": 12044,
+      "prompt_tokens": 2610,
+      "completion_tokens": 191,
+      "total_tokens": 2801,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 1,
+    "completion_tokens": 191,
+    "prompt_tokens": 2610,
+    "total_tokens": 2801,
+    "usd": 0,
+    "wall_ms": 12058
+  }
+}

@@ -116,3 +116,25 @@ func TestEvidenceFirstSchemaOrder(t *testing.T) {
 		t.Fatalf("evidence must precede class: %s", b[:200])
 	}
 }
+
+func TestElidedSpanAndPrior(t *testing.T) {
+	lines := map[int]string{45: "func registerNonce(user string, nonce uint64) error {", 46: "\tsessionsMu.Lock()", 47: "\tdefer sessionsMu.Unlock()", 48: "\tresp, err := httpClient.Post(url, \"application/json\", body)", 49: "\treturn err", 50: "}"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	q := []byte(`{"evidence":[{"file":"m.go","line":45,"quote":"func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"}]}`)
+	if err := validateCitations(context.Background(), q, read); err != nil {
+		t.Fatalf("real elided span rejected: %v", err)
+	}
+	bad := []byte(`{"evidence":[{"file":"m.go","line":45,"quote":"func registerNonce(user string, nonce uint64) error { ... redis.Set(...) ... }"}]}`)
+	if err := validateCitations(context.Background(), bad, read); err == nil {
+		t.Fatal("invented segment accepted")
+	}
+	out, n := normalizePrior([]byte(`{"prior":8}`))
+	if n != 1 || string(out) != `{"prior":0.8}` {
+		t.Fatalf("prior: %s", out)
+	}
+}

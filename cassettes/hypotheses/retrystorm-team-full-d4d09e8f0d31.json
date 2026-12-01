@@ -1,0 +1,498 @@
+{
+  "key": "retrystorm-team-full-d4d09e8f0d31",
+  "tree_hash": "25a75a92e3a555cf",
+  "method": "team",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T20:35:38-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "edge",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "1500",
+            "evidence": "src/edge/main.go:14"
+          },
+          {
+            "kind": "retry",
+            "name": "3",
+            "evidence": "src/edge/main.go:31"
+          }
+        ]
+      },
+      {
+        "name": "api",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "500",
+            "evidence": "src/api/main.go:14"
+          },
+          {
+            "kind": "retry",
+            "name": "3",
+            "evidence": "src/api/main.go:27"
+          }
+        ]
+      },
+      {
+        "name": "store",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "lock",
+            "name": "atomic.AddInt64(\u0026inFlight, 1)",
+            "scope": "cartographer",
+            "evidence": "src/store/main.go:22"
+          }
+        ]
+      }
+    ],
+    "edges": null,
+    "routes": null
+  },
+  "fleet_facts": "entry service: edge, running replicas: 6\nservices: api, edge, store\nbaseline load: 150 requests/s, SLO 500 ms, client retry max=3 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/edge/main.go",
+    "src/api/main.go",
+    "src/store/main.go"
+  ],
+  "candidates": [
+    {
+      "hypothesis": {
+        "id": "hyp_001_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The `MaxIdleConns` and `MaxIdleConnsPerHost` settings in the `http.Client` are set to high values, which can lead to an unbounded queue of idle connections. Additionally, the `Timeout` setting in the `http.Client` is set to a low value, which can cause frequent retries and backpressure. This combination can result in head-of-line blocking and poor recovery when the load increases.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 19,
+            "quote": "MaxIdleConns: 256, MaxIdleConnsPerHost: 64,"
+          },
+          {
+            "file": "src/api/main.go",
+            "line": 14,
+            "quote": "Timeout: 500 * time.Millisecond,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            8
+          ],
+          "memory_mb": 256
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "retries_amplified",
+          "pool_exhausted"
+        ],
+        "falsifier": "Goodput recovers to baseline after the trigger is removed.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The `inFlight` counter is incremented and decremented atomically, but it is not protected by a lock. This can lead to contention when multiple `store` handlers run concurrently, causing delays and increasing latency as the number of cores increases.",
+        "evidence": [
+          {
+            "file": "src/store/main.go",
+            "line": 22,
+            "quote": "n := atomic.AddInt64(\u0026inFlight, 1)"
+          },
+          {
+            "file": "src/store/main.go",
+            "line": 23,
+            "quote": "defer atomic.AddInt64(\u0026inFlight, -1)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "lock_wait",
+          "backlog_after_restart"
+        ],
+        "falsifier": "The service should recover goodput after the trigger is removed if the `inFlight` counter is properly protected.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The `callAPI` and `callStore` functions in the edge and api services respectively make repeated HTTP requests to the API and store services. These requests are retried up to 3 times, which can lead to a high number of concurrent HTTP requests. If the edge and api services are under heavy load, the repeated requests can cause the `httpClient` to allocate a large number of connections, leading to memory exhaustion and GC thrash.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 29,
+            "quote": "resp, err := httpClient.Get(apiURL + path)"
+          },
+          {
+            "file": "src/api/main.go",
+            "line": 28,
+            "quote": "resp, err := httpClient.Get(storeURL + path)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 256
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "gc_thrash",
+          "cpu_saturated"
+        ],
+        "falsifier": "The service recovers and maintains goodput after the trigger is removed.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lb_sinkhole_fa27a4a1",
+        "author": "suspect.lb_failover",
+        "class": "lb_failover",
+        "mechanism": "The code in `callAPI` and `callStore` retries up to 3 times on errors, but does not handle non-2xx status codes properly. The `store` service introduces a delay that increases with the number of concurrent requests, which can lead to a situation where the `edge` and `api` services sinkhole requests to the failing `store` service, causing it to become overwhelmed and return errors, which in turn causes the load balancer to route more traffic to the failing service, creating a self-sustaining failure state.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 30,
+            "quote": "if err == nil \u0026\u0026 resp.StatusCode \u003c 500 { return resp, nil }"
+          },
+          {
+            "file": "src/api/main.go",
+            "line": 30,
+            "quote": "if err == nil \u0026\u0026 resp.StatusCode \u003c 500 { return resp, nil }"
+          },
+          {
+            "file": "src/store/main.go",
+            "line": 28,
+            "quote": "time.Sleep(lat)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            8
+          ],
+          "memory_mb": 256
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "retries_amplified",
+          "lock_wait"
+        ],
+        "falsifier": "The load balancer should distribute requests evenly among the replicas, and the `store` service should not become a bottleneck.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_001_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The retry logic in the `callAPI` and `callStore` functions in the edge and api services can lead to a backlog of requests. When the store service experiences latency, the edge and api services will retry the request up to 3 times. If the store service is slow, the edge and api services will queue up a large number of requests, leading to a backlog. This backlog can cause the edge and api services to become CPU-bound, leading to a decrease in goodput and a potential restart storm.",
+        "evidence": [
+          {
+            "file": "src/edge/main.go",
+            "line": 29,
+            "quote": "func callAPI(path string) (*http.Response, error) {"
+          },
+          {
+            "file": "src/api/main.go",
+            "line": 25,
+            "quote": "func callStore(path string) (*http.Response, error) {"
+          },
+          {
+            "file": "src/store/main.go",
+            "line": 20,
+            "quote": "func store(w http.ResponseWriter, r *http.Request) {"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 256
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "backlog_after_restart",
+          "cpu_saturated"
+        ],
+        "falsifier": "The edge and api services should recover to baseline goodput after the trigger is removed.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    }
+  ],
+  "model_calls": [
+    {
+      "role": "cartographer",
+      "ok": true,
+      "dropped": "cartographer added 1 knob(s)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "suspect.retry_timeout",
+      "ok": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/trigger/load': maximum: got 100, want 10",
+      "dropped": "invalid output dropped (schema)",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": " to repeatedly send requests without any delay, leading to a backlog of requests and eventually a collapse of the system.\",\n  \"class\": \"retry_timeout\",\n  \"env\": {\n    \"cpu_cores\": [4],\n    \"memory_mb\": 512\n  },\n  \"trigger\": {\n    \"duration_s\": 30,\n    \"load\": 100\n  },\n  \"predicted_verdict\": \"CRASH_LOOP\",\n  \"signals\": [\n    \"HTTP 502 errors\",\n    \"Increased request latency\",\n    \"Backlog of unprocessed requests\"\n  ],\n  \"falsifier\": \"Implementing backoff and jitter in the retry loop or increasing the timeout duration could prevent the system from entering a retry timeout loop.\",\n  \"prior\": 0.8\n}"
+    },
+    {
+      "role": "suspect.cache_stampede",
+      "ok": false,
+      "error": "agents: citation check: quote \"var httpClient = \u0026http.Client{ Timeout: 1500 * time.Millisecond, Transport: \u0026http.Transport{ MaxIdleConns: 256, MaxIdleConnsPerHost: 64, } }\" not found near src/edge/main.go:28",
+      "dropped": "invalid output dropped (citation check)",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": "256,\n    \"client_retry.max\": 3,\n    \"client_retry.backoff\": \"none\",\n    \"client_retry.timeout_ms\": 1000,\n    \"lb_policy.least_conn\": true\n  },\n  \"trigger\": {\n    \"duration_s\": 60\n  },\n  \"predicted_verdict\": \"CRASH_LOOP\",\n  \"signals\": [\n    \"High latency in the store service\",\n    \"Increased number of concurrent requests to the store service\",\n    \"Self-sustaining state of high latency and low throughput\"\n  ],\n  \"falsifier\": \"Increase the number of idle connections in the HTTP clients or reduce the retry logic in the edge and api services to prevent the cache stampede effect.\",\n  \"prior\": 0.8\n}"
+    },
+    {
+      "role": "suspect.pools_queues",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lock_core",
+      "ok": true,
+      "hypothesis_id": "hyp_lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.memory_gc",
+      "ok": true,
+      "hypothesis_id": "hyp_memory_gc",
+      "class": "memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lb_failover",
+      "ok": true,
+      "hypothesis_id": "hyp_lb_sinkhole",
+      "class": "lb_failover",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.recovery",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "recovery_backlog",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "planner",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    }
+  ],
+  "planner_order": [
+    "hyp_001_c48951ac",
+    "hyp_lock_contention_core_scaling_b17421e7",
+    "hyp_memory_gc_c73a151e",
+    "hyp_lb_sinkhole_fa27a4a1",
+    "hyp_001_c42c4ac7"
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "cartographer",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:35:38.70434Z",
+      "wall_ms": 28535,
+      "model_ms": 28534,
+      "prompt_tokens": 2266,
+      "completion_tokens": 178,
+      "total_tokens": 2444,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 2,
+      "role": "suspect.retry_timeout",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:36:07.241578Z",
+      "wall_ms": 43701,
+      "model_ms": 43693,
+      "prompt_tokens": 3652,
+      "completion_tokens": 571,
+      "total_tokens": 4223,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 3,
+      "role": "suspect.cache_stampede",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:36:50.946857Z",
+      "wall_ms": 41363,
+      "model_ms": 41354,
+      "prompt_tokens": 3660,
+      "completion_tokens": 550,
+      "total_tokens": 4210,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 4,
+      "role": "suspect.pools_queues",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:37:32.326485Z",
+      "wall_ms": 47432,
+      "model_ms": 47403,
+      "prompt_tokens": 3654,
+      "completion_tokens": 360,
+      "total_tokens": 4014,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 5,
+      "role": "suspect.lock_core",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:38:19.770517Z",
+      "wall_ms": 39943,
+      "model_ms": 39934,
+      "prompt_tokens": 3669,
+      "completion_tokens": 287,
+      "total_tokens": 3956,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 6,
+      "role": "suspect.memory_gc",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:38:59.715626Z",
+      "wall_ms": 42485,
+      "model_ms": 42474,
+      "prompt_tokens": 3646,
+      "completion_tokens": 305,
+      "total_tokens": 3951,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 7,
+      "role": "suspect.lb_failover",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:39:42.20383Z",
+      "wall_ms": 42755,
+      "model_ms": 42743,
+      "prompt_tokens": 3672,
+      "completion_tokens": 425,
+      "total_tokens": 4097,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 8,
+      "role": "suspect.recovery",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:40:24.962878Z",
+      "wall_ms": 41781,
+      "model_ms": 41764,
+      "prompt_tokens": 3653,
+      "completion_tokens": 369,
+      "total_tokens": 4022,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 9,
+      "role": "planner",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:41:06.746929Z",
+      "wall_ms": 6714,
+      "model_ms": 6677,
+      "prompt_tokens": 893,
+      "completion_tokens": 44,
+      "total_tokens": 937,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 9,
+    "completion_tokens": 3089,
+    "prompt_tokens": 28765,
+    "total_tokens": 31854,
+    "usd": 0,
+    "wall_ms": 334709
+  }
+}

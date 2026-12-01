@@ -158,6 +158,9 @@ func (r *Runner) Call(ctx context.Context, role Role, model string, inputs map[s
 	}
 	raw := []byte(strings.TrimSpace(resp.Text))
 
+	if schemaKind == schemas.KindHypothesis {
+		raw, _ = normalizePrior(raw)
+	}
 	// Validate against the role's output schema.
 	validator, err := schemas.Get()
 	if err != nil {
@@ -307,6 +310,9 @@ func validateCitations(ctx context.Context, raw []byte, read func(ctx context.Co
 				qlines = append(qlines, strings.TrimSpace(q))
 			}
 		}
+		if len(qlines) == 1 && strings.Contains(qlines[0], "...") && elidedSpanMatches(ctx, read, e.File, e.Line, qlines[0]) {
+			continue
+		}
 		for _, q := range qlines {
 			found := false
 			for line := e.Line - 3; line <= e.Line+3+len(qlines) && !found; line++ {
@@ -340,7 +346,9 @@ func quoteMatches(text, q string) bool {
 	if len(t) < 4 {
 		return false
 	}
-	if containsFold(t, q) || containsFold(q, t) {
+	// The quote may carry a little extra around the line (whitespace, a
+	// trailing comment), but not a whole invented remainder.
+	if containsFold(t, q) || (containsFold(q, t) && len(t)*5 >= len(q)*4) {
 		return true
 	}
 	if !strings.Contains(q, "...") && !strings.Contains(q, "\u2026") {
@@ -406,4 +414,64 @@ func evidenceFirstSchema(raw any) json.RawMessage {
 	}
 	b.WriteString(`}}`)
 	return json.RawMessage(b.String())
+}
+
+// elidedSpanMatches accepts a one-line abbreviated quote of a short code
+// span ("func f(...) { ... client.Post(...) ... }"): every elided segment of
+// at least 4 characters must appear, in order, on the real lines from 3 lines
+// before the cited line to 30 lines after it.
+func elidedSpanMatches(ctx context.Context, read func(ctx context.Context, file string, line int) (string, error), file string, line int, q string) bool {
+	var segs []string
+	for _, seg := range strings.Split(q, "...") {
+		seg = strings.TrimSpace(seg)
+		seg = strings.Trim(seg, "(){};, ")
+		if len(seg) >= 4 {
+			segs = append(segs, strings.ToLower(seg))
+		}
+	}
+	if len(segs) < 2 {
+		return false
+	}
+	k := 0
+	for l := line - 3; l <= line+30 && k < len(segs); l++ {
+		if l < 1 {
+			continue
+		}
+		t, err := read(ctx, file, l)
+		if err != nil {
+			continue
+		}
+		lt := strings.ToLower(t)
+		for k < len(segs) && strings.Contains(lt, segs[k]) {
+			k++
+		}
+	}
+	return k == len(segs)
+}
+
+// normalizePrior rescales a prior written as a percentage or on a 0-10 scale
+// (local models do this) into [0,1] before schema validation; the count of
+// rescaled values is returned.
+func normalizePrior(raw []byte) ([]byte, int) {
+	var h map[string]any
+	if json.Unmarshal(raw, &h) != nil {
+		return raw, 0
+	}
+	p, ok := h["prior"].(float64)
+	if !ok || p <= 1 {
+		return raw, 0
+	}
+	switch {
+	case p <= 10:
+		h["prior"] = p / 10
+	case p <= 100:
+		h["prior"] = p / 100
+	default:
+		return raw, 0
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return raw, 0
+	}
+	return b, 1
 }

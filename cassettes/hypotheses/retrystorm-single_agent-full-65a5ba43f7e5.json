@@ -1,0 +1,100 @@
+{
+  "key": "retrystorm-single_agent-full-65a5ba43f7e5",
+  "tree_hash": "25a75a92e3a555cf",
+  "method": "single_agent",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T20:41:30-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "edge",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "1500",
+            "evidence": "src/edge/main.go:14"
+          },
+          {
+            "kind": "retry",
+            "name": "3",
+            "evidence": "src/edge/main.go:31"
+          }
+        ]
+      },
+      {
+        "name": "api",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "500",
+            "evidence": "src/api/main.go:14"
+          },
+          {
+            "kind": "retry",
+            "name": "3",
+            "evidence": "src/api/main.go:27"
+          }
+        ]
+      },
+      {
+        "name": "store",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go"
+      }
+    ],
+    "edges": null,
+    "routes": null
+  },
+  "fleet_facts": "entry service: edge, running replicas: 6\nservices: api, edge, store\nbaseline load: 150 requests/s, SLO 500 ms, client retry max=3 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/edge/main.go",
+    "src/api/main.go",
+    "src/store/main.go"
+  ],
+  "candidates": null,
+  "model_calls": [
+    {
+      "role": "suspect.all",
+      "ok": false,
+      "error": "agents: output failed hypothesis schema: jsonschema validation failed with 'file:///Users/mohithgajjela/redline-detect/cmd/redline/hypothesis.schema.json#'\n- at '/prior': maximum: got 3, want 1\n- at '/trigger/load': maximum: got 100, want 10",
+      "dropped": "invalid output dropped (schema)",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": "ies, causing the edge and api services to exceed their timeout limits and fail, resulting in 502 and 503 errors being returned to the client.\",\n  \"class\": \"retry_timeout\",\n  \"env\": {\n    \"PORT\": \"8080\",\n    \"STORE_URL\": \"http://store:8082\",\n    \"API_URL\": \"http://api:8081\"\n  },\n  \"trigger\": {\n    \"duration_s\": 10,\n    \"load\": 100\n  },\n  \"predicted_verdict\": \"CRASH_LOOP\",\n  \"signals\": [\n    \"502 Bad Gateway\",\n    \"503 Service Unavailable\"\n  ],\n  \"falsifier\": \"Increase the timeout in the edge and api services to match or exceed the in-flight request latency in the store service.\",\n  \"prior\": 3\n}"
+    }
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "suspect.all",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:41:30.210349Z",
+      "wall_ms": 19999,
+      "model_ms": 19966,
+      "prompt_tokens": 3892,
+      "completion_tokens": 438,
+      "total_tokens": 4330,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 1,
+    "completion_tokens": 438,
+    "prompt_tokens": 3892,
+    "total_tokens": 4330,
+    "usd": 0,
+    "wall_ms": 19999
+  }
+}
