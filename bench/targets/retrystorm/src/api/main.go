@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
@@ -22,10 +23,14 @@ func env(k, def string) string {
 }
 
 // callStore reaches the storage layer.
-func callStore(path string) (*http.Response, error) {
+func callStore(ctx context.Context, path string) (*http.Response, error) {
 	var lastErr error
 	for i := 0; i < 3; i++ {
-		resp, err := httpClient.Get(storeURL + path)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, storeURL+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := httpClient.Do(req)
 		if err == nil && resp.StatusCode < 500 {
 			return resp, nil
 		}
@@ -38,7 +43,7 @@ func callStore(path string) (*http.Response, error) {
 }
 
 func handle(w http.ResponseWriter, r *http.Request) {
-	resp, err := callStore(r.URL.RequestURI())
+	resp, err := callStore(r.Context(), r.URL.RequestURI())
 	if err != nil || resp == nil {
 		http.Error(w, "store", 503)
 		return

@@ -1,22 +1,20 @@
 diff --git a/src/api/main.go b/src/api/main.go
-index 625ae68..1d9d005 100644
 --- a/src/api/main.go
 +++ b/src/api/main.go
-@@ -25,7 +25,7 @@ func env(k, def string) string {
- // blips in the datastore so callers see a stable interface.
- func callStore(path string) (*http.Response, error) {
+@@ -25,7 +25,7 @@
+ // callStore reaches the storage layer.
+ func callStore(ctx context.Context, path string) (*http.Response, error) {
  	var lastErr error
 -	for i := 0; i < 3; i++ {
 +	for i := 0; i < 1; i++ {
- 		resp, err := httpClient.Get(storeURL + path)
- 		if err == nil && resp.StatusCode < 500 {
- 			return resp, nil
+ 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, storeURL+path, nil)
+ 		if err != nil {
+ 			return nil, err
 diff --git a/src/edge/main.go b/src/edge/main.go
-index 8db6e11..b73d4f6 100644
 --- a/src/edge/main.go
 +++ b/src/edge/main.go
-@@ -29,7 +29,7 @@ func env(k, def string) string {
- // three times so the edge can survive a single unlucky packet drop.
+@@ -28,7 +28,7 @@
+ // callAPI forwards to the API service.
  func callAPI(path string) (*http.Response, error) {
  	var lastErr error
 -	for i := 0; i < 3; i++ {
