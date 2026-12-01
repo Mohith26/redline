@@ -230,3 +230,24 @@ func TestDefaultTargets(t *testing.T) {
 		t.Fatalf("unexpected target in %s", got)
 	}
 }
+
+func TestSrcSubdirAllowedSupersededNot(t *testing.T) {
+	dir, c := repo(t, map[string]string{
+		"results/zoo_validation/m.json": `{"result": {"baseline_rps": 130}}`,
+		"doc.md": "# R\nBaseline <!-- src: results/zoo_validation/m.json#result.baseline_rps --> 130 rps.\nOnly by reference: 130.\n",
+	})
+	probs, err := c.CheckFile(filepath.Join(dir, "doc.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Line 2 is backed by the src reference; line 3 is not, because
+	// subdirectory files are sources only through an explicit src reference.
+	if len(probs) != 1 || probs[0].Line != 3 {
+		t.Fatalf("want only line 3 flagged, got %v", probs)
+	}
+	for _, f := range []string{"results/superseded/x.json", "results/a/b/c.json", "results/../x.json", "other/a.json"} {
+		if srcFileOK(f) {
+			t.Errorf("srcFileOK(%q) = true, want false", f)
+		}
+	}
+}
