@@ -1,0 +1,14 @@
+{
+  "added_ms": 301.3,
+  "command": "REDLINE_TOXI_OUT=\u003cpath\u003e go test -tags integration -run TestToxiproxyEdgeLatency -timeout 15m ./cmd/redline/",
+  "median_after_ms": 1.3,
+  "median_before_ms": 1.7,
+  "median_during_ms": 303,
+  "pass": true,
+  "probe": "median of 15 GET http://store:8081/ from inside the gw container",
+  "study": "S_toxiproxy_edge",
+  "title": "Section 7.2: toxiproxy fronts each dependency edge; L5 latency on gw-\u003estore measured from inside gw",
+  "tolerance": "300 ms +/- 10%",
+  "toxic": "latency 300 ms on proxy store (L5DepLatency)",
+  "ts": "2026-11-30T21:05:41-05:00"
+}
