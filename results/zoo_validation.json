@@ -1,11 +1,11 @@
 {
   "status": "partial",
-  "updated_at": "2026-12-01T01:02:23Z",
+  "updated_at": "2026-12-01T01:30:21Z",
   "rule": "Spec 14.1: every bug target's known trigger gives an accepted verdict in 3 of 3 conclusive runs and its baseline is STABLE in 3 of 3; every control is STABLE 3 of 3 at baseline and under every applicable known trigger (control-triggers=dominant: every non-load-only known trigger, plus the dominant load-only trigger (highest surge, then longest, then most retries); a STABLE control never times out, so retry settings of the dominated load-only triggers never fire). status is complete only when all 15 targets have a finished per-target file that passes.",
   "source": "results/zoo_validation/\u003ctarget\u003e.json (one file per target; this file is rebuilt from them by AggregateZoo)",
   "harness_commits": [
-    "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1",
-    "e0d31e7fb35d5434ea28683e809e1247c14657a6"
+    "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
+    "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1"
   ],
   "judge_thresholds": {
     "StableFrac": 0.9,
@@ -39,7 +39,7 @@
     "liarhealth": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "mailgate": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "poolhog": "PASS baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK INCONCLUSIVE METASTABLE_STUCK INCONCLUSIVE METASTABLE_STUCK])",
-    "retrystorm": "FAIL baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE INCONCLUSIVE INCONCLUSIVE INCONCLUSIVE STABLE] trigger=[INCONCLUSIVE])",
+    "retrystorm": "FAIL baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK INCONCLUSIVE])",
     "sinkhole": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "stampede": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "timeoutcascade": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
@@ -62,8 +62,8 @@
       "kind": "bug",
       "state": "FAIL",
       "file": "results/zoo_validation/retrystorm.json",
-      "harness_commit": "e0d31e7fb35d5434ea28683e809e1247c14657a6",
-      "target_commit": "408c18c089fe0f0ac66526261972503400811b42",
+      "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
+      "target_commit": "8b7f3a50f180899ef3b4d37e9efa041630d67eea",
       "expected_verdict": "METASTABLE_LOAD_RECOVERABLE",
       "accepted_verdicts": [
         "METASTABLE_LOAD_RECOVERABLE"
@@ -78,21 +78,19 @@
       "baseline_attempts": [
         "STABLE",
         "STABLE",
-        "INCONCLUSIVE",
-        "INCONCLUSIVE",
-        "INCONCLUSIVE",
         "STABLE"
       ],
+      "trigger_verdicts": [
+        "METASTABLE_STUCK"
+      ],
       "trigger_attempts": [
+        "METASTABLE_STUCK",
         "INCONCLUSIVE"
       ],
       "inconclusive_causes": [
-        "baseline seed 3: generator lag: mean 0.6312 \u003e 0.02 (worst tick 1.000); baseline CV: 1000000000.0000 \u003e 0.05 (baseline median goodput 0.000)",
-        "baseline seed 4: generator lag: mean 0.3499 \u003e 0.02 (worst tick 1.000)",
-        "baseline seed 5: generator lag: mean 0.7428 \u003e 0.02 (worst tick 1.000)",
-        "trigger seed 11: generator lag: mean 0.0200 \u003e 0.02 (worst tick 0.290)"
+        "trigger seed 12: generator lag: mean 0.3374 \u003e 0.02 (worst tick 1.000)"
       ],
-      "finished_at": "2026-12-01T01:02:23Z"
+      "finished_at": "2026-12-01T01:30:21Z"
     },
     {
       "target": "stampede",
