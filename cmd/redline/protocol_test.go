@@ -158,3 +158,9 @@ func TestPlannerCompletesOnlyUnsetLevers(t *testing.T) {
 		t.Fatalf("agent-set load overridden: %+v %v", got.Trigger, added)
 	}
 }
+
+func TestHostLoadReadable(t *testing.T) {
+	if l := hostLoad1(); l < 0 {
+		t.Skip("uptime not readable here")
+	}
+}

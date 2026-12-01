@@ -1,0 +1,79 @@
+{
+  "entries": [
+    {
+      "J": {},
+      "Key": "mailgate-team-full-087de9b67e61",
+      "Cands": 1,
+      "Calls": 8,
+      "OK": 2,
+      "WallS": 316.550287334,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "retrystorm-team-full-d4d09e8f0d31",
+      "Cands": 5,
+      "Calls": 9,
+      "OK": 7,
+      "WallS": 334.812435791,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "timeoutcascade-team-full-664c28b1fe84",
+      "Cands": 0,
+      "Calls": 0,
+      "OK": 0,
+      "WallS": 0,
+      "Err": "already recorded"
+    },
+    {
+      "J": {},
+      "Key": "mailgate-single_agent-full-d28f98db30e9",
+      "Cands": 0,
+      "Calls": 1,
+      "OK": 0,
+      "WallS": 16.548630458,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "retrystorm-single_agent-full-65a5ba43f7e5",
+      "Cands": 0,
+      "Calls": 1,
+      "OK": 0,
+      "WallS": 20.199697209,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "sinkhole-single_agent-full-0413cb320ab2",
+      "Cands": 0,
+      "Calls": 1,
+      "OK": 1,
+      "WallS": 12.226236083,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "timeoutcascade-single_agent-full-625bad658407",
+      "Cands": 1,
+      "Calls": 1,
+      "OK": 1,
+      "WallS": 12.923992167,
+      "Err": ""
+    },
+    {
+      "J": {},
+      "Key": "sinkhole-team-full-0b30078a9d82",
+      "Cands": 1,
+      "Calls": 8,
+      "OK": 7,
+      "WallS": 100.751726292,
+      "Err": ""
+    }
+  ],
+  "finished_at": "2026-11-30T20:42:35-05:00",
+  "model": "qwen2.5:7b",
+  "prompt_version": "v4"
+}

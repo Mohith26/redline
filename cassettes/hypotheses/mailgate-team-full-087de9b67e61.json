@@ -1,0 +1,494 @@
+{
+  "key": "mailgate-team-full-087de9b67e61",
+  "tree_hash": "c05986c2316d7798",
+  "method": "team",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T21:00:53-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "gateway",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go",
+        "knobs": [
+          {
+            "kind": "lock",
+            "name": "sync.Mutex",
+            "evidence": "src/gateway/main.go:22"
+          },
+          {
+            "kind": "timeout",
+            "name": "2",
+            "evidence": "src/gateway/main.go:30"
+          },
+          {
+            "kind": "timeout",
+            "name": "60",
+            "evidence": "src/gateway/main.go:34"
+          },
+          {
+            "kind": "timeout",
+            "name": "3",
+            "evidence": "src/gateway/main.go:171"
+          },
+          {
+            "kind": "retry",
+            "name": "resp.StatusCode != http.StatusOK",
+            "scope": "cartographer",
+            "evidence": "src/gateway/main.go:72"
+          }
+        ]
+      },
+      {
+        "name": "mailbox",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go"
+      }
+    ],
+    "edges": [
+      {
+        "from": "gateway",
+        "to": "mailbox",
+        "proto": "tcp"
+      }
+    ],
+    "routes": null
+  },
+  "fleet_facts": "entry service: gateway, running replicas: 6\nservices: gateway, mailbox\nbaseline load: 130 requests/s, SLO 500 ms, client retry max=3 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/gateway/main.go"
+  ],
+  "candidates": [
+    {
+      "hypothesis": {
+        "id": "hyp_001_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The retry loop is triggered when the HTTP response from the mailbox service is not OK (200). The gateway service retries the request, but the timeout is set to 2 seconds, which is shorter than the downstream mailbox service's p99 latency. This can lead to a retry loop where the gateway keeps retrying the request, causing the goodput to collapse.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 72,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 10
+        },
+        "predicted_verdict": "COLLAPSE_RECOVERED",
+        "signals": [
+          "HTTP_502",
+          "RETRY_LOOP"
+        ],
+        "falsifier": "Increase the timeout in the retry loop to match the p99 latency of the mailbox service or use a backoff strategy to avoid a retry loop.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_cache_stampede_c671305e",
+        "author": "suspect.cache_stampede",
+        "class": "cache_stampede",
+        "mechanism": "HTTP client calls to external service without caching",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 65,
+            "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 89,
+            "quote": "url := fmt.Sprintf(\"%s/inbox?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce); ... httpClient.Get(url); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 138,
+            "quote": "resp, err := httpClient.Get(fmt.Sprintf(\"%s/search?user=%s\u0026q=%s\u0026nonce=%d\", mailboxURL, user, q, s.Nonce)); ... }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 5
+        },
+        "predicted_verdict": "",
+        "signals": [
+          "502 Bad Gateway",
+          "High request latency"
+        ],
+        "falsifier": "Implement caching for HTTP client calls",
+        "prior": 0.3
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The `sync.Mutex` `sessionsMu` is held during HTTP requests to the mailbox service, leading to contention as the number of concurrent requests increases.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 22,
+            "quote": "var sessionsMu sync.Mutex"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 45,
+            "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 119,
+            "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(...), nil); ... httpClient.Do(req); ... }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "",
+        "signals": [
+          "Increased latency",
+          "502 Bad Gateway errors"
+        ],
+        "falsifier": "Remove the `sync.Mutex` and observe if the issue persists.",
+        "prior": 0.3
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "HTTP client connection pool",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 29,
+            "quote": "var httpClient = \u0026http.Client{Timeout: 2 * time.Second, Transport: \u0026http.Transport{MaxIdleConns: 512, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}}"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 118,
+            "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), nil)"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 120,
+            "quote": "resp, err := httpClient.Do(req)"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "",
+        "signals": [
+          "memory_pressure",
+          "gc_pause"
+        ],
+        "falsifier": "reduce_http_client_connections, increase_max_idle_connections_per_host, decrease_request_rate",
+        "prior": 0.3
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lb_sinkhole_fa27a4a1",
+        "author": "suspect.lb_failover",
+        "class": "lb_failover",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. This can cause the gateway to sinkhole traffic to a failing replica if the mailbox service is unhealthy, leading to a self-sustaining bad state where the gateway continuously retries and fails, causing load imbalance and potential service degradation.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "duration_s": 60
+        },
+        "predicted_verdict": "",
+        "signals": [
+          "HTTP_502",
+          "LOAD_IMBALANCE"
+        ],
+        "falsifier": "Ensure the mailbox service is healthy and returns 200 OK consistently to prevent the gateway from sinking traffic to a failing replica.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_001_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. However, this error handling does not account for transient failures or retries, leading to a backlog of requests when the mailbox service is temporarily unavailable.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 512
+        },
+        "trigger": {
+          "duration_s": 10
+        },
+        "predicted_verdict": "",
+        "signals": [
+          "HTTP_5XX",
+          "BACKLOG"
+        ],
+        "falsifier": "A temporary failure in the mailbox service that returns a 503 status code should not cause the gateway to return a permanent error, but should instead handle the failure transiently and retry the request.",
+        "prior": 0.5
+      },
+      "source": "team.ollama"
+    }
+  ],
+  "model_calls": [
+    {
+      "role": "cartographer",
+      "ok": true,
+      "dropped": "cartographer added 1 knob(s)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "suspect.retry_timeout",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.cache_stampede",
+      "ok": true,
+      "hypothesis_id": "hyp_cache_stampede",
+      "class": "cache_stampede",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.pools_queues",
+      "ok": false,
+      "error": "agents: citation check: quote \"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock(); s, ok := sessions[user]; if !ok || time.Now().After(s.Expires) { s = \u0026Session{User: user, Expires: time.Now().Add(5 * time.Minute)}; sessions[user] = s; } next := nonceCtr + 1; if err := registerNonce(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\" not found near src/gateway/main.go:171",
+      "dropped": "invalid output dropped (citation check)",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": "e(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\"}],\"falsifier\":\"Increase the max_idle_connections and max_idle_connections_per_host values, or decrease the idle_connection_timeout value to allow more connections to be reused and reduce the likelihood of connection pool exhaustion.\",\"id\":\"hyp_001\",\"mechanism\":\"HTTP client connection pool exhaustion\",\"predicted_verdict\":\"DEGRADED_RECOVERED\",\"prior\":0.3,\"signals\":[\"HTTP 502 errors\",\"Increased latency for requests to /inbox, /send, and /search\"],\"trigger\":{\"concurrent_requests\":128,\"duration_s\":60}}"
+    },
+    {
+      "role": "suspect.lock_core",
+      "ok": true,
+      "hypothesis_id": "hyp_lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.memory_gc",
+      "ok": true,
+      "hypothesis_id": "hyp_memory_gc",
+      "class": "memory_gc",
+      "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lb_failover",
+      "ok": true,
+      "hypothesis_id": "hyp_lb_sinkhole",
+      "class": "lb_failover",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.recovery",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "recovery_backlog",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "planner",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    }
+  ],
+  "planner_order": [
+    "hyp_001_6134051a",
+    "hyp_lb_sinkhole_fa27a4a1",
+    "hyp_001_c42c4ac7",
+    "hyp_cache_stampede_c671305e",
+    "hyp_lock_contention_core_scaling_b17421e7",
+    "hyp_memory_gc_c73a151e"
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "cartographer",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:00:53.026611Z",
+      "wall_ms": 12809,
+      "model_ms": 12807,
+      "prompt_tokens": 2557,
+      "completion_tokens": 319,
+      "total_tokens": 2876,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 2,
+      "role": "suspect.retry_timeout",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:01:05.846373Z",
+      "wall_ms": 21792,
+      "model_ms": 21788,
+      "prompt_tokens": 3927,
+      "completion_tokens": 316,
+      "total_tokens": 4243,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 3,
+      "role": "suspect.cache_stampede",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:01:27.65682Z",
+      "wall_ms": 22871,
+      "model_ms": 22863,
+      "prompt_tokens": 3935,
+      "completion_tokens": 340,
+      "total_tokens": 4275,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 4,
+      "role": "suspect.pools_queues",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:01:50.531807Z",
+      "wall_ms": 28079,
+      "model_ms": 28076,
+      "prompt_tokens": 3929,
+      "completion_tokens": 454,
+      "total_tokens": 4383,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 5,
+      "role": "suspect.lock_core",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:02:18.627488Z",
+      "wall_ms": 23103,
+      "model_ms": 23096,
+      "prompt_tokens": 3944,
+      "completion_tokens": 347,
+      "total_tokens": 4291,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 6,
+      "role": "suspect.memory_gc",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:02:41.73615Z",
+      "wall_ms": 23357,
+      "model_ms": 23352,
+      "prompt_tokens": 3921,
+      "completion_tokens": 347,
+      "total_tokens": 4268,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 7,
+      "role": "suspect.lb_failover",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:03:05.100006Z",
+      "wall_ms": 21638,
+      "model_ms": 21632,
+      "prompt_tokens": 3947,
+      "completion_tokens": 306,
+      "total_tokens": 4253,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 8,
+      "role": "suspect.recovery",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:03:26.741211Z",
+      "wall_ms": 21312,
+      "model_ms": 21305,
+      "prompt_tokens": 3928,
+      "completion_tokens": 302,
+      "total_tokens": 4230,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 9,
+      "role": "planner",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:03:48.055858Z",
+      "wall_ms": 2549,
+      "model_ms": 2542,
+      "prompt_tokens": 676,
+      "completion_tokens": 44,
+      "total_tokens": 720,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 9,
+    "completion_tokens": 2775,
+    "prompt_tokens": 30764,
+    "total_tokens": 33539,
+    "usd": 0,
+    "wall_ms": 177510
+  }
+}

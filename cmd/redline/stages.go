@@ -193,7 +193,7 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 	} else {
 		excerpts, shown = numberedExcerpts(in.TargetDir, suspectFilesFromMap(in.ServiceMap), excerptBudget())
 	}
-	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true}
+	runner := &agents.Runner{Provider: p, Budget: agents.NewBudget(in.TokenBudget, 0), Prompts: agents.DefaultPrompts(), FileReader: reader, RepairCitations: true, Files: shown}
 	smBytes, _ := json.Marshal(in.ServiceMap)
 	var cands []candidate
 	var calls []modelCall
@@ -229,10 +229,18 @@ func runSuspects(ctx context.Context, p llm.Provider, model string, in suspectIn
 		mc.OK = true
 		mc.Hypothesis = h.ID
 		mc.Class = h.Class
-		if h.Class == "other" || strings.EqualFold(h.PredictedVerdict, "STABLE") || h.Prior < 0.1 {
+		if h.Class == "other" || h.Prior < 0.1 {
 			mc.Dropped = "null hypothesis (agent found nothing)"
 			calls = append(calls, mc)
 			continue
+		}
+		if pv := strings.ToUpper(h.PredictedVerdict); pv == "STABLE" || pv == "DEGRADED_RECOVERED" {
+			// A failure class with cited evidence but a "no failure"
+			// prediction is a malformed prediction, not a null hypothesis:
+			// it is treated as unset, which normalize() turns into the
+			// strictest bad verdict (METASTABLE).
+			mc.Dropped = "predicted_verdict " + pv + " contradicts a failure hypothesis; treated as unset (METASTABLE)"
+			h.PredictedVerdict = ""
 		}
 		calls = append(calls, mc)
 		if h.ID == "" {
@@ -413,6 +421,7 @@ func (rc *runCtx) stepTest(ctx context.Context) error {
 	}
 	rc.pickFinding()
 	if rc.finding != nil {
+		rc.proposeEarly(ctx)
 		rc.hypothesis = rc.finding.Effective
 		rc.hypothesisSource = rc.finding.Candidate.Source
 		rc.triggerLoadMultiplier = rc.finding.Effective.Trigger.Load
@@ -540,6 +549,7 @@ func (rc *runCtx) summary() map[string]any {
 		"llm_tokens":                 rc.llmTokens,
 		"llm_errors":                 rc.llmErrors,
 		"test_runs_used":             rc.runsUsed,
+		"inconclusive_trials":        inconclusiveTrials[rc],
 		"run_budget":                 rc.runBudget,
 		"runs_to_first_confirmation": rc.firstConfirmRun,
 		"total_trials":               len(rc.trials),
@@ -622,25 +632,21 @@ func (rc *runCtx) writeFinding(ctx context.Context, sum map[string]any) error {
 		"mechanism_paragraph":  h.Mechanism,
 		"method":               rc.method,
 	}
-	// Analyst and Reporter (Section 11.1.5, 11.1.7) for agent findings: the
-	// Analyst's paragraph replaces the hypothesis text only if it adds no
-	// number absent from its inputs; the Reporter writes number-free intro
-	// prose. Failures are recorded, never hidden.
+	// Analyst (Section 11.1.5; normally run right after TEST) and Reporter
+	// (11.1.7) for agent findings: the Analyst's paragraph replaces the
+	// hypothesis text only if it adds no number absent from its inputs; the
+	// Reporter writes number-free intro prose. Failures are recorded.
 	if (rc.method == "team" || rc.method == "single_agent") && rc.llmMode != "none" {
 		if p, err := rc.llmProvider(); err == nil {
-			hb, _ := json.Marshal(h)
-			vb, _ := json.Marshal(map[string]any{"status": o.Status, "verdict": rc.confirmedClass(), "signals": o.Signals, "control_stable": o.ControlStable, "control_runs": o.ControlRuns})
-			ser := ""
-			if best != nil {
-				ser = fmt.Sprintf("baseline goodput %.3f; min goodput in trigger %.3f; goodput at end of recovery %.3f; trigger %d s", best.Verdict.Metrics.G0, best.Verdict.Metrics.MinGTrigger, best.Verdict.Metrics.GRec, best.TriggerS)
+			if _, done := earlyAnalyst[rc]; !done {
+				rc.analystEarly(ctx, p)
 			}
-			para, _, err := agents.AnalystParagraph(withRole(ctx, "analyst"), p, rc.postModel(), string(hb), string(vb), ser)
-			rc.modelLog = append(rc.modelLog, modelCall{Role: "analyst", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
-			if err == nil {
-				finding["mechanism_paragraph"] = para
-				finding["mechanism_paragraph_source"] = "analyst." + rc.llmMode
+			a := earlyAnalyst[rc]
+			if a.err == nil && a.text != "" {
+				finding["mechanism_paragraph"] = a.text
+				finding["mechanism_paragraph_source"] = "analyst." + rc.llmMode + " " + a.model
 			} else {
-				finding["mechanism_paragraph_source"] = "hypothesis (analyst failed: " + err.Error() + ")"
+				finding["mechanism_paragraph_source"] = "hypothesis (analyst failed: " + errStr(a.err) + ")"
 			}
 			intro, _, err := agents.ReporterProse(withRole(ctx, "reporter"), p, rc.postModel(), headline, fmt.Sprint(finding["mechanism_paragraph"]))
 			rc.modelLog = append(rc.modelLog, modelCall{Role: "reporter", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
@@ -1160,4 +1166,42 @@ func suspectCacheKey(targetDir, method, model, access string) (key, tree string)
 	tree = hex.EncodeToString(h.Sum(nil))[:16]
 	k := sha256.Sum256([]byte(strings.Join([]string{tree, method, model, access, agents.SuspectPromptVersion}, "|")))
 	return filepath.Base(targetDir) + "-" + method + "-" + access + "-" + hex.EncodeToString(k[:])[:12], tree
+}
+
+type analystOut struct {
+	text, model string
+	err         error
+}
+
+var earlyAnalyst = map[*runCtx]analystOut{}
+
+// analystEarly writes the mechanism paragraph from the confirming trials.
+func (rc *runCtx) analystEarly(ctx context.Context, p llm.Provider) {
+	o := rc.finding
+	if o == nil {
+		return
+	}
+	h := o.Effective
+	var best *trialResult
+	lvl := o.Own
+	if o.ConfirmedAt == "escalation" && o.Escalation != nil {
+		lvl = *o.Escalation
+	}
+	for i := range rc.trials {
+		for _, n := range lvl.Trials {
+			if rc.trials[i].N == n && best == nil && isBadFor(rc.trials[i].Verdict.Class, h.PredictedVerdict) {
+				best = &rc.trials[i]
+			}
+		}
+	}
+	hb, _ := json.Marshal(h)
+	vb, _ := json.Marshal(map[string]any{"status": o.Status, "verdict": rc.confirmedClass(), "signals": o.Signals, "control_stable": o.ControlStable, "control_runs": o.ControlRuns})
+	ser := ""
+	if best != nil {
+		ser = fmt.Sprintf("baseline goodput %.3f; min goodput in trigger %.3f; goodput at end of recovery %.3f; trigger %d s", best.Verdict.Metrics.G0, best.Verdict.Metrics.MinGTrigger, best.Verdict.Metrics.GRec, best.TriggerS)
+	}
+	m := rc.postModel()
+	para, _, err := agents.AnalystParagraph(withRole(ctx, "analyst"), p, m, string(hb), string(vb), ser)
+	rc.modelLog = append(rc.modelLog, modelCall{Role: "analyst", OK: err == nil, Error: errStr(err), SchemaOK: err == nil, CitationOK: err == nil})
+	earlyAnalyst[rc] = analystOut{text: para, model: m, err: err}
 }

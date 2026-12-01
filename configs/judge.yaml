@@ -1,6 +1,6 @@
 # Judge thresholds (spec Section 8.2). Every verdict records the values used.
 # Edit only to match the spec; never to manufacture a confirmation.
-stable_frac: 0.9        # STABLE: min G over trigger >= 0.9 x G0
+stable_frac: 0.9        # STABLE: min G over trigger >= 0.9 x G0 AND G_rec >= collapse_frac x G0 (a trial still collapsed at the end of recovery is never STABLE)
 collapse_frac: 0.5      # COLLAPSE: G < 0.5 x G0 ...
 collapse_win_s: 5       # ... for at least 5 s in trigger + early recovery
 recovery_frac: 0.9      # recovered: G_rec >= 0.9 x G0

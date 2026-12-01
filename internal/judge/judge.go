@@ -173,8 +173,11 @@ func Classify(ts *Timeseries, p Protocol, th Thresholds) Verdict {
 		return v
 	}
 
-	// STABLE: min G in trigger >= stable_frac * G0.
-	if v.Metrics.MinGTrigger >= th.StableFrac*v.Metrics.G0 {
+	// STABLE: min G in trigger >= stable_frac * G0, and the service is not
+	// down at the end of recovery: a collapse that starts after the trigger
+	// window (work queued during the trigger spilling past client timeouts)
+	// and is still there at the end of W is METASTABLE below, never STABLE.
+	if v.Metrics.MinGTrigger >= th.StableFrac*v.Metrics.G0 && v.Metrics.GRec >= th.CollapseFrac*v.Metrics.G0 {
 		v.Class = Stable
 		v.Reason = "min trigger goodput above stable threshold"
 		return v

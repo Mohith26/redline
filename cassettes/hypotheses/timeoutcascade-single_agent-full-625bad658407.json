@@ -1,0 +1,132 @@
+{
+  "key": "timeoutcascade-single_agent-full-625bad658407",
+  "tree_hash": "5f3c952403e5d406",
+  "method": "single_agent",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T21:26:13-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "edge",
+        "replicas": 1,
+        "port": 0,
+        "lang": "node"
+      },
+      {
+        "name": "back",
+        "replicas": 1,
+        "port": 0,
+        "lang": "node"
+      }
+    ],
+    "edges": null,
+    "routes": [
+      {
+        "service": "back",
+        "method": "GET",
+        "path": "/",
+        "evidence": "src/back/server.js:27"
+      },
+      {
+        "service": "back",
+        "method": "GET",
+        "path": "/healthz",
+        "evidence": "src/back/server.js:41"
+      },
+      {
+        "service": "edge",
+        "method": "GET",
+        "path": "/",
+        "evidence": "src/edge/server.js:15"
+      },
+      {
+        "service": "edge",
+        "method": "GET",
+        "path": "/healthz",
+        "evidence": "src/edge/server.js:29"
+      }
+    ]
+  },
+  "fleet_facts": "entry service: edge, running replicas: 6\nservices: back, edge\nbaseline load: 140 requests/s, SLO 500 ms, client retry max=2 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/back/server.js",
+    "src/edge/server.js"
+  ],
+  "candidates": [
+    {
+      "hypothesis": {
+        "id": "hyp_pools_queues_c152c053",
+        "author": "suspect.all",
+        "class": "pools_queues",
+        "mechanism": "The backend service uses a small pool of query slots (4 by default) and lacks admission control. When the pool is full, incoming requests are queued in an array. This can lead to unbounded queue growth under high load, causing the service to become unresponsive and fail to recover.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() { if (busy \u003c SLOTS) { busy += 1; return Promise.resolve(); } return new Promise((resolve) =\u003e waiting.push(resolve)); }"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 15,
+            "quote": "function release() { const next = waiting.shift(); if (next) { next(); } else { busy -= 1; } }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 2,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "queue_unbounded",
+          "lock_wait"
+        ],
+        "falsifier": "The service recovers and maintains goodput under the trigger.",
+        "prior": 0.2
+      },
+      "source": "single_agent.ollama"
+    }
+  ],
+  "model_calls": [
+    {
+      "role": "suspect.all",
+      "ok": true,
+      "hypothesis_id": "hyp_pools_queues",
+      "class": "pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    }
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "suspect.all",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:13.191673Z",
+      "wall_ms": 0,
+      "model_ms": 12734,
+      "prompt_tokens": 2931,
+      "completion_tokens": 312,
+      "total_tokens": 3243,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 1,
+    "completion_tokens": 312,
+    "prompt_tokens": 2931,
+    "total_tokens": 3243,
+    "usd": 0,
+    "wall_ms": 0
+  }
+}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/agents"
 	"github.com/Mohith26/redline/internal/llm"
+	"github.com/Mohith26/redline/internal/types"
 )
 
 type fixAttempt struct {
@@ -31,13 +32,14 @@ type fixAttempt struct {
 }
 
 type fixRecord struct {
-	Status    string       `json:"status"` // applied | failed | skipped | no_fixer
-	Reason    string       `json:"reason,omitempty"`
-	Source    string       `json:"source"`
-	Patch     string       `json:"patch,omitempty"`
-	Files     []string     `json:"files,omitempty"`
-	Attempts  []fixAttempt `json:"attempts,omitempty"`
-	BuildWall float64      `json:"build_wall_s,omitempty"`
+	EarlyProposal string       `json:"early_proposal_at,omitempty"`
+	Status        string       `json:"status"` // applied | failed | skipped | no_fixer
+	Reason        string       `json:"reason,omitempty"`
+	Source        string       `json:"source"`
+	Patch         string       `json:"patch,omitempty"`
+	Files         []string     `json:"files,omitempty"`
+	Attempts      []fixAttempt `json:"attempts,omitempty"`
+	BuildWall     float64      `json:"build_wall_s,omitempty"`
 }
 
 // llmProvider returns the provider for agent calls. Live Ollama calls are
@@ -192,28 +194,13 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	if rc.llmMode == "none" {
 		return fixRecord{Status: "no_fixer", Source: "none", Reason: "the Fixer is an LLM role and --llm none was set"}
 	}
-	var paths []string
-	seen := map[string]bool{}
-	for _, e := range h.Evidence {
-		if seen[e.File] || len(paths) >= 3 {
-			continue
+	paths, orig, ferr := rc.fixInputs(h)
+	if ferr != "" {
+		st := "failed"
+		if len(paths) == 0 {
+			st = "skipped"
 		}
-		if _, err := os.Stat(filepath.Join(rc.worktree, e.File)); err == nil {
-			seen[e.File] = true
-			paths = append(paths, e.File)
-		}
-	}
-	if len(paths) == 0 {
-		return fixRecord{Status: "skipped", Source: "none", Reason: "confirmed hypothesis cites no source file (search methods carry no mechanism)"}
-	}
-	sort.Strings(paths)
-	orig := map[string]string{}
-	for _, p := range paths {
-		b, err := os.ReadFile(filepath.Join(rc.worktree, p))
-		if err != nil {
-			return fixRecord{Status: "failed", Source: "llm", Reason: err.Error()}
-		}
-		orig[p] = string(b)
+		return fixRecord{Status: st, Source: "none", Reason: ferr}
 	}
 	p, err := rc.llmProvider()
 	if err != nil {
@@ -222,7 +209,17 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 	rec := fixRecord{Source: "llm." + rc.llmMode, Files: paths}
 	prevErr := ""
 	for attempt := 1; attempt <= 2; attempt++ {
-		fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prevErr)
+		var fp agents.FixProposal
+		var tok llm.Tokens
+		var err error
+		if early, ok := earlyFix[rc]; ok && attempt == 1 {
+			// Proposed right after TEST (inside the model window); the
+			// apply and build checks below still run now.
+			fp, tok, err = early.fp, early.tok, early.err
+			rec.EarlyProposal = early.at
+		} else {
+			fp, tok, err = agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prevErr)
+		}
 		at := fixAttempt{N: attempt, Rationale: fp.Rationale, Edits: fp.Edits, Tokens: tok.Total}
 		if err != nil {
 			at.Error = err.Error()
@@ -327,12 +324,105 @@ func unifiedDiff(runsDir string, before, after map[string]string) (string, error
 }
 
 // postModel is the model for the roles that run after a confirmation
-// (Analyst, Reporter, Fixer). REDLINE_POST_MODEL overrides --model, so a run
-// whose suspects came from recorded output of one model can use another
-// local model that is available now; every call's model is in llm_calls.json.
+// (Analyst, Reporter, Fixer). REDLINE_POST_MODEL overrides --model. With
+// REDLINE_MODEL_WINDOWS ("20:30-22:00,02:00-03:30", local time) and
+// REDLINE_POST_FALLBACK set, --model is used inside a window and the
+// fallback model outside it (the shared Ollama host can only serve the larger
+// model in agreed windows). Every call's model is in llm_calls.json.
 func (rc *runCtx) postModel() string {
 	if m := os.Getenv("REDLINE_POST_MODEL"); m != "" {
 		return m
 	}
+	if w, fb := os.Getenv("REDLINE_MODEL_WINDOWS"), os.Getenv("REDLINE_POST_FALLBACK"); w != "" && fb != "" && !inWindows(w, time.Now()) {
+		return fb
+	}
 	return rc.model
+}
+
+func inWindows(spec string, now time.Time) bool {
+	cur := now.Hour()*60 + now.Minute()
+	for _, part := range strings.Split(spec, ",") {
+		var h1, m1, h2, m2 int
+		if _, err := fmt.Sscanf(strings.TrimSpace(part), "%d:%d-%d:%d", &h1, &m1, &h2, &m2); err != nil {
+			continue
+		}
+		a, b := h1*60+m1, h2*60+m2
+		if (a <= b && cur >= a && cur < b) || (a > b && (cur >= a || cur < b)) {
+			return true
+		}
+	}
+	return false
+}
+
+// fixInputs returns the (at most 3) source files the confirmed hypothesis
+// cites, with their contents from the investigation worktree.
+func (rc *runCtx) fixInputs(h types.Hypothesis) ([]string, map[string]string, string) {
+	var paths []string
+	seen := map[string]bool{}
+	for _, e := range h.Evidence {
+		if seen[e.File] || len(paths) >= 3 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(rc.worktree, e.File)); err == nil {
+			seen[e.File] = true
+			paths = append(paths, e.File)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil, "confirmed hypothesis cites no source file (search methods carry no mechanism)"
+	}
+	sort.Strings(paths)
+	orig := map[string]string{}
+	for _, p := range paths {
+		b, err := os.ReadFile(filepath.Join(rc.worktree, p))
+		if err != nil {
+			return paths, nil, err.Error()
+		}
+		orig[p] = string(b)
+	}
+	return paths, orig, ""
+}
+
+// earlyProposal is a Fixer proposal made right after TEST confirmed, so the
+// model call happens while the model is available; FIX applies it later.
+type earlyProposal struct {
+	fp  agents.FixProposal
+	tok llm.Tokens
+	err error
+	at  string
+}
+
+var earlyFix = map[*runCtx]earlyProposal{}
+
+// proposeEarly runs the Fixer (with one retry fed the apply error) and the
+// Analyst as soon as a hypothesis is confirmed (agent methods only).
+func (rc *runCtx) proposeEarly(ctx context.Context) {
+	if rc.finding == nil || rc.detectOnly || rc.llmMode == "none" || (rc.method != "team" && rc.method != "single_agent") {
+		return
+	}
+	p, err := rc.llmProvider()
+	if err != nil {
+		return
+	}
+	h := rc.finding.Effective
+	if _, orig, ferr := rc.fixInputs(h); ferr == "" {
+		prev := ""
+		var ep earlyProposal
+		for attempt := 1; attempt <= 2; attempt++ {
+			fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prev)
+			ep = earlyProposal{fp: fp, tok: tok, err: err, at: time.Now().Format(time.RFC3339)}
+			if err != nil {
+				prev = err.Error()
+				continue
+			}
+			if _, aerr := agents.ApplyEdits(orig, fp.Edits); aerr != nil {
+				prev = "apply: " + aerr.Error()
+				continue
+			}
+			break
+		}
+		earlyFix[rc] = ep
+		fmt.Printf("[TEST] fixer proposal recorded early (err=%v)\n", ep.err)
+	}
+	rc.analystEarly(ctx, p)
 }

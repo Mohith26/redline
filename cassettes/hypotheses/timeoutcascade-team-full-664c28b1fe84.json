@@ -1,0 +1,594 @@
+{
+  "key": "timeoutcascade-team-full-664c28b1fe84",
+  "tree_hash": "5f3c952403e5d406",
+  "method": "team",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T20:33:17-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "edge",
+        "replicas": 1,
+        "port": 0,
+        "lang": "node",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "bodyTimeout",
+            "scope": "cartographer",
+            "evidence": "src/edge/server.js:18"
+          },
+          {
+            "kind": "timeout",
+            "name": "headersTimeout",
+            "scope": "cartographer",
+            "evidence": "src/edge/server.js:19"
+          }
+        ]
+      },
+      {
+        "name": "back",
+        "replicas": 1,
+        "port": 0,
+        "lang": "node",
+        "knobs": [
+          {
+            "kind": "lock",
+            "name": "acquire",
+            "scope": "cartographer",
+            "evidence": "src/back/server.js:10"
+          },
+          {
+            "kind": "lock",
+            "name": "release",
+            "scope": "cartographer",
+            "evidence": "src/back/server.js:18"
+          },
+          {
+            "kind": "timeout",
+            "name": "setTimeout",
+            "scope": "cartographer",
+            "evidence": "src/back/server.js:34"
+          }
+        ]
+      }
+    ],
+    "edges": null,
+    "routes": [
+      {
+        "service": "back",
+        "method": "GET",
+        "path": "/",
+        "evidence": "src/back/server.js:27"
+      },
+      {
+        "service": "back",
+        "method": "GET",
+        "path": "/healthz",
+        "evidence": "src/back/server.js:41"
+      },
+      {
+        "service": "edge",
+        "method": "GET",
+        "path": "/",
+        "evidence": "src/edge/server.js:15"
+      },
+      {
+        "service": "edge",
+        "method": "GET",
+        "path": "/healthz",
+        "evidence": "src/edge/server.js:29"
+      }
+    ]
+  },
+  "fleet_facts": "entry service: edge, running replicas: 6\nservices: back, edge\nbaseline load: 140 requests/s, SLO 500 ms, client retry max=2 backoff=none timeout=1000ms\ncache flush: not available\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/edge/server.js",
+    "src/back/server.js"
+  ],
+  "candidates": [
+    {
+      "hypothesis": {
+        "id": "hyp_retry_timeout_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The edge service sets a fixed timeout for upstream requests, which can lead to retries if the backend is slow. However, the backend service does not have any timeout or backoff mechanism, causing it to become a bottleneck under load. This can result in a retry loop where the edge service retries requests indefinitely, leading to poor performance and potential crashes.",
+        "evidence": [
+          {
+            "file": "src/edge/server.js",
+            "line": 18,
+            "quote": "|       bodyTimeout: UPSTREAM_TIMEOUT_MS, headersTimeout: UPSTREAM_TIMEOUT_MS,"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            1
+          ],
+          "memory_mb": 128
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "retries_amplified",
+          "lock_wait"
+        ],
+        "falsifier": "The backend service handles requests quickly and the edge service does not experience retries.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_back_cache_c671305e",
+        "author": "suspect.cache_stampede",
+        "class": "cache_stampede",
+        "mechanism": "The backend service uses a fixed pool of query slots, which can lead to a cache stampede if all slots are busy and new requests queue indefinitely. When the load increases, the backend service becomes saturated, and requests start queuing, leading to a self-sustaining state where retries and backpressure amplify the issue.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 14,
+            "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "backpool_exhausted",
+          "back_queue_unbounded"
+        ],
+        "falsifier": "Goodput returns to baseline after the trigger is removed and load is reduced.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_001_c48951ac",
+        "author": "suspect.pools_queues",
+        "class": "pools_queues",
+        "mechanism": "The backend service uses a small pool of query slots (4) without admission control. When the pool is full, requests are queued in an array. If the load exceeds the pool capacity, requests will queue indefinitely, leading to a growing backlog and eventually a collapse of the service.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 14,
+            "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "backlog_after_restart",
+          "queue_unbounded"
+        ],
+        "falsifier": "The service recovers and maintains goodput after the trigger is removed.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The backend service uses a semaphore-like mechanism to manage query slots, but the acquire function does not release the lock immediately when the request is destroyed. This can lead to a situation where requests are queued indefinitely, causing lock contention and reducing the effective throughput of the service as the number of cores increases.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 14,
+            "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 26,
+            "quote": "await acquire();"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "lock_wait",
+          "backlog_after_restart"
+        ],
+        "falsifier": "The service should recover goodput after the trigger is removed and the load returns to baseline.",
+        "prior": 0.8
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The backend service uses a fixed-size pool of query slots, which can lead to a backlog of requests if the pool is exhausted. When the pool is full, incoming requests are queued, leading to increased latency and potential GC thrash under high load.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 14,
+            "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 256
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "queue_unbounded",
+          "lock_wait"
+        ],
+        "falsifier": "The backend service recovers and maintains goodput under high load without a backlog or increased latency.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_lb_sinkhole_fa27a4a1",
+        "author": "suspect.lb_failover",
+        "class": "lb_failover",
+        "mechanism": "The backend service (back) does not properly handle connection errors, leading to a situation where the load balancer (rl-lb) may sinkhole traffic to a failing replica. The backend service does not close connections properly, causing the load balancer to retry requests on the same replica, leading to a potential sinkhole.",
+        "evidence": [
+          {
+            "file": "src/edge/server.js",
+            "line": 20,
+            "quote": "|       headersTimeout: UPSTREAM_TIMEOUT_MS,"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 31,
+            "quote": "|     if (req.raw.socket \u0026\u0026 req.raw.socket.destroyed) {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 34,
+            "quote": "|     await new Promise((r) =\u003e setTimeout(r, 15 + Math.random() * 10));"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            18
+          ],
+          "memory_mb": 1024
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "lb_sinkhole",
+          "back_qps_spike"
+        ],
+        "falsifier": "The load balancer distributes traffic evenly among replicas, and the backend service handles connection errors gracefully.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    },
+    {
+      "hypothesis": {
+        "id": "hyp_backlog_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The backend service uses a fixed-size pool of query slots, and when the pool is busy, it queues requests. If the pool is exhausted, the edge service retries the request, leading to a backlog of requests. This backlog can cause the edge service to exceed its timeout, resulting in 504 errors and a decrease in goodput.",
+        "evidence": [
+          {
+            "file": "src/back/server.js",
+            "line": 10,
+            "quote": "function acquire() {"
+          },
+          {
+            "file": "src/back/server.js",
+            "line": 14,
+            "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+          },
+          {
+            "file": "src/edge/server.js",
+            "line": 16,
+            "quote": "const { statusCode, body } = await request(BACK_URL + \"/\", { bodyTimeout: UPSTREAM_TIMEOUT_MS, headersTimeout: UPSTREAM_TIMEOUT_MS, });"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 128
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "backlog_after_restart",
+          "pool_exhausted"
+        ],
+        "falsifier": "The backend service should recover and maintain goodput after the trigger is removed.",
+        "prior": 0.7
+      },
+      "source": "team.ollama"
+    }
+  ],
+  "model_calls": [
+    {
+      "role": "cartographer",
+      "ok": true,
+      "dropped": "cartographer added 5 knob(s)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "suspect.retry_timeout",
+      "ok": true,
+      "hypothesis_id": "hyp_retry_timeout",
+      "class": "retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.cache_stampede",
+      "ok": true,
+      "hypothesis_id": "hyp_back_cache",
+      "class": "cache_stampede",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.pools_queues",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "pools_queues",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lock_core",
+      "ok": true,
+      "hypothesis_id": "hyp_lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.memory_gc",
+      "ok": true,
+      "hypothesis_id": "hyp_memory_gc",
+      "class": "memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lb_failover",
+      "ok": true,
+      "hypothesis_id": "hyp_lb_sinkhole",
+      "class": "lb_failover",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.recovery",
+      "ok": true,
+      "hypothesis_id": "hyp_backlog",
+      "class": "recovery_backlog",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "planner",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    }
+  ],
+  "planner_order": [
+    "hyp_001_c48951ac",
+    "hyp_retry_timeout_6134051a",
+    "hyp_lock_contention_core_scaling_b17421e7",
+    "hyp_back_cache_c671305e",
+    "hyp_memory_gc_c73a151e",
+    "hyp_lb_sinkhole_fa27a4a1",
+    "hyp_backlog_c42c4ac7"
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "cartographer",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:33:17.014188Z",
+      "wall_ms": 147722,
+      "model_ms": 147718,
+      "prompt_tokens": 1307,
+      "completion_tokens": 231,
+      "total_tokens": 1538,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 2,
+      "role": "suspect.retry_timeout",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:35:44.74434Z",
+      "wall_ms": 29908,
+      "model_ms": 29906,
+      "prompt_tokens": 2782,
+      "completion_tokens": 261,
+      "total_tokens": 3043,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 3,
+      "role": "suspect.cache_stampede",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:36:14.662575Z",
+      "wall_ms": 44113,
+      "model_ms": 44108,
+      "prompt_tokens": 2790,
+      "completion_tokens": 280,
+      "total_tokens": 3070,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 4,
+      "role": "suspect.pools_queues",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:36:58.786633Z",
+      "wall_ms": 42606,
+      "model_ms": 42592,
+      "prompt_tokens": 2784,
+      "completion_tokens": 271,
+      "total_tokens": 3055,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 5,
+      "role": "suspect.lock_core",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:37:41.412253Z",
+      "wall_ms": 47486,
+      "model_ms": 47463,
+      "prompt_tokens": 2799,
+      "completion_tokens": 307,
+      "total_tokens": 3106,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 6,
+      "role": "suspect.memory_gc",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:38:28.909413Z",
+      "wall_ms": 39398,
+      "model_ms": 39387,
+      "prompt_tokens": 2776,
+      "completion_tokens": 263,
+      "total_tokens": 3039,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 7,
+      "role": "suspect.lb_failover",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:39:08.309068Z",
+      "wall_ms": 44911,
+      "model_ms": 44905,
+      "prompt_tokens": 2802,
+      "completion_tokens": 382,
+      "total_tokens": 3184,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 8,
+      "role": "suspect.recovery",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:39:53.223258Z",
+      "wall_ms": 42528,
+      "model_ms": 42507,
+      "prompt_tokens": 2783,
+      "completion_tokens": 342,
+      "total_tokens": 3125,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 9,
+      "role": "planner",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T01:40:35.782774Z",
+      "wall_ms": 32832,
+      "model_ms": 32815,
+      "prompt_tokens": 1006,
+      "completion_tokens": 45,
+      "total_tokens": 1051,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 9,
+    "completion_tokens": 2382,
+    "prompt_tokens": 21829,
+    "total_tokens": 24211,
+    "usd": 0,
+    "wall_ms": 471504
+  }
+}

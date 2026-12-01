@@ -1,0 +1,281 @@
+{
+  "key": "sinkhole-team-full-0b30078a9d82",
+  "tree_hash": "9eca0beaa39c1be8",
+  "method": "team",
+  "model": "qwen2.5:7b",
+  "code_access": "full",
+  "prompt_version": "v4",
+  "recorded_at": "2026-11-30T21:26:12-05:00",
+  "servicemap": {
+    "services": [
+      {
+        "name": "node",
+        "replicas": 1,
+        "port": 0,
+        "lang": "unknown",
+        "knobs": [
+          {
+            "kind": "timeout",
+            "name": "ms",
+            "scope": "cartographer",
+            "evidence": "src/main.go:25"
+          },
+          {
+            "kind": "recovery",
+            "name": "index not loaded",
+            "scope": "cartographer",
+            "evidence": "src/main.go:39"
+          }
+        ]
+      },
+      {
+        "name": "go",
+        "replicas": 1,
+        "port": 0,
+        "lang": "go"
+      }
+    ],
+    "edges": null,
+    "routes": null
+  },
+  "fleet_facts": "entry service: node, running replicas: 6\nservices: node\nbaseline load: 120 requests/s, SLO 300 ms, client retry max=1 backoff=none timeout=1000ms\ncache flush: not available\nnetwork proxy: none (dep_latency_ms, dep_errors_pct, partition_edge cannot run)\nload balancer: rl-lb in front of the 6 entry replicas, policy least_conn by default (env.lb_policy can set round_robin, least_conn or random), active /healthz checks every 1 s, one retry on the next replica for connection errors\nhost CPU cores available: 18\n",
+  "files_shown": [
+    "src/main.go"
+  ],
+  "candidates": [
+    {
+      "hypothesis": {
+        "id": "hyp_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "The code allocates a large map (5000 entries) in the global `loadIndex` function, which runs once at startup. If the map size exceeds the memory limit, it can cause GC thrash under load, leading to instability and potential crashes.",
+        "evidence": [
+          {
+            "file": "src/main.go",
+            "line": 29,
+            "quote": "m := make(map[int]string, 5000)"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 128
+        },
+        "trigger": {
+          "load": 1.5,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "gc_thrash",
+          "backlog_after_restart"
+        ],
+        "falsifier": "The service remains stable under the baseline load and trigger duration.",
+        "prior": 0.2
+      },
+      "source": "team.ollama"
+    }
+  ],
+  "model_calls": [
+    {
+      "role": "cartographer",
+      "ok": true,
+      "dropped": "cartographer added 2 knob(s)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "suspect.retry_timeout",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "retry_timeout",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.cache_stampede",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "cache_stampede",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.pools_queues",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "pools_queues",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lock_core",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "lock_contention_core_scaling",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.memory_gc",
+      "ok": true,
+      "hypothesis_id": "hyp_memory_gc",
+      "class": "memory_gc",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    },
+    {
+      "role": "suspect.lb_failover",
+      "ok": false,
+      "error": "agents: citation check: quote \"w.Write([]byte(`{\" not found near src/main.go:34",
+      "dropped": "invalid output dropped (citation check)",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": "ils, the service enters an unresponsive state, causing the load balancer to sinkhole traffic to this failing replica. The health check does not detect the failure, and the service does not recover until the index is loaded again.\",\n  \"class\": \"lb_failover\",\n  \"env\": {\n    \"cpu_cores\": [1],\n    \"memory_mb\": 512\n  },\n  \"trigger\": {\n    \"duration_s\": 60,\n    \"load\": 1.5\n  },\n  \"predicted_verdict\": \"METASTABLE\",\n  \"signals\": [\"lb_sinkhole\", \"backlog_after_restart\"],\n  \"falsifier\": \"The service recovers and the load balancer distributes traffic normally after the index is loaded.\",\n  \"prior\": 0.1\n}"
+    },
+    {
+      "role": "suspect.recovery",
+      "ok": true,
+      "hypothesis_id": "hyp_null",
+      "class": "recovery_backlog",
+      "dropped": "null hypothesis (agent found nothing)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true
+    }
+  ],
+  "llm_calls": [
+    {
+      "seq": 1,
+      "role": "cartographer",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.983801Z",
+      "wall_ms": 0,
+      "model_ms": 16540,
+      "prompt_tokens": 970,
+      "completion_tokens": 55,
+      "total_tokens": 1025,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 2,
+      "role": "suspect.retry_timeout",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.985616Z",
+      "wall_ms": 0,
+      "model_ms": 9000,
+      "prompt_tokens": 2381,
+      "completion_tokens": 234,
+      "total_tokens": 2615,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 3,
+      "role": "suspect.cache_stampede",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.990999Z",
+      "wall_ms": 0,
+      "model_ms": 15670,
+      "prompt_tokens": 2389,
+      "completion_tokens": 181,
+      "total_tokens": 2570,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 4,
+      "role": "suspect.pools_queues",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.993639Z",
+      "wall_ms": 0,
+      "model_ms": 19344,
+      "prompt_tokens": 2383,
+      "completion_tokens": 220,
+      "total_tokens": 2603,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 5,
+      "role": "suspect.lock_core",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.99561Z",
+      "wall_ms": 0,
+      "model_ms": 11675,
+      "prompt_tokens": 2398,
+      "completion_tokens": 200,
+      "total_tokens": 2598,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 6,
+      "role": "suspect.memory_gc",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.997625Z",
+      "wall_ms": 0,
+      "model_ms": 13895,
+      "prompt_tokens": 2375,
+      "completion_tokens": 237,
+      "total_tokens": 2612,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 7,
+      "role": "suspect.lb_failover",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:12.99892Z",
+      "wall_ms": 0,
+      "model_ms": 7857,
+      "prompt_tokens": 2401,
+      "completion_tokens": 269,
+      "total_tokens": 2670,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 8,
+      "role": "suspect.recovery",
+      "provider": "cassette:prepass_qwen2.5_7b.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T02:26:13.011165Z",
+      "wall_ms": 0,
+      "model_ms": 6440,
+      "prompt_tokens": 2382,
+      "completion_tokens": 253,
+      "total_tokens": 2635,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "llm_totals": {
+    "calls": 8,
+    "completion_tokens": 1649,
+    "prompt_tokens": 17679,
+    "total_tokens": 19328,
+    "usd": 0,
+    "wall_ms": 0
+  }
+}

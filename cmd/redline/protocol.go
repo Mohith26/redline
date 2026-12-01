@@ -129,6 +129,8 @@ type trialResult struct {
 	Hysteresis  bool                 `json:"hysteresis_probe"`
 	RestartsObs int                  `json:"entry_restarts"`
 	OOMs        []oomEvent           `json:"oom_events,omitempty"`
+	LoadWaitS   float64              `json:"host_load_wait_s,omitempty"`
+	HostLoad    float64              `json:"host_load_at_start"`
 
 	ts         *judge.Timeseries
 	proto      judge.Protocol
@@ -187,6 +189,9 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	gen := rc.genFor(h)
 	baseRPS := rc.target.Traffic.BaselineRPS
 
+	// 0. Measurement hygiene: wait for the host to be quiet enough that the
+	// open-loop generator can keep its schedule (Section 8.2 INCONCLUSIVE).
+	tr.LoadWaitS, tr.HostLoad = waitHostLoad(ctx)
 	// 1. Fresh fleet.
 	if err := rc.resetFleet(ctx); err != nil {
 		return tr, fmt.Errorf("reset fleet: %w", err)
@@ -401,7 +406,14 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	tr.containers = stats.series(fleet, rc.target.Entry, len(ts.Ticks))
 	tr.lbUps = lbPoll.series(len(ts.Ticks))
 	tr.WallS = math.Round(time.Since(started).Seconds())
-	rc.runsUsed++
+	// INCONCLUSIVE trials (host noise, generator lag, infra OOM) say nothing
+	// about the target and do not count against the run budget; they are
+	// still recorded (trials, experiments.jsonl) and counted separately.
+	if v.Class == judge.Inconclusive {
+		inconclusiveTrials[rc]++
+	} else {
+		rc.runsUsed++
+	}
 
 	path := filepath.Join(rc.runsDir, "trials", fmt.Sprintf("%03d-%s.json", tr.N, kind))
 	tr.Path = path
@@ -1133,4 +1145,62 @@ func (rc *runCtx) allEntryDown(ctx context.Context, fleet map[string][]*sandboxC
 		}
 	}
 	return true
+}
+
+// inconclusiveTrials counts INCONCLUSIVE trials per investigation (they do
+// not consume the run budget).
+var inconclusiveTrials = map[*runCtx]int{}
+
+// waitHostLoad blocks until the host 1-minute load average is below
+// REDLINE_MAX_HOST_LOAD (default 12) or REDLINE_MAX_LOAD_WAIT_S (default
+// 1200 s) passes; it returns the wait and the load at start.
+func waitHostLoad(ctx context.Context) (float64, float64) {
+	max := 12.0
+	if v, err := strconv.ParseFloat(os.Getenv("REDLINE_MAX_HOST_LOAD"), 64); err == nil && v > 0 {
+		max = v
+	}
+	limit := 1200.0
+	if v, err := strconv.ParseFloat(os.Getenv("REDLINE_MAX_LOAD_WAIT_S"), 64); err == nil && v >= 0 {
+		limit = v
+	}
+	t0 := time.Now()
+	for {
+		l := hostLoad1()
+		if l < 0 || l < max || time.Since(t0).Seconds() >= limit || ctx.Err() != nil {
+			w := math.Round(time.Since(t0).Seconds())
+			if w > 0 {
+				fmt.Printf("[RUN] waited %.0fs for host load %.1f < %.0f\n", w, l, max)
+			}
+			return w, l
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+}
+
+func hostLoad1() float64 {
+	out, err := exec.Command("uptime").Output()
+	if err != nil {
+		return -1
+	}
+	s := string(out)
+	i := strings.Index(s, "load average")
+	if i < 0 {
+		return -1
+	}
+	s = s[i:]
+	if j := strings.Index(s, ":"); j >= 0 {
+		s = s[j+1:]
+	}
+	f := strings.Fields(strings.ReplaceAll(s, ",", " "))
+	if len(f) == 0 {
+		return -1
+	}
+	v, err := strconv.ParseFloat(f[0], 64)
+	if err != nil {
+		return -1
+	}
+	return v
 }

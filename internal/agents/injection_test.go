@@ -116,3 +116,81 @@ func TestEvidenceFirstSchemaOrder(t *testing.T) {
 		t.Fatalf("evidence must precede class: %s", b[:200])
 	}
 }
+
+func TestElidedSpanAndPrior(t *testing.T) {
+	lines := map[int]string{45: "func registerNonce(user string, nonce uint64) error {", 46: "\tsessionsMu.Lock()", 47: "\tdefer sessionsMu.Unlock()", 48: "\tresp, err := httpClient.Post(url, \"application/json\", body)", 49: "\treturn err", 50: "}"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	q := []byte(`{"evidence":[{"file":"m.go","line":45,"quote":"func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"}]}`)
+	if err := validateCitations(context.Background(), q, read); err != nil {
+		t.Fatalf("real elided span rejected: %v", err)
+	}
+	bad := []byte(`{"evidence":[{"file":"m.go","line":45,"quote":"func registerNonce(user string, nonce uint64) error { ... redis.Set(...) ... }"}]}`)
+	if err := validateCitations(context.Background(), bad, read); err == nil {
+		t.Fatal("invented segment accepted")
+	}
+	out, n := normalizePrior([]byte(`{"prior":8}`))
+	if n != 1 || string(out) != `{"prior":0.8}` {
+		t.Fatalf("prior: %s", out)
+	}
+}
+
+func TestJoinedSpanQuote(t *testing.T) {
+	lines := map[int]string{72: "\tif resp.StatusCode != http.StatusOK {", 73: "\t\treturn fmt.Errorf(\"mailbox session: %s\", resp.Status)", 74: "\t}"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	ok := []byte(`{"evidence":[{"file":"m.go","line":72,"quote":"if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"}]}`)
+	if err := validateCitations(context.Background(), ok, read); err != nil {
+		t.Fatalf("joined statement rejected: %v", err)
+	}
+	bad := []byte(`{"evidence":[{"file":"m.go","line":72,"quote":"if resp.StatusCode != http.StatusOK { retry(); }"}]}`)
+	if err := validateCitations(context.Background(), bad, read); err == nil {
+		t.Fatal("altered statement accepted")
+	}
+}
+
+func TestJoinedSpanSemicolonsAndCommas(t *testing.T) {
+	lines := map[int]string{29: "var httpClient = &http.Client{", 30: "\tTimeout: 2 * time.Second,", 31: "\tTransport: &http.Transport{", 32: "\t\tMaxIdleConns:        512,", 33: "\t},", 34: "}",
+		48: "func getSession(user string) (*Session, error) {", 49: "\tsessionsMu.Lock()", 50: "\tdefer sessionsMu.Unlock()"}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := lines[l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	for _, q := range []string{
+		`{"evidence":[{"file":"m.go","line":29,"quote":"var httpClient = &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConns: 512}}"}]}`,
+		`{"evidence":[{"file":"m.go","line":48,"quote":"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock();"}]}`,
+	} {
+		if err := validateCitations(context.Background(), []byte(q), read); err != nil {
+			t.Fatalf("real joined code rejected: %v", err)
+		}
+	}
+}
+
+func TestWrappedCommentAndWrongFile(t *testing.T) {
+	src := map[string]map[int]string{"src/main.go": {13: "// index is the product index this node serves from, fetched from object", 14: "// storage after start.", 15: "var index atomic.Pointer[map[int]string]"}}
+	read := func(ctx context.Context, f string, l int) (string, error) {
+		if s, ok := src[f][l]; ok {
+			return s, nil
+		}
+		return "", errOutOfRange
+	}
+	c := []byte(`{"evidence":[{"file":"src/main.go","line":13,"quote":"// index is the product index this node serves from, fetched from object storage after start."}]}`)
+	if err := validateCitations(context.Background(), c, read); err != nil {
+		t.Fatalf("wrapped comment rejected: %v", err)
+	}
+	w := []byte(`{"evidence":[{"file":"main.go","line":15,"quote":"var index atomic.Pointer[map[int]string]"}]}`)
+	fixed, n := repairCitations(context.Background(), w, read, "src/main.go")
+	if n != 1 || validateCitations(context.Background(), fixed, read) != nil {
+		t.Fatalf("wrong file not repaired: %s", fixed)
+	}
+}
