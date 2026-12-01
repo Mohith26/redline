@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -202,11 +203,102 @@ func (s *Server) writeErr(w io.Writer, id json.RawMessage, code int, msg string)
 
 // Engine is what the 5 Redline tools call.
 type Engine interface {
-	Start(ctx context.Context, target, profile string, budgetRuns int) (string, error)
+	Start(ctx context.Context, req StartRequest) (string, error)
 	Status(ctx context.Context, invID string) (any, error)
 	Findings(ctx context.Context, invID string) (any, error)
 	ReplayURL(ctx context.Context, findingID string) (string, error)
 	Check(ctx context.Context, scenariosPath string) (any, error)
+}
+
+// Budget is redline_start's budget: experiment runs and LLM tokens. Zero
+// means "use the redline run default".
+type Budget struct {
+	Runs   int `json:"runs"`
+	Tokens int `json:"tokens"`
+}
+
+// String renders the budget as the `redline run --budget` value, or "" when
+// nothing is set.
+func (b Budget) String() string {
+	var parts []string
+	if b.Runs > 0 {
+		parts = append(parts, fmt.Sprintf("runs=%d", b.Runs))
+	}
+	if b.Tokens > 0 {
+		parts = append(parts, fmt.Sprintf("tokens=%d", b.Tokens))
+	}
+	return strings.Join(parts, ",")
+}
+
+// StartRequest is everything redline_start passes to the engine.
+type StartRequest struct {
+	Target  string
+	Profile string
+	Budget  Budget
+	URL     URLModeArgs
+}
+
+// parseBudgetArg accepts an integer (runs), a "runs=N,tokens=M" string, or
+// an object {"runs": N, "tokens": M}.
+func parseBudgetArg(raw json.RawMessage) (Budget, error) {
+	var b Budget
+	if len(raw) == 0 || string(raw) == "null" {
+		return b, nil
+	}
+	var n float64
+	if err := json.Unmarshal(raw, &n); err == nil {
+		if n < 0 || n != float64(int(n)) {
+			return b, fmt.Errorf("budget %v: runs must be a non-negative integer", n)
+		}
+		b.Runs = int(n)
+		return b, nil
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		for _, part := range strings.Split(str, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			x, err := strconv.Atoi(strings.TrimSpace(v))
+			if !ok || err != nil || x < 0 {
+				return b, fmt.Errorf("budget %q: expected runs=N,tokens=M", str)
+			}
+			switch strings.TrimSpace(k) {
+			case "runs":
+				b.Runs = x
+			case "tokens", "llm_tokens":
+				b.Tokens = x
+			default:
+				return b, fmt.Errorf("budget %q: unknown key %q", str, k)
+			}
+		}
+		return b, nil
+	}
+	var obj struct {
+		Runs      *int `json:"runs"`
+		Tokens    *int `json:"tokens"`
+		LLMTokens *int `json:"llm_tokens"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&obj); err != nil {
+		return b, fmt.Errorf("budget: %v", err)
+	}
+	if obj.Runs != nil {
+		b.Runs = *obj.Runs
+	}
+	if obj.LLMTokens != nil {
+		b.Tokens = *obj.LLMTokens
+	}
+	if obj.Tokens != nil {
+		b.Tokens = *obj.Tokens
+	}
+	if b.Runs < 0 || b.Tokens < 0 {
+		return b, errors.New("budget values must be non-negative")
+	}
+	return b, nil
 }
 
 // URLModeArgs are the redline_start fields that apply only to URL targets.
@@ -264,20 +356,30 @@ func WireWithVerifier(s *Server, e Engine, v safety.Verifier) {
 		Name:        "redline_start",
 		Description: "Start a Redline investigation (detached `redline run`). Returns the investigation id. URL targets need an ownership_token (Section 6.5).",
 		InputSchema: objSchema(map[string]any{
-			"target":          strProp("absolute path of a target directory, or an owned https URL"),
-			"profile":         map[string]any{"type": "string", "enum": []string{"fast", "standard"}, "description": "experiment profile (default fast)"},
-			"budget":          map[string]any{"type": "integer", "description": "experiment run budget"},
-			"budget_runs":     map[string]any{"type": "integer", "description": "alias of budget"},
+			"target":  strProp("absolute path of a target directory, or an owned https URL"),
+			"profile": map[string]any{"type": "string", "enum": []string{"fast", "standard"}, "description": "experiment profile (default fast)"},
+			"budget": map[string]any{
+				"description": "experiment run budget (integer), or {\"runs\": N, \"tokens\": M}, or \"runs=N,tokens=M\"; passed to redline run --budget",
+				"oneOf": []any{
+					map[string]any{"type": "integer", "minimum": 0},
+					map[string]any{"type": "string"},
+					map[string]any{"type": "object", "properties": map[string]any{
+						"runs": map[string]any{"type": "integer", "minimum": 0}, "tokens": map[string]any{"type": "integer", "minimum": 0}}},
+				},
+			},
+			"budget_runs":     map[string]any{"type": "integer", "description": "alias of budget.runs"},
+			"budget_tokens":   map[string]any{"type": "integer", "description": "alias of budget.tokens (LLM token cap)"},
 			"ownership_token": strProp("URL mode only: the challenge token published at the target"),
 			"max_rps":         map[string]any{"type": "number", "description": "URL mode only: raise the 50 RPS cap (max 500, needs i_own_this)"},
 			"i_own_this":      map[string]any{"type": "boolean"},
 		}, "target"),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		var a struct {
-			Target     string `json:"target"`
-			Profile    string `json:"profile"`
-			Budget     int    `json:"budget"`
-			BudgetRuns int    `json:"budget_runs"`
+			Target       string          `json:"target"`
+			Profile      string          `json:"profile"`
+			Budget       json.RawMessage `json:"budget"`
+			BudgetRuns   int             `json:"budget_runs"`
+			BudgetTokens int             `json:"budget_tokens"`
 			URLModeArgs
 		}
 		if err := decode(args, &a); err != nil {
@@ -289,13 +391,20 @@ func WireWithVerifier(s *Server, e Engine, v safety.Verifier) {
 		if a.Profile == "" {
 			a.Profile = "fast"
 		}
-		if a.Budget == 0 {
-			a.Budget = a.BudgetRuns
+		b, err := parseBudgetArg(a.Budget)
+		if err != nil {
+			return nil, err
+		}
+		if b.Runs == 0 {
+			b.Runs = a.BudgetRuns
+		}
+		if b.Tokens == 0 {
+			b.Tokens = a.BudgetTokens
 		}
 		if err := CheckURLMode(ctx, a.Target, a.URLModeArgs, v); err != nil {
 			return nil, err
 		}
-		id, err := e.Start(ctx, a.Target, a.Profile, a.Budget)
+		id, err := e.Start(ctx, StartRequest{Target: a.Target, Profile: a.Profile, Budget: b, URL: a.URLModeArgs})
 		if err != nil {
 			return nil, err
 		}

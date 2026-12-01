@@ -43,3 +43,14 @@ func TestHeadlineNumbersOnly(t *testing.T) {
 		t.Fatalf("headline hallucinated numbers: %s", h)
 	}
 }
+
+func TestHeadlineSurgeAndOf(t *testing.T) {
+	h := Headline(RedlineTuple{Target: "svc", Load: 1.6, LoadSurge: true, DurationS: 30, ClientRetryMax: -1}, "COLLAPSE_RECOVERED")
+	if !strings.Contains(h, "load surges to 1.6x normal for 30 s") {
+		t.Fatalf("got: %s", h)
+	}
+	h = Headline(RedlineTuple{Target: "svc", RestartWave: 1, Replicas: 6, LBPolicy: "least_conn"}, "COLLAPSE_RECOVERED")
+	if !strings.Contains(h, "1 of 6 replicas restart together") || !strings.Contains(h, "least conn") {
+		t.Fatalf("got: %s", h)
+	}
+}

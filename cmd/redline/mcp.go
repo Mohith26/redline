@@ -66,14 +66,16 @@ var invIDLine = regexp.MustCompile(`redline: investigation=(\S+)`)
 // validID guards path joins against traversal.
 var validID = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-func (e *localEngine) Start(ctx context.Context, target, profile string, budgetRuns int) (string, error) {
+func (e *localEngine) Start(ctx context.Context, req mcp.StartRequest) (string, error) {
+	target, profile := req.Target, req.Profile
 	if target == "" {
 		return "", errors.New("target required")
 	}
+	isURL := false
 	if u, err := url.Parse(target); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		// Ownership was already verified by mcp.CheckURLMode; `redline run`
-		// itself has no URL mode yet, so refuse rather than pretend.
-		return "", errors.New("URL mode targets are not supported by `redline run` yet")
+		// Ownership was already checked by mcp.CheckURLMode; `redline run`
+		// verifies it again and rl-load a third time before any traffic.
+		isURL = true
 	}
 	if profile != "fast" && profile != "standard" {
 		return "", fmt.Errorf("profile must be fast or standard, got %q", profile)
@@ -92,8 +94,19 @@ func (e *localEngine) Start(ctx context.Context, target, profile string, budgetR
 	if e.LLM != "" {
 		args = append(args, "--llm", e.LLM)
 	}
-	if budgetRuns > 0 {
-		args = append(args, "--budget", strconv.Itoa(budgetRuns))
+	if b := req.Budget.String(); b != "" {
+		args = append(args, "--budget", b)
+	}
+	if isURL {
+		if req.URL.OwnershipToken != "" {
+			args = append(args, "--ownership-token", req.URL.OwnershipToken)
+		}
+		if req.URL.MaxRPS > 0 {
+			args = append(args, "--max-rps", strconv.FormatFloat(req.URL.MaxRPS, 'f', -1, 64))
+		}
+		if req.URL.IOwnThis {
+			args = append(args, "--i-own-this")
+		}
 	}
 	cmd := exec.Command(e.Exe, args...)
 	cmd.Stdout = logf

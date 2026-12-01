@@ -1,0 +1,145 @@
+name: rl-sregym-compose
+services:
+  frontend-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-frontend@sha256:e853a492c6de4da95809d0aae3a3a62aa9ab860aa3d43f5de5d9af0c50fd950f
+    mem_limit: 768m
+    labels:
+      redline.managed: 'true'
+    environment:
+      FRONTEND_SERVICE_HTTP_BIND_ADDR: 0.0.0.0:2000
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      PROFILE_SERVICE_GRPC_DIAL_ADDR: profile-service:12345
+      RECOMD_SERVICE_GRPC_DIAL_ADDR: recomd-service:12345
+      RESERV_SERVICE_GRPC_DIAL_ADDR: reserv-service:12345
+      SEARCH_SERVICE_GRPC_DIAL_ADDR: search-service:12345
+      USER_SERVICE_GRPC_DIAL_ADDR: user-service:12345
+    ports:
+    - 127.0.0.1:${RL_SREGYM_PORT:-18490}:2000
+  geo-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  geo-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-geo@sha256:2b511768f33cd50181eb68a941c91a01c85586dd9e069f5eee973163dfc904c2
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GEO_DB_DIAL_ADDR: geo-db:27017
+      GEO_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+  profile-cache:
+    image: memcached
+    mem_limit: 64m
+    labels:
+      redline.managed: 'true'
+  profile-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  profile-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-profile@sha256:47c0b5d95c085901b46fd30685daca60694d47285fbae349a2b8a4ebc1011d3d
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      PROFILE_CACHE_DIAL_ADDR: profile-cache:11211
+      PROFILE_DB_DIAL_ADDR: profile-db:27017
+      PROFILE_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+  rate-cache:
+    image: memcached
+    mem_limit: 64m
+    labels:
+      redline.managed: 'true'
+  rate-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  rate-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-rate@sha256:a2facc6ef8a2e4daa62f5352bb295ccc04a53209478a2bc4c3a7786ac983fefb
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      RATE_CACHE_DIAL_ADDR: rate-cache:11211
+      RATE_DB_DIAL_ADDR: rate-db:27017
+      RATE_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+  recomd-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  recomd-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-recomd@sha256:0c17bad221ab3da5f5273d43a875f893b44f47e00eeb785b7f4de3ca73d20b8a
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      RECOMD_DB_DIAL_ADDR: recomd-db:27017
+      RECOMD_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+  reserv-cache:
+    image: memcached
+    mem_limit: 64m
+    labels:
+      redline.managed: 'true'
+  reserv-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  reserv-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-reserv@sha256:c5fe8969727ef67985af3e1d0bdfe076fc9567da4c5b1ddf8535bf9223e1bce1
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      RESERV_CACHE_DIAL_ADDR: reserv-cache:11211
+      RESERV_DB_DIAL_ADDR: reserv-db:27017
+      RESERV_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+  search-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-search@sha256:84d40f1e9f2adb2b732b288838071bdb414b9a20c5877283e06fd21a27919547
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GEO_SERVICE_GRPC_DIAL_ADDR: geo-service:12345
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      RATE_SERVICE_GRPC_DIAL_ADDR: rate-service:12345
+      SEARCH_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345
+  user-db:
+    image: mongo
+    mem_limit: 384m
+    labels:
+      redline.managed: 'true'
+  user-service:
+    image: ghcr.io/sregym/blueprint-hotel:20260913-user@sha256:1a209c4dd50d5a851da719a33090d1a8733a168d27471f5b7deb338a2b02a357
+    mem_limit: 256m
+    labels:
+      redline.managed: 'true'
+    environment:
+      GRPC_CLIENT_RETRIES_ON_ERROR: '30'
+      GRPC_CLIENT_TIMEOUT: 50ms
+      JAEGER_DIAL_ADDR: otel-collector.observe:14268
+      USER_DB_DIAL_ADDR: user-db:27017
+      USER_SERVICE_GRPC_BIND_ADDR: 0.0.0.0:12345

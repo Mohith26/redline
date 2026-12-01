@@ -1,0 +1,17 @@
+# Redline addition: publish the frontend HTTP port on the kind node so rl-load
+# on the host can drive it (kind maps node 30080 to 127.0.0.1:18480).
+apiVersion: v1
+kind: Service
+metadata:
+  name: rl-frontend-nodeport
+  labels:
+    redline.managed: "true"
+spec:
+  type: NodePort
+  selector:
+    io.kompose.service: frontend-service
+  ports:
+  - name: http
+    port: 2000
+    targetPort: 2000
+    nodePort: 30080

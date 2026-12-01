@@ -114,11 +114,46 @@ func (s *Server) routes() {
 	s.mux.Handle("/", s.spaHandler())
 }
 
+// missingWebAssets lists the /assets/ files index.html references that the
+// embedded build does not contain (a `go build` without `make web`).
+func missingWebAssets(dist fs.FS) []string {
+	b, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
+		return []string{"index.html"}
+	}
+	var missing []string
+	for _, m := range assetRefRE.FindAllStringSubmatch(string(b), -1) {
+		if _, err := fs.Stat(dist, m[1]); err != nil {
+			missing = append(missing, m[1])
+		}
+	}
+	return missing
+}
+
+var assetRefRE = regexp.MustCompile(`(?:src|href)="/(assets/[^"]+)"`)
+
+// webNotBuiltPage is served instead of a blank page when the embedded web
+// build has no assets.
+const webNotBuiltPage = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Redline: web assets not built</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;line-height:1.5">
+<h1>Web assets not built</h1>
+<p>This redline binary was built without the web app. Run <code>make web</code> (needs pnpm), then <code>go build ./cmd/redline</code> again.</p>
+<p>The JSON API under <code>/api/</code> works without it.</p>
+</body></html>
+`
+
 func (s *Server) spaHandler() http.Handler {
 	dist := WebDist()
 	fileServer := http.FileServer(http.FS(dist))
+	missing := missingWebAssets(dist)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
+		if len(missing) > 0 && !strings.HasPrefix(p, "assets/") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, webNotBuiltPage)
+			return
+		}
 		if p == "" {
 			p = "index.html"
 		}

@@ -18,5 +18,12 @@ internal/api/dist/assets/
 bench/external/osdi22-src/
 /rl-load
 /rl-lb
-/redline
 internal/api/dist/bundles/
+
+# bench driver lock, stop switch and atomic-write temp files
+results/*.lock
+results/*.stop
+results/*.tmp
+bench/external/sregym/src/
+bench/external/sregym/out/
+bench/external/sregym/__pycache__/

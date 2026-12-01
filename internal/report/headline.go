@@ -23,6 +23,13 @@ type RedlineTuple struct {
 	DepErrorsPct  float64
 	CacheFlush    bool
 	RestartWave   int
+	// Replicas is the entry replica count ("2 of 6 replicas"); 0 omits it.
+	Replicas int
+	// LoadSurge is true when Load is a trigger-window surge (the load-only
+	// case); false means Load is the experiment load L held through recovery.
+	LoadSurge      bool
+	LBPolicy       string
+	ClientRetryMax int // < 0 omits it
 	// Optional safe neighbor: what survived at one step easier.
 	SafeNote string
 }
@@ -55,15 +62,27 @@ func Headline(t RedlineTuple, verdict string) string {
 			sb.WriteString(" and " + s)
 		}
 	}
+	of := ""
+	if t.Replicas > 0 {
+		of = fmt.Sprintf(" of %d", t.Replicas)
+	}
 	if t.CapacityLossN > 0 {
 		mode := t.CapacityMode
 		if mode == "" {
 			mode = "hang"
 		}
-		add(fmt.Sprintf("%d replicas %s for %d s", t.CapacityLossN, mode, t.DurationS))
+		add(fmt.Sprintf("%d%s replicas %s for %d s", t.CapacityLossN, of, mode, t.DurationS))
 	}
 	if t.Load > 1.0 {
-		add(fmt.Sprintf("load is %.2gx normal", t.Load))
+		if t.LoadSurge {
+			if t.DurationS > 0 {
+				add(fmt.Sprintf("load surges to %.2gx normal for %d s", t.Load, t.DurationS))
+			} else {
+				add(fmt.Sprintf("load surges to %.2gx normal", t.Load))
+			}
+		} else {
+			add(fmt.Sprintf("load is %.2gx normal", t.Load))
+		}
 	}
 	if t.DepLatencyMS > 0 {
 		add(fmt.Sprintf("the %s dependency adds %.0f ms of latency", "upstream", t.DepLatencyMS))
@@ -75,7 +94,13 @@ func Headline(t RedlineTuple, verdict string) string {
 		add("the cache is flushed at t")
 	}
 	if t.RestartWave > 0 {
-		add(fmt.Sprintf("%d replicas restart together", t.RestartWave))
+		add(fmt.Sprintf("%d%s replicas restart together", t.RestartWave, of))
+	}
+	if t.LBPolicy != "" {
+		add("the load balancer uses " + strings.ReplaceAll(t.LBPolicy, "_", " "))
+	}
+	if t.ClientRetryMax > 0 {
+		add(fmt.Sprintf("clients retry up to %d times", t.ClientRetryMax))
 	}
 	if t.CPUCores > 0 {
 		add(fmt.Sprintf("the service runs on %d cores", t.CPUCores))

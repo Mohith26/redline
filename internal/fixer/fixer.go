@@ -1,149 +1,81 @@
-// Package fixer applies candidate patches and verifies they move the edge
-// (spec Section 13). The fixer uses a git worktree of the target at the
-// investigated commit, applies the diff, rebuilds, reruns the repro, and
-// re-traces the edge along the most sensitive lever.
-//
-// Only unified diffs touching at most 3 files are allowed.
+// Package fixer holds the Section 13.5 acceptance rule for a proposed fix.
+// The engine (cmd/redline fix.go and trace.go) applies the Fixer agent's
+// edits to the investigation's worktree, rebuilds, reruns the confirming
+// experiment and the baseline window, and re-traces the most sensitive
+// lever; Decide turns those measurements into ACCEPTED or REJECTED with the
+// reason.
 package fixer
 
-import (
-	"bytes"
-	"context"
-	"errors"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"time"
-)
+import "fmt"
 
-// Fix is the input bundle.
-type Fix struct {
-	FindingID       string
-	TargetWorktree  string // path to a dedicated git worktree at the target commit
-	Patch           []byte // unified diff
-	BuildCmd        []string
-	WorkDir         string
+// Limits are the Section 13.5 thresholds.
+type Limits struct {
+	MaxGoodputRegression float64 // 0.02: baseline goodput may drop at most 2%
+	MaxP99Regression     float64 // 0.10: baseline p99 may rise at most 10%
 }
 
-// Verify is the gating outcome.
-type Verify struct {
-	BuildOK          bool
-	TestsOK          bool
-	BaselineGoodput  float64
-	BaselineP99MS    float64
-	EdgePoint        float64
-	Accepted         bool
-	RejectReason     string
+// DefaultLimits returns the Section 13.5 values.
+func DefaultLimits() Limits { return Limits{MaxGoodputRegression: 0.02, MaxP99Regression: 0.10} }
+
+// Evidence is what VERIFY measured.
+type Evidence struct {
+	BadRepeats     int     // bad verdicts among the repeats of the confirming experiment after the fix
+	Repeats        int     // repeats run
+	BeforeGoodput  float64 // baseline goodput of the unfixed service
+	AfterGoodput   float64
+	BeforeP99MS    float64
+	AfterP99MS     float64
+	EdgeMeasured   bool    // a re-trace ran
+	EdgeBefore     float64 // traced edge on the most sensitive lever before the fix
+	EdgeAfterLower float64 // the fixed service is not bad at least up to this value
+	EdgeStep       float64 // one trace step on that lever
 }
 
-// Apply returns an error if the patch cannot be applied or touches too many files.
-func Apply(ctx context.Context, f Fix) error {
-	if len(f.Patch) == 0 {
-		return errors.New("fixer: empty patch")
+// Decide applies Section 13.5: accept only if the bad verdict occurs in 0 of
+// the repeats, baseline goodput is within 2% and baseline p99 within 10% of
+// the unfixed version (improvements never count against a fix), and the edge
+// moved toward harsher conditions by at least one step.
+func Decide(e Evidence, l Limits) (bool, string) {
+	if e.BadRepeats > 0 {
+		return false, fmt.Sprintf("bad verdict still in %d of %d repeats", e.BadRepeats, e.Repeats)
 	}
-	if touched := countTouchedFiles(f.Patch); touched > 3 {
-		return fmt.Errorf("fixer: patch touches %d files (limit 3)", touched)
+	if e.Repeats < 3 {
+		return false, fmt.Sprintf("only %d of 3 verify repeats ran", e.Repeats)
 	}
-	if f.TargetWorktree == "" {
-		return errors.New("fixer: worktree required")
+	if g := regression(e.BeforeGoodput, e.AfterGoodput); g > l.MaxGoodputRegression {
+		return false, fmt.Sprintf("baseline goodput regressed by %.1f%% (limit %.0f%%)", g*100, l.MaxGoodputRegression*100)
 	}
-	// Write patch to a temp file in the worktree then git apply.
-	tmp := filepath.Join(f.TargetWorktree, ".redline-fix.patch")
-	if err := os.WriteFile(tmp, f.Patch, 0o644); err != nil {
-		return err
+	if p := regression(e.AfterP99MS, e.BeforeP99MS); p > l.MaxP99Regression {
+		return false, fmt.Sprintf("baseline p99 regressed by %.1f%% (limit %.0f%%)", p*100, l.MaxP99Regression*100)
 	}
-	defer os.Remove(tmp)
-	cmd := exec.CommandContext(ctx, "git", "apply", "--whitespace=fix", ".redline-fix.patch")
-	cmd.Dir = f.TargetWorktree
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git apply failed: %w: %s", err, buf.String())
+	if !e.EdgeMeasured {
+		return false, "edge not re-traced"
 	}
-	return nil
+	if e.EdgeAfterLower < e.EdgeBefore+e.EdgeStep-1e-9 {
+		return false, fmt.Sprintf("edge did not move by one step toward harsher conditions (before %.2f, after >= %.2f, step %.2f)", e.EdgeBefore, e.EdgeAfterLower, e.EdgeStep)
+	}
+	return true, fmt.Sprintf("0 of %d bad after fix; baseline goodput %+.1f%%, p99 %+.1f%%; edge now >= %.2f (was %.2f)",
+		e.Repeats, pct(e.BeforeGoodput, e.AfterGoodput), pct(e.BeforeP99MS, e.AfterP99MS), e.EdgeAfterLower, e.EdgeBefore)
 }
 
-// Build runs the target's build command.
-func Build(ctx context.Context, f Fix) error {
-	if len(f.BuildCmd) == 0 {
-		return nil
+// regression is the relative amount by which `worse` exceeds `ref`'s good
+// direction: (ref - got)/ref for goodput (call as regression(before, after)),
+// (after - before)/before for latency (call as regression(after, before)).
+// Never negative.
+func regression(ref, got float64) float64 {
+	if ref <= 0 {
+		return 0
 	}
-	cmd := exec.CommandContext(ctx, f.BuildCmd[0], f.BuildCmd[1:]...)
-	cmd.Dir = f.TargetWorktree
-	cmd.Env = os.Environ()
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("build failed: %w: %s", err, buf.String())
+	r := (ref - got) / ref
+	if r < 0 {
+		return 0
 	}
-	return nil
+	return r
 }
 
-// countTouchedFiles counts "+++ b/" headers in the patch.
-func countTouchedFiles(patch []byte) int {
-	n := 0
-	for _, line := range strings.Split(string(patch), "\n") {
-		if strings.HasPrefix(line, "+++ b/") || strings.HasPrefix(line, "+++ a/") {
-			n++
-		}
-	}
-	return n
-}
-
-// Accept returns whether fix criteria are met: bad verdict 0 of 3, baseline
-// goodput within 2%, baseline p99 within 10%, edge moved toward harsher by at
-// least one step.
-func Accept(before, after Verify, badObservations int, badRepeats int) (Verify, error) {
-	out := after
-	if badObservations != 0 {
-		out.Accepted = false
-		out.RejectReason = fmt.Sprintf("bad verdict still in %d of %d repeats", badObservations, badRepeats)
-		return out, nil
-	}
-	if gRel := rel(after.BaselineGoodput, before.BaselineGoodput); gRel > 0.02 {
-		out.Accepted = false
-		out.RejectReason = fmt.Sprintf("baseline goodput regressed by %.1f%%", gRel*100)
-		return out, nil
-	}
-	if pRel := rel(after.BaselineP99MS, before.BaselineP99MS); pRel > 0.10 {
-		out.Accepted = false
-		out.RejectReason = fmt.Sprintf("baseline p99 regressed by %.1f%%", pRel*100)
-		return out, nil
-	}
-	if after.EdgePoint <= before.EdgePoint {
-		out.Accepted = false
-		out.RejectReason = fmt.Sprintf("edge did not move: before=%.3f after=%.3f", before.EdgePoint, after.EdgePoint)
-		return out, nil
-	}
-	out.Accepted = true
-	return out, nil
-}
-
-func rel(after, before float64) float64 {
+func pct(before, after float64) float64 {
 	if before == 0 {
-		if after == 0 {
-			return 0
-		}
-		return 1
+		return 0
 	}
-	diff := before - after
-	if diff < 0 {
-		diff = -diff
-	}
-	return diff / before
-}
-
-// WaitForBuild polls a condition; used by callers that do out-of-band builds.
-// Deprecated-shaped helper kept simple so tests remain readable.
-func WaitForBuild(ctx context.Context, done <-chan error, timeout time.Duration) error {
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(timeout):
-		return context.DeadlineExceeded
-	}
+	return (after - before) / before * 100
 }

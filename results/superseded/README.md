@@ -10,3 +10,12 @@ invalidates any claim about M2 / M3 agent performance on the zoo.
 
 The replacement runs live in `results/` under the same names and were
 produced after the integrity fix.
+
+## S1.json.pre-validation-2
+
+The 62-cell `results/S1.json` left untracked in the main checkout on Nov 30
+(last written 08:07). It predates the zoo fleet validation (ws/zoo2) and the
+engine rework (ws/engine2), and 47 of its cells ended in under 0.01 s, so no
+investigation ran for them. It is kept here for the record only. The new S1 is
+produced by `scripts/s1_bench.sh` (bench/harness/runner.go), which records the
+engine and target tree hashes in every cell.

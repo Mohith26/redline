@@ -18,7 +18,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +37,7 @@ import (
 
 	"github.com/Mohith26/redline/internal/judge"
 	"github.com/Mohith26/redline/internal/sandbox"
+	"github.com/Mohith26/redline/internal/types"
 )
 
 // edgeProbeMargin is the Section 18.1 tolerance: the edge may not move down
@@ -58,6 +58,12 @@ type scenarioEntry struct {
 	SLOMS         int     `json:"slo_ms"`
 	EdgeLever     string  `json:"edge_lever"`   // probed lever (only "load" is supported)
 	EdgeRedline   float64 `json:"edge_redline"` // recorded redline value on that lever
+	// Written by redline run --export-scenarios for engine-backed checks
+	// (checkengine.go): the confirming hypothesis with every lever it sets,
+	// the entry fleet size, and all traced lever edges.
+	Hypothesis *types.Hypothesis `json:"hypothesis,omitempty"`
+	Replicas   int               `json:"replicas,omitempty"`
+	Edges      []scenarioEdge    `json:"edges,omitempty"`
 }
 
 type scenariosFile struct {
@@ -90,11 +96,19 @@ func cmdCheck(args []string) error {
 	defer stop()
 	sess := &composeSessions{}
 	defer sess.closeAll()
-	return runCheck(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment)
+	eng := &engineSessions{}
+	defer eng.closeAll()
+	return runCheckWith(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment, eng.trial)
 }
 
-// runCheck is the testable core of `redline check`.
+// runCheck is the testable core of `redline check` for load-only scenarios.
 func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment) error {
+	return runCheckWith(ctx, scenariosPath, judgeCfg, out, exp, nil)
+}
+
+// runCheckWith runs every scenario: those carrying a hypothesis through the
+// trial engine (eng), the rest through the load-only experiment (exp).
+func runCheckWith(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment, eng engineTrialFn) error {
 	sf, err := loadScenarios(scenariosPath)
 	if err != nil {
 		fmt.Fprintf(out, "## redline check: FAIL\n\n%v\n", err)
@@ -108,6 +122,10 @@ func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer
 
 	var rows []checkRow
 	for _, e := range sf.Scenarios {
+		if e.Hypothesis != nil && eng != nil {
+			rows = append(rows, checkScenarioEngine(ctx, e, th, eng)...)
+			continue
+		}
 		rows = append(rows, checkScenario(ctx, e, th, exp)...)
 	}
 	failed := 0
@@ -289,94 +307,27 @@ func dashIfEmpty(s string) string {
 }
 
 // loadCheckThresholds finds configs/judge.yaml (explicit path, else upward
-// from dir, else upward from the cwd) and parses it; with no file it returns
-// the judge defaults. The format matches ENGINE's configs/judge.yaml: flat
-// "key: number" lines with # comments; unknown keys are errors.
+// from dir, else upward from the cwd) and loads it with judge.LoadThresholds,
+// the same loader `redline run` uses, so check and run classify with one
+// source of truth. With no file it returns judge.DefaultThresholds.
 func loadCheckThresholds(explicit, dir string) (judge.Thresholds, string, error) {
 	path := explicit
 	if path == "" {
-		path = findJudgeConfig(dir)
+		path = judge.FindConfig(dir)
 	}
 	if path == "" {
 		if wd, err := os.Getwd(); err == nil {
-			path = findJudgeConfig(wd)
+			path = judge.FindConfig(wd)
 		}
 	}
 	if path == "" {
 		return judge.DefaultThresholds(), "internal/judge defaults", nil
 	}
-	th, err := parseJudgeConfig(path)
+	th, err := judge.LoadThresholds(path)
 	if err != nil {
 		return th, path, err
 	}
 	return th, path, nil
-}
-
-func findJudgeConfig(dir string) string {
-	d, err := filepath.Abs(dir)
-	if err != nil {
-		return ""
-	}
-	for {
-		p := filepath.Join(d, "configs", "judge.yaml")
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return ""
-		}
-		d = parent
-	}
-}
-
-func parseJudgeConfig(path string) (judge.Thresholds, error) {
-	th := judge.DefaultThresholds()
-	f, err := os.Open(path)
-	if err != nil {
-		return th, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := sc.Text()
-		if i := strings.Index(line, "#"); i >= 0 {
-			line = line[:i]
-		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, ":")
-		if !ok {
-			return th, fmt.Errorf("%s:%d: expected key: value", path, n)
-		}
-		x, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		if err != nil {
-			return th, fmt.Errorf("%s:%d: %v", path, n, err)
-		}
-		switch strings.TrimSpace(k) {
-		case "stable_frac":
-			th.StableFrac = x
-		case "collapse_frac":
-			th.CollapseFrac = x
-		case "collapse_win_s":
-			th.CollapseWinS = x
-		case "recovery_frac":
-			th.RecoveryFrac = x
-		case "baseline_cv_max":
-			th.BaselineCVMax = x
-		case "generator_lag_max":
-			th.GeneratorLagMax = x
-		case "hysteresis_frac":
-			th.HysteresisFrac = x
-		default:
-			return th, fmt.Errorf("%s:%d: unknown key %q", path, n, k)
-		}
-	}
-	return th, sc.Err()
 }
 
 // composeSessions brings each target_dir up once (shared by its repro and
@@ -405,17 +356,48 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	if err != nil {
 		return judge.Verdict{}, err
 	}
-	rlLoad := findRLLoad()
-	if rlLoad == "" {
-		return judge.Verdict{}, errors.New("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
-	}
-	warmup, baselineS, triggerS, recoveryS := 2, 6, 8, 8
-	totalS := warmup + baselineS + triggerS + recoveryS
-	rate := e.BaselineRPS
-	if rate <= 0 {
+	if e.BaselineRPS <= 0 {
 		return judge.Verdict{}, errors.New("scenario has no baseline_rps")
 	}
-	slo := e.SLOMS
+	v, _, err := runLoadExperiment(ctx, loadExperiment{
+		Base: base, BaselineRPS: e.BaselineRPS, LoadMult: loadMult, SLOMS: e.SLOMS,
+		Phases: checkPhases,
+	}, th)
+	return v, err
+}
+
+// loadPhases are the seconds of each experiment window.
+type loadPhases struct{ Warmup, Baseline, Trigger, Recovery int }
+
+func (p loadPhases) total() int { return p.Warmup + p.Baseline + p.Trigger + p.Recovery }
+
+// checkPhases is the fast profile used by `redline check`.
+var checkPhases = loadPhases{Warmup: 2, Baseline: 6, Trigger: 8, Recovery: 8}
+
+// loadExperiment is one rl-load run with an L1 surge in the trigger window.
+type loadExperiment struct {
+	Base        string
+	BaselineRPS float64
+	LoadMult    float64
+	SLOMS       int
+	Phases      loadPhases
+	// ExtraArgs are appended to the rl-load command line (URL mode passes
+	// --url-mode, --ownership-token, --max-rps, --i-own-this).
+	ExtraArgs []string
+}
+
+// runLoadExperiment drives rl-load against x.Base and classifies the result.
+// It returns the verdict and the measured per-second rows.
+func runLoadExperiment(ctx context.Context, x loadExperiment, th judge.Thresholds) (judge.Verdict, []aggTick, error) {
+	rlLoad := findRLLoad()
+	if rlLoad == "" {
+		return judge.Verdict{}, nil, errors.New("rl-load binary not found; build it with: go build -o bin/rl-load ./cmd/rl-load")
+	}
+	ph := x.Phases
+	warmup, baselineS, triggerS, recoveryS := ph.Warmup, ph.Baseline, ph.Trigger, ph.Recovery
+	totalS := ph.total()
+	rate := x.BaselineRPS
+	slo := x.SLOMS
 	if slo <= 0 {
 		slo = 500
 	}
@@ -423,10 +405,10 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	defer os.Remove(aggPath)
 	ctlAddr, err := freeLocalAddr()
 	if err != nil {
-		return judge.Verdict{}, err
+		return judge.Verdict{}, nil, err
 	}
 	args := []string{
-		"--target", base,
+		"--target", x.Base,
 		"--control", ctlAddr,
 		"--rate", fmt.Sprintf("%.1f", rate),
 		"--duration", fmt.Sprintf("%ds", totalS-warmup),
@@ -437,28 +419,30 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 		"--template-seed", "43",
 		"--agg-json", aggPath,
 	}
+	args = append(args, x.ExtraArgs...)
 	rlCtx, cancel := context.WithTimeout(ctx, time.Duration(totalS+30)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(rlCtx, rlLoad, args...)
 	cmd.Stdout = io.Discard
-	cmd.Stderr = os.Stderr
+	var stderr strings.Builder
+	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
 	if err := cmd.Start(); err != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load: %w", err)
 	}
 	t0 := time.Now()
-	stepErr := stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS)*time.Second), rate*loadMult)
+	stepErr := stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS)*time.Second), rate*x.LoadMult)
 	if stepErr == nil {
 		stepErr = stepRate(rlCtx, ctlAddr, t0.Add(time.Duration(warmup+baselineS+triggerS)*time.Second), rate)
 	}
 	if err := cmd.Wait(); err != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load: %w: %s", err, tail(stderr.String(), 600))
 	}
 	if stepErr != nil {
-		return judge.Verdict{}, fmt.Errorf("rl-load rate step: %w", stepErr)
+		return judge.Verdict{}, nil, fmt.Errorf("rl-load rate step: %w", stepErr)
 	}
 	ticks, err := readAggJSON(aggPath)
 	if err != nil {
-		return judge.Verdict{}, fmt.Errorf("agg: %w", err)
+		return judge.Verdict{}, nil, fmt.Errorf("agg: %w", err)
 	}
 	ts := &judge.Timeseries{}
 	for i, t := range ticks {
@@ -471,9 +455,9 @@ func (cs *composeSessions) experiment(ctx context.Context, e scenarioEntry, load
 	p := judge.Protocol{
 		WarmupEnd: float64(warmup), BaselineEnd: pb, VulnerableEnd: pb,
 		TriggerEnd: pb + float64(triggerS), RecoveryEnd: pb + float64(triggerS+recoveryS),
-		LoadMultiplier: loadMult,
+		LoadMultiplier: x.LoadMult,
 	}
-	return judge.Classify(ts, p, th), nil
+	return judge.Classify(ts, p, th), ticks, nil
 }
 
 // composeServiceNames lists the top-level service names in a compose file
@@ -607,7 +591,7 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 			port = ty.Port
 		}
 		services = append(services, ty.Dependencies...)
-		allowEgress = targetAllowsEgress(filepath.Join(targetDir, "target.yaml"))
+		allowEgress = ty.AllowEgress
 	}
 	if entry == "" {
 		entry = "edge"
@@ -620,15 +604,26 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	project := "rl-" + id
 	// Section 7.1: internal project network, no target ports, rl-lb ingress
 	// on 127.0.0.1 is the only way in.
-	ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
-		InvestigationID: id, Entry: entry, Port: port, Services: services,
-		AllowEgress: allowEgress, IngressBuildContext: findRepoRoot(targetDir),
-	})
-	if err != nil {
-		return "", err
-	}
 	override := filepath.Join(os.TempDir(), project+".override.yaml")
-	if err := os.WriteFile(override, []byte(ov), 0o644); err != nil {
+	writeOv := func(salt int) error {
+		used, err := sandbox.UsedSubnets(ctx)
+		if err != nil {
+			return err
+		}
+		subnets, err := sandbox.AllocSubnets(fmt.Sprintf("%s#%d", id, salt), []string{"default", sandbox.ComposeIngressService}, used)
+		if err != nil {
+			return err
+		}
+		ov, err := sandbox.ComposeOverride(sandbox.ComposeSpec{
+			InvestigationID: id, Entry: entry, Port: port, Services: services,
+			AllowEgress: allowEgress, IngressBuildContext: findRepoRoot(targetDir), Subnets: subnets,
+		})
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(override, []byte(ov), 0o644)
+	}
+	if err := writeOv(0); err != nil {
 		return "", err
 	}
 	composeArgs := func(sub ...string) []string {
@@ -643,8 +638,18 @@ func (cs *composeSessions) baseURL(ctx context.Context, e scenarioEntry) (string
 	})
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	if out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("compose up: %w: %s", err, out)
+	for attempt := 1; ; attempt++ {
+		out, err := exec.CommandContext(cctx, "docker", composeArgs("up", "-d", "--build", "--remove-orphans")...).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if !sandbox.IsSubnetError(string(out)) || attempt >= 4 {
+			return "", fmt.Errorf("compose up: %w: %s", err, out)
+		}
+		_ = exec.CommandContext(cctx, "docker", composeArgs("down", "--remove-orphans")...).Run()
+		if err := writeOv(attempt); err != nil {
+			return "", err
+		}
 	}
 	portOut, err := exec.CommandContext(cctx, "docker", composeArgs("port", sandbox.ComposeIngressService, strconv.Itoa(port))...).Output()
 	if err != nil {

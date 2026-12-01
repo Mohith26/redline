@@ -24,8 +24,17 @@ func Draft(root string) (types.ServiceMap, error) {
 		sm.Edges = append(sm.Edges, edges...)
 	}
 	// 2. Routes + knobs by language. Walk the tree once.
+	// Private files (answer key, calibration notes, anything the bench lists
+	// in .redline-private) never feed the extractor.
+	priv := LoadPrivate(root)
 	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
+			return nil
+		}
+		if rel, rerr := filepath.Rel(root, p); rerr == nil && rel != "." && priv.IsPrivate(rel) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if info.IsDir() {
