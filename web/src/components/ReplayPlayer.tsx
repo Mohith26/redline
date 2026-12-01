@@ -158,7 +158,7 @@ export function ReplayPlayer({
       {(note || (showFix && overlayNote)) && (
         <div className="load-note">
           {note && <div>Measured: {note}.</div>}
-          {showFix && overlayNote && <div style={{ color: `var(--${overlayTone})` }}>Fix overlay ({overlayLabel}): {overlayNote}.</div>}
+          {showFix && overlayNote && <div style={{ color: overlayTone === 'red' ? 'var(--accent-ink)' : 'var(--body)' }}>Fix overlay ({overlayLabel}): {overlayNote}.</div>}
         </div>
       )}
     </div>

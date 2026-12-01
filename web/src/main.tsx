@@ -10,6 +10,7 @@ import { BenchPage } from './pages/BenchPage';
 import { ReplayModePage } from './pages/ReplayModePage';
 import { PerfPage } from './pages/PerfPage';
 
+import { ROUTER_BASE } from './lib/env';
 import './styles/app.css';
 
 const root = document.getElementById('root');
@@ -17,7 +18,7 @@ if (!root) throw new Error('missing #root');
 
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={ROUTER_BASE || undefined}>
       <Routes>
         <Route path="/" element={<App />}>
           <Route index element={<StartPage />} />

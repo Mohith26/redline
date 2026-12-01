@@ -9,6 +9,7 @@ import { TopologyCanvas } from '../components/TopologyCanvas';
 import { readBundleFromURL } from '../lib/gzip';
 import { checkBundle } from '../lib/bundle';
 import type { ReplayBundle } from '../types/replay';
+import { asset } from '../lib/env';
 
 export interface PerfResult {
   particles: number;
@@ -41,11 +42,11 @@ export function PerfPage() {
     (async () => {
       let url = src;
       if (src.endsWith('index.json')) {
-        const j = await (await fetch(src)).json();
+        const j = await (await fetch(asset(src))).json();
         url = `/bundles/${j.samples[0].file}`;
       }
       setBundleName(url);
-      setBundle(checkBundle(await readBundleFromURL(url)));
+      setBundle(checkBundle(await readBundleFromURL(asset(url))));
     })().catch(() => setBundle(null));
   }, [src]);
 

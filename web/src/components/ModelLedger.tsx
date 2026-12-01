@@ -11,7 +11,7 @@ export function ModelLedger({ ledger }: { ledger?: RunLedger }) {
   return (
     <div className="card ledger" style={{ padding: 18 }} data-testid="model-ledger">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>
-        <div style={{ fontWeight: 600 }}>Agent calls</div>
+        <div className="pt">Agent calls</div>
         <div className="muted small">
           method {ledger.method ?? 'n/a'}
           {ledger.llm && ledger.llm !== 'none' ? `, ${ledger.llm} ${ledger.model ?? ''}` : ', no model'}

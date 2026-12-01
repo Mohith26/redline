@@ -3,8 +3,9 @@
 // current replay frame:
 //   - particle spawn rate follows edge.flow (requests per second),
 //   - particle speed slows with edge.latency_ms,
-//   - the share of red particles follows edge.err_pct,
-//   - a node in state "saturated" glows red, "down" or "hang" greys out.
+//   - the share of accent (failing) particles follows edge.err_pct,
+//   - a node in state "saturated" gets an accent outline, "down" or
+//     "hang" greys out.
 // Canvas 2D, one rAF loop, no allocation in the hot path beyond the
 // particle pool.
 
@@ -29,36 +30,37 @@ interface Particle {
 }
 
 interface Colors {
-  text: string;
-  text2: string;
-  text3: string;
+  ink: string;
+  body: string;
+  meta: string;
   line: string;
-  lineStrong: string;
-  surface: string;
-  surface2: string;
-  red: string;
-  redGlow: string;
+  line2: string;
+  panel: string;
+  bg: string;
+  accent: string;
   flow: string;
-  green: string;
 }
 
+// Colors come from the site's design tokens: thin strokes in --line2,
+// text in --ink and --meta, the accent only for failing requests and
+// saturated nodes.
 function readColors(el: Element): Colors {
   const cs = getComputedStyle(el);
   const v = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
   return {
-    text: v('--text', '#f4f4f5'),
-    text2: v('--text-2', '#c2c2c9'),
-    text3: v('--text-3', '#93939d'),
-    line: v('--line', '#26262c'),
-    lineStrong: v('--line-strong', '#34343c'),
-    surface: v('--surface', '#131317'),
-    surface2: v('--surface-2', '#1a1a1f'),
-    red: v('--red', '#ff4b4b'),
-    redGlow: v('--red-glow', 'rgba(255,75,75,.5)'),
-    flow: v('--flow', 'rgba(236,238,245,.9)'),
-    green: v('--green', '#3ddc97'),
+    ink: v('--ink', '#f2f1ec'),
+    body: v('--body', '#bfbdb5'),
+    meta: v('--meta', '#8f8d86'),
+    line: v('--line', '#252523'),
+    line2: v('--line2', '#3b3a37'),
+    panel: v('--panel', '#131312'),
+    bg: v('--bg', '#0d0d0c'),
+    accent: v('--accent', '#ff7043'),
+    flow: v('--flow', 'rgba(242,241,236,.62)'),
   };
 }
+
+const FONT = "Geist, ui-sans-serif, system-ui, -apple-system, sans-serif";
 
 const MAX_PARTICLES = 420;
 
@@ -222,9 +224,9 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
           if (k === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = err > 0.5 ? colors.red : colors.lineStrong;
-        ctx.globalAlpha = err > 0.5 ? 0.35 + 0.25 * err : 1;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = err > 0.5 ? colors.accent : colors.line2;
+        ctx.globalAlpha = err > 0.5 ? 0.3 + 0.25 * err : 1;
+        ctx.lineWidth = 1;
         ctx.stroke();
         ctx.globalAlpha = 1;
       });
@@ -273,8 +275,8 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         if (!a || !b) continue;
         const [x, y] = curve(a.x, a.y, b.x, b.y, pt.p);
         ctx.beginPath();
-        ctx.arc(x, y, pt.bad ? 2.4 : 2, 0, Math.PI * 2);
-        ctx.fillStyle = pt.bad ? colors.red : colors.flow;
+        ctx.arc(x, y, pt.bad ? 2.1 : 1.7, 0, Math.PI * 2);
+        ctx.fillStyle = pt.bad ? colors.accent : colors.flow;
         ctx.globalAlpha = 0.25 + 0.75 * Math.sin(Math.PI * Math.min(1, pt.p * 1.05));
         ctx.fill();
       }
@@ -283,7 +285,7 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
 
       // Offered-load label on generator edges (measured rps for this second).
       // Inner edges carry the end-to-end rate, so they are not labelled.
-      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+      ctx.font = `400 11px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       topo.edges.forEach((e) => {
@@ -295,13 +297,8 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         const txt = `${Math.round(f)} rps offered`;
         const tw = ctx.measureText ? ctx.measureText(txt).width : 40;
         const lx = vertical() ? mx + tw / 2 + 16 : mx;
-        const ly = vertical() ? my : my - 22;
-        roundRect(lx - tw / 2 - 7, ly - 9, tw + 14, 18, 9);
-        ctx.fillStyle = colors.surface2;
-        ctx.globalAlpha = 0.92;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = colors.text2;
+        const ly = vertical() ? my : my - 20;
+        ctx.fillStyle = colors.meta;
         ctx.fillText(txt, lx, ly);
       });
 
@@ -316,27 +313,19 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         const dead = st === 'down' || st === 'hang' || st === 'restart';
         const x = p.x - cw / 2;
         const y = p.y - cardH / 2;
-        ctx.save();
-        if (g > 0.02) {
-          const pulse = 0.75 + 0.25 * Math.sin(now / 260);
-          ctx.shadowColor = colors.redGlow;
-          ctx.shadowBlur = 28 * g * pulse;
-        }
-        roundRect(x, y, cw, cardH, 11);
-        ctx.fillStyle = colors.surface;
+        roundRect(x, y, cw, cardH, 10);
+        ctx.fillStyle = colors.panel;
         ctx.globalAlpha = dead ? 0.45 : 1;
         ctx.fill();
-        ctx.restore();
-        roundRect(x, y, cw, cardH, 11);
-        ctx.lineWidth = g > 0.05 ? 1.5 : 1;
-        ctx.strokeStyle = g > 0.05 ? colors.red : colors.lineStrong;
-        ctx.globalAlpha = dead ? 0.5 : g > 0.05 ? 0.4 + 0.6 * g : 1;
-        if (dead) ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = g > 0.05 ? colors.accent : colors.line2;
+        ctx.globalAlpha = dead ? 0.5 : g > 0.05 ? 0.45 + 0.55 * g : 1;
+        if (dead) ctx.setLineDash([3, 3]);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = dead ? 0.45 : 1;
-        ctx.fillStyle = colors.text;
-        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+        ctx.fillStyle = colors.ink;
+        ctx.font = `500 13px ${FONT}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         const label = n.role === 'generator' ? 'rl-load' : n.id;
@@ -345,34 +334,36 @@ export function TopologyCanvas({ topology, frame, height = 360, particleTarget, 
         const numbered = cw < 80;
         if (numbered) {
           const num = /(\d+)$/.exec(n.id)?.[1] ?? label.slice(0, 2);
-          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.font = `500 12px ${FONT}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(num, x + cw / 2 - 3, y + cardH / 2 + 0.5);
           ctx.textAlign = 'left';
           ctx.textBaseline = 'alphabetic';
         } else if (compactCard) {
-          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.font = `500 12px ${FONT}`;
           ctx.textBaseline = 'middle';
           ctx.fillText(clip(ctx, label, cw - 30), x + 10, y + cardH / 2 + 0.5);
           const lw = ctx.measureText(label).width;
-          ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
-          ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.fillStyle = g > 0.05 ? colors.accent : colors.meta;
+          ctx.font = `400 10.5px ${FONT}`;
           ctx.textAlign = 'right';
           if (lw + ctx.measureText(sub).width + 40 <= cw) ctx.fillText(sub, x + cw - 20, y + cardH / 2 + 0.5);
           ctx.textAlign = 'left';
           ctx.textBaseline = 'alphabetic';
         } else {
           ctx.fillText(clip(ctx, label, cw - 28), x + 12, y + 19);
-          ctx.fillStyle = g > 0.05 ? colors.red : colors.text3;
-          ctx.font = '500 11px -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+          ctx.fillStyle = g > 0.05 ? colors.accent : colors.meta;
+          ctx.font = `400 11px ${FONT}`;
           ctx.fillText(sub, x + 12, y + 34);
         }
-        // status dot
-        ctx.beginPath();
-        ctx.arc(x + cw - (numbered ? 7 : 11), compactCard || numbered ? y + cardH / 2 : y + 15, numbered ? 3 : 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = dead ? colors.text3 : g > 0.05 ? colors.red : colors.green;
-        ctx.fill();
+        // status dot: only for a saturated (accent) or stopped (meta) node
+        if (dead || g > 0.05) {
+          ctx.beginPath();
+          ctx.arc(x + cw - (numbered ? 7 : 11), compactCard || numbered ? y + cardH / 2 : y + 15, numbered ? 2.5 : 3, 0, Math.PI * 2);
+          ctx.fillStyle = dead ? colors.meta : colors.accent;
+          ctx.fill();
+        }
         ctx.globalAlpha = 1;
       });
     };

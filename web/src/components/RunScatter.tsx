@@ -77,7 +77,7 @@ export function RunScatter({ runs, selected, onSelect, frontier, wide }: { runs:
       </svg>
       {hover && (
         <div className="tip" style={{ left: `${(x(hover.load_x!) / W) * 100}%`, top: `${(y(gv(hover)) / H) * 100}%`, transform: 'translate(12px, -110%)' }}>
-          <div style={{ fontWeight: 600 }}>{shortRun(hover.id, hover.started_at)}</div>
+          <div className="pt">{shortRun(hover.id, hover.started_at)}</div>
           <div className="faint">
             {hover.trial ? `${humanClass(hover.trial.verdict)} · ` : `${hover.phase?.toLowerCase()} · `}{fmtLoad(hover.load_x)} · tail goodput {fmtPct(hover.stats.goodput_tail)} · min {fmtPct(hover.stats.goodput_min)}
           </div>

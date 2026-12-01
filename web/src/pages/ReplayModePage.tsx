@@ -9,6 +9,7 @@ import { DropZone } from '../components/DropZone';
 import { ReplayPlayer } from '../components/ReplayPlayer';
 import { readBundleFromURL } from '../lib/gzip';
 import { checkBundle } from '../lib/bundle';
+import { asset } from '../lib/env';
 
 interface Sample {
   file: string;
@@ -25,7 +26,7 @@ export function ReplayModePage() {
   const [samples, setSamples] = useState<Sample[]>([]);
 
   useEffect(() => {
-    fetch('/bundles/index.json')
+    fetch(asset('/bundles/index.json'))
       .then((r) => (r.ok ? r.json() : { samples: [] }))
       .then((j) => setSamples(j.samples ?? []))
       .catch(() => setSamples([]));
@@ -34,7 +35,7 @@ export function ReplayModePage() {
   useEffect(() => {
     if (!src) return;
     setErr(null);
-    readBundleFromURL<unknown>(src)
+    readBundleFromURL<unknown>(asset(src))
       .then((b) => {
         setBundle(checkBundle(b));
         setName(src.split('/').pop() ?? src);
@@ -46,8 +47,8 @@ export function ReplayModePage() {
     <div className="page">
       <div className="inv-head">
         <div>
-          <h1 className="h-headline">Replay</h1>
-          <p className="muted" style={{ margin: '6px 0 0', maxWidth: 680 }}>
+          <h1 className="h-display">Replay</h1>
+          <p className="lede" style={{ margin: '18px 0 0' }}>
             Open a recorded run from a bundle file. Everything happens in this tab, so a bundle can be shown anywhere the static build is served.
           </p>
         </div>
@@ -70,11 +71,11 @@ export function ReplayModePage() {
           <DropZone onLoad={(b, n) => { setBundle(b); setName(n); }} />
           {samples.length > 0 && (
             <>
-              <div className="eyebrow" style={{ marginTop: 32 }}>Bundles shipped with this build</div>
+              <h2 className="h-sub" style={{ marginTop: 48 }}>Bundles shipped with this build</h2>
               <div className="samples">
                 {samples.map((s) => (
-                  <button key={s.file} type="button" className="sample" onClick={() => setParams({ src: `/bundles/${s.file}` })}>
-                    <div style={{ fontWeight: 600 }}>{s.title}</div>
+                  <button key={s.file} type="button" className="sample" onClick={() => setParams({ src: `bundles/${s.file}` })}>
+                    <div className="pt">{s.title}</div>
                     <div className="muted small" style={{ marginTop: 4 }}>{s.detail}</div>
                   </button>
                 ))}
