@@ -91,8 +91,17 @@ def main():
             xs = [t[key] for t in ticks if a <= t['T'] < b]
             return round(statistics.median(xs), 3) if xs else None
         fr = [r for r in ps if 'frontend_rss_mib' in r]
+        rl = open(os.path.join(d, 'runner.log')).read()
+        iso = [l for l in rl.splitlines() if l.startswith('node ')]
+        lags = [t['ScheduleLagPct'] for t in ticks]
         trials.append({
             'label': label,
+            'round': 2 if iso else 1,
+            'generator_and_node_isolation': iso[0] if iso else 'round 1: node --cpus 4 unpinned, generator unpinned, outputs on bind mount',
+            # Diagnostic: seconds in which more than half of the scheduled
+            # arrivals started late, i.e. the generator itself was stalled.
+            'generator_stall_seconds_lag_gt_0_5': sum(1 for x in lags if x > 0.5),
+            'ticks_with_lag_gt_0_05': sum(1 for x in lags if x > 0.05),
             'rpc_config': rpc,
             'base_rps': tj['base_rps'], 'surge': tj['surge'], 'seed': tj['seed'],
             'trigger_on': tj['surge'] != 1,

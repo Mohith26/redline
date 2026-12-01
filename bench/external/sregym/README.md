@@ -62,6 +62,23 @@ Section 8.3 status: UNRESOLVED. Both runs of the 3x-surge-plus-CPU trigger (T4, 
 - `redline run` was not used: the target is a Kubernetes deployment, and `redline run` builds and fleets compose projects itself. The adapter here (driver plus trial.sh) is the "rl-load + judge directly" path.
 - No Prometheus or otel-collector, so SREGym's own alert oracle was not run. The judge's goodput verdicts replace it.
 
+## Round 2 (partial, paused Nov 30 evening)
+
+Goal: close Section 8.3 with the generator isolated. Changes in `trial.sh` and `driver/`: the kind node is pinned to CPUs 0-3 and the rl-load container to CPUs 8-11 (`--cpus 4`, `GOMAXPROCS=4`). From T9 on, rl-load writes its per-request log to container-local `/tmp` instead of the macOS bind mount. Later trials also get a measurement gate (host load < 20 and VM MemAvailable >= 2500 MiB, otherwise skip), a 2560 MiB node cap, and a frontend kill right after each trial so a stuck run does not hold VM memory. `run2.sh` handles cluster setup and teardown for the round.
+
+| Trial | Trigger | Judge verdict | Generator lag mean | Stalled seconds (lag > 0.5) | Timeseries |
+|---|---|---|---|---|---|
+| C4-pin-drill-ctl-200 | none | INCONCLUSIVE (baseline CV 0.50) | 3.7% | 7 | a VM-wide stall at t=53 s; the app collapsed for about 15 s with no trigger, then recovered |
+| T7-pin-drill-surge3cpu1-200 | 3x + 1 CPU | INCONCLUSIVE | 5.9% | 7 | G = 0 from the trigger to the end, including the hysteresis drop |
+| T8-pin-drill-surge3cpu1-200 | 3x + 1 CPU | INCONCLUSIVE | 22.9% | 46 | G = 0 from the trigger to the end |
+| T9-pin-drill-surge3cpu1-200 | 3x + 1 CPU | INCONCLUSIVE | 16.5% | 32 | G = 0 from the trigger to the end |
+
+Result: pinning did not bring lag under 2%. The lag came from stalls lasting several seconds, during which the generator and the app froze together. During T8 the Docker VM had a load average of about 155, 6587 of 7934 MiB used, and 418 MiB of swap in use, with host load around 40 from other workers' fleets. A stuck run makes this worse, because its node sits at the memory cap. Section 8.3 is still UNRESOLVED. Across both rounds, all 5 runs of the 3x surge plus 1 CPU trigger (T4, T6, T7, T8, T9) show goodput 0 for the whole recovery and hysteresis windows, and all 5 are INCONCLUSIVE under the unchanged judge config. C5 was skipped by the gate because the cluster was already gone.
+
+What would close it: run the 3 trigger trials and 2 controls when nothing else is running in the Docker VM, using `run2.sh` with plan5.txt.
+
+`redline run` on the compose twin (`compose/target.yaml`, `compose/run_redline.sh`, `--method sweep --replicas 1`) was queued but cancelled before it got a slot, when the SREGym follow-up was paused. It has never run.
+
 ## Reproduce
 
 ```
