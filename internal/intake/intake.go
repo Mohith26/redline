@@ -53,6 +53,14 @@ func Draft(root string) (types.ServiceMap, error) {
 			annotate(&sm, relPath, p, pyRouteRegexes, pyKnobRegexes, "python")
 		case ".js", ".ts", ".mjs":
 			annotate(&sm, relPath, p, jsRouteRegexes, jsKnobRegexes, "node")
+		case ".hs":
+			annotate(&sm, relPath, p, hsRouteRegexes, hsKnobRegexes, "haskell")
+		case ".rs":
+			annotate(&sm, relPath, p, rsRouteRegexes, rsKnobRegexes, "rust")
+		case ".java", ".kt":
+			annotate(&sm, relPath, p, jvmRouteRegexes, jvmKnobRegexes, "jvm")
+		case ".rb":
+			annotate(&sm, relPath, p, rbRouteRegexes, rbKnobRegexes, "ruby")
 		}
 		return nil
 	})
@@ -270,6 +278,61 @@ var jsKnobRegexes = []reMatch{
 	{re: regexp.MustCompile(`\btimeout\s*:\s*(\d{2,5})\b`), kind: "timeout"},
 	// Retry loops in JS: `for (let i = 0; i < N; i++)`.
 	{re: regexp.MustCompile(`for\s*\(\s*(?:let|var|const)?\s*\w+\s*=\s*0\s*;\s*\w+\s*<\s*([2-9]|10)\s*;`), kind: "retry"},
+}
+
+// Haskell (scotty/servant/warp idioms).
+var hsRouteRegexes = []reMatch{
+	{re: regexp.MustCompile(`^\s*(get|post|put|delete|patch)\s+"(/[^"]*)"`), kind: "route"},
+}
+
+var hsKnobRegexes = []reMatch{
+	{re: regexp.MustCompile(`\b(newMVar|newEmptyMVar|modifyMVar_?|takeMVar|newTVarIO|atomically)\b`), kind: "lock"},
+	{re: regexp.MustCompile(`\btimeout\s+\(?(\d+)`), kind: "timeout"},
+	{re: regexp.MustCompile(`responseTimeout(?:Micro)?\s*\(?(\d+)`), kind: "timeout"},
+	{re: regexp.MustCompile(`\b(createPool|newPool|withResource)\b`), kind: "pool"},
+	{re: regexp.MustCompile(`\b(newTBQueue(?:IO)?|newTQueue(?:IO)?|newChan|newTChan(?:IO)?)\b`), kind: "queue"},
+	{re: regexp.MustCompile(`\b(retrying|recovering|recoverAll|limitRetries)\b`), kind: "retry"},
+	{re: regexp.MustCompile(`\b(setTimeout|setOnException)\b`), kind: "health"},
+}
+
+// Rust (actix attribute routes, tokio/std sync, sqlx/deadpool pools).
+var rsRouteRegexes = []reMatch{
+	{re: regexp.MustCompile(`#\[(get|post|put|delete|patch)\("([^"]+)"`), kind: "route"},
+}
+
+var rsKnobRegexes = []reMatch{
+	{re: regexp.MustCompile(`\b((?:tokio::sync::)?(?:Mutex|RwLock))<`), kind: "lock"},
+	{re: regexp.MustCompile(`Duration::from_(?:millis|secs)\((\d+)\)`), kind: "timeout"},
+	{re: regexp.MustCompile(`\.(?:max_size|max_connections)\((\d+)\)`), kind: "pool"},
+	{re: regexp.MustCompile(`mpsc::(unbounded_channel)|mpsc::channel(?:::<[^>]*>)?\((\d+)\)`), kind: "queue"},
+	{re: regexp.MustCompile(`for\s+\w+\s+in\s+0\.\.=?([2-9]|10)\b`), kind: "retry"},
+}
+
+// Java and Kotlin (Spring, Hikari, java.util.concurrent).
+var jvmRouteRegexes = []reMatch{
+	{re: regexp.MustCompile(`@(Get|Post|Put|Delete|Patch)Mapping\(\s*(?:value\s*=\s*|path\s*=\s*)?"([^"]+)"`), kind: "route"},
+}
+
+var jvmKnobRegexes = []reMatch{
+	{re: regexp.MustCompile(`\b(synchronized|ReentrantLock|ReentrantReadWriteLock)\b`), kind: "lock"},
+	{re: regexp.MustCompile(`set(?:Connect|Read|Connection)Timeout\((\d+)`), kind: "timeout"},
+	{re: regexp.MustCompile(`Duration\.of(?:Millis|Seconds)\((\d+)\)`), kind: "timeout"},
+	{re: regexp.MustCompile(`(?:setMaximumPoolSize\(|maximumPoolSize\s*=\s*|maxPoolSize\s*=\s*)(\d+)`), kind: "pool"},
+	{re: regexp.MustCompile(`\b(LinkedBlockingQueue|ConcurrentLinkedQueue)\b|ArrayBlockingQueue<?[^(]*\((\d+)`), kind: "queue"},
+	{re: regexp.MustCompile(`maxAttempts\s*[=:(]\s*(\d+)`), kind: "retry"},
+}
+
+// Ruby (Sinatra/Rails routes, Mutex, Net::HTTP timeouts, pool sizes).
+var rbRouteRegexes = []reMatch{
+	{re: regexp.MustCompile(`^\s*(get|post|put|delete|patch)\s+['"](/[^'"]*)['"]`), kind: "route"},
+}
+
+var rbKnobRegexes = []reMatch{
+	{re: regexp.MustCompile(`\b(Mutex\.new|Monitor\.new)`), kind: "lock"},
+	{re: regexp.MustCompile(`(?:open_timeout|read_timeout|timeout)\s*[:=]\s*(\d+)`), kind: "timeout"},
+	{re: regexp.MustCompile(`\bpool(?:_size)?\s*[:=]\s*(\d+)`), kind: "pool"},
+	{re: regexp.MustCompile(`\b(?:attempts|tries|retries)\s*[:=]\s*(\d+)`), kind: "retry"},
+	{re: regexp.MustCompile(`\b(Queue\.new|SizedQueue\.new\((\d+)\))`), kind: "queue"},
 }
 
 func safeIdx(m []string, i int) string {
