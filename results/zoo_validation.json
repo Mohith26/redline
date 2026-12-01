@@ -1,9 +1,10 @@
 {
   "status": "partial",
-  "updated_at": "2026-12-01T04:54:00Z",
+  "updated_at": "2026-12-01T06:11:38Z",
   "rule": "Spec 14.1: every bug target's known trigger gives an accepted verdict in 3 of 3 conclusive runs and its baseline is STABLE in 3 of 3; every control is STABLE 3 of 3 at baseline and under every applicable known trigger (control-triggers=dominant: every non-load-only known trigger, plus the dominant load-only trigger (highest surge, then longest, then most retries); a STABLE control never times out, so retry settings of the dominated load-only triggers never fire). status is complete only when all 15 targets have a finished per-target file that passes.",
   "source": "results/zoo_validation/\u003ctarget\u003e.json (one file per target; this file is rebuilt from them by AggregateZoo)",
   "harness_commits": [
+    "0b8bf66165279af329fad141b9fd05d9bbb8c9ac",
     "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
     "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1"
   ],
@@ -28,7 +29,7 @@
   },
   "method": "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off, mem_limit 512m; rl-lb image redline-rl-lb:zoo built from cmd/rl-lb unmodified, which shares one upstream Transport and answers 502 on upstream transport errors), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: offered-weighted mean generator lag over the run \u003e 2% or baseline CV \u003e 0.05, i.e. the run could not be measured) is recorded in *_attempts with its cause in inconclusive_cause and replaced with the next seed; it never counts toward pass or fail.",
   "summary": {
-    "_totals": "5 of 15 targets pass (1 fail, 1 in progress, 8 missing)",
+    "_totals": "6 of 15 targets pass (0 fail, 1 in progress, 8 missing)",
     "clean-go": "PASS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
     "clean-node": "PASS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [STABLE STABLE STABLE] (attempts [STABLE ERROR STABLE STABLE]); coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
     "clean-py": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
@@ -42,14 +43,13 @@
     "retrystorm": "IN_PROGRESS baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
     "sinkhole": "PASS baseline=[STABLE STABLE STABLE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED] (attempts: baseline=[STABLE STABLE STABLE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED])",
     "stampede": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "timeoutcascade": "FAIL baseline=[STABLE STABLE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED] (attempts: baseline=[INCONCLUSIVE INCONCLUSIVE INCONCLUSIVE INCONCLUSIVE STABLE STABLE INCONCLUSIVE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED])",
+    "timeoutcascade": "PASS baseline=[STABLE STABLE STABLE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED] (attempts: baseline=[STABLE STABLE STABLE] trigger=[COLLAPSE_RECOVERED COLLAPSE_RECOVERED COLLAPSE_RECOVERED])",
     "unboundq": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])"
   },
   "totals": {
-    "FAIL": 1,
     "IN_PROGRESS": 1,
     "MISSING": 8,
-    "PASS": 5
+    "PASS": 6
   },
   "targets": [
     {
@@ -213,9 +213,9 @@
     {
       "target": "timeoutcascade",
       "kind": "bug",
-      "state": "FAIL",
+      "state": "PASS",
       "file": "results/zoo_validation/timeoutcascade.json",
-      "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
+      "harness_commit": "0b8bf66165279af329fad141b9fd05d9bbb8c9ac",
       "target_commit": "b46569c9b8df2d66a81f704578f8607eda7e31bd",
       "expected_verdict": "COLLAPSE_RECOVERED",
       "accepted_verdicts": [
@@ -225,16 +225,13 @@
       "replicas": 6,
       "baseline_verdicts": [
         "STABLE",
+        "STABLE",
         "STABLE"
       ],
       "baseline_attempts": [
-        "INCONCLUSIVE",
-        "INCONCLUSIVE",
-        "INCONCLUSIVE",
-        "INCONCLUSIVE",
         "STABLE",
         "STABLE",
-        "INCONCLUSIVE"
+        "STABLE"
       ],
       "trigger_verdicts": [
         "COLLAPSE_RECOVERED",
@@ -246,14 +243,7 @@
         "COLLAPSE_RECOVERED",
         "COLLAPSE_RECOVERED"
       ],
-      "inconclusive_causes": [
-        "baseline seed 1: generator lag: mean 0.0610 \u003e 0.02 (worst tick 1.000)",
-        "baseline seed 2: generator lag: mean 0.0524 \u003e 0.02 (worst tick 0.995); baseline CV: 0.3264 \u003e 0.05 (baseline median goodput 1.000)",
-        "baseline seed 3: generator lag: mean 0.0486 \u003e 0.02 (worst tick 0.990)",
-        "baseline seed 4: generator lag: mean 0.4786 \u003e 0.02 (worst tick 1.000); baseline CV: 1.4349 \u003e 0.05 (baseline median goodput 0.005)",
-        "baseline seed 7: generator lag: mean 0.4030 \u003e 0.02 (worst tick 1.000)"
-      ],
-      "finished_at": "2026-12-01T04:52:45Z"
+      "finished_at": "2026-12-01T06:11:38Z"
     },
     {
       "target": "gcspiral",
