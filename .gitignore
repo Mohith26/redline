@@ -27,3 +27,4 @@ results/*.tmp
 bench/external/sregym/src/
 bench/external/sregym/out/
 bench/external/sregym/__pycache__/
+web/dist-pages/

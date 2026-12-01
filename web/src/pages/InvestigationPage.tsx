@@ -10,7 +10,8 @@ import { PhaseRail } from '../components/PhaseRail';
 import { TopologyCanvas } from '../components/TopologyCanvas';
 import { GoodputChart } from '../components/GoodputChart';
 import { CaseCardView } from '../components/CaseCard';
-import { fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, goodputColor, humanClass, shortRun, verdictColor } from '../lib/format';
+import { ErrorNote } from '../components/Note';
+import { fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, goodputColor, humanClass, shortRun, verdictColor, displayRef } from '../lib/format';
 
 // Mirrors replay.InferWindows in Go.
 export function windowsFor(rows: number): ReplayEvent[] {
@@ -146,7 +147,7 @@ export function InvestigationPage({ demo }: { demo?: boolean } = {}) {
   if (err) {
     return (
       <div className="page">
-        <div className="error-box" role="alert">{err}</div>
+        <ErrorNote msg={err} />
       </div>
     );
   }
@@ -175,14 +176,14 @@ export function InvestigationPage({ demo }: { demo?: boolean } = {}) {
     <div className="page wide">
       <div className="inv-head">
         <div>
-          <div className="eyebrow">{inv.target_ref || inv.id}</div>
-          <h1 className="h-headline" style={{ marginTop: 4 }}>{inv.target}</h1>
+          <h1 className="h-display">{inv.target}</h1>
+          <div className="meta-line" style={{ marginTop: 12 }}>{displayRef(inv.target_ref) || inv.id}</div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           {mode?.mode === 'live' && !done && <span className="chip red live"><span className="dot" />Live</span>}
           {mode?.mode === 'recorded' && (
             <span className="chip" title="Replaying the recorded event log and per-second rows of a finished investigation">
-              <span className="dot" style={{ color: 'var(--blue)' }} />Recorded investigation, {mode.speed}x
+              Recorded investigation, replayed at {mode.speed}x
             </span>
           )}
           {inv.finding_id && (done || demo) && <Link className="btn" to={findingLink}>Open finding</Link>}
@@ -208,7 +209,7 @@ export function InvestigationPage({ demo }: { demo?: boolean } = {}) {
         {inv.ledger?.method && <span>method <b>{inv.ledger.method}</b></span>}
         {inv.profile && <span>profile <b>{inv.profile}</b></span>}
       </div>
-      {streamErr && !done && <div className="error-box" style={{ marginTop: 12 }}>{streamErr}</div>}
+      {streamErr && !done && <div style={{ marginTop: 12 }}><ErrorNote msg={streamErr} /></div>}
 
       <div className="inv-grid">
         <div className="stage">

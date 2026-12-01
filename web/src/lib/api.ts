@@ -3,6 +3,11 @@
 
 import type { ReplayBundle, Topology, Frame } from '../types/replay';
 import { readBundleFromURL } from './gzip';
+import { STATIC, asset } from './env';
+
+// STATIC_NOTE is what the static (GitHub Pages) build says wherever a
+// feature needs the Go server.
+export const STATIC_NOTE = 'This needs the local server. Runs locally: `redline run <target>`; see the README.';
 
 export interface RunStats {
   rows: number;
@@ -362,7 +367,7 @@ const packCache = new Map<string, Promise<DemoPack>>();
 export function loadPack(id: string): Promise<DemoPack> {
   let p = packCache.get(id);
   if (!p) {
-    p = readBundleFromURL<DemoPack>(`/bundles/${encodeURIComponent(id)}/pack.json.gz`);
+    p = readBundleFromURL<DemoPack>(asset(`/bundles/${encodeURIComponent(id)}/pack.json.gz`));
     packCache.set(id, p);
     p.catch(() => packCache.delete(id));
   }
@@ -393,12 +398,12 @@ export function dataSource(demo?: string): DataSource {
       const p = await loadPack(demo);
       const r = run ?? p.investigation.key_run;
       if (!r || !(p.bundles ?? []).includes(r)) throw new ApiError(404, `no recorded run ${r ?? ''}`);
-      return readBundleFromURL<ReplayBundle>(`/bundles/${encodeURIComponent(demo)}/${encodeURIComponent(r)}.replay.json.gz`);
+      return readBundleFromURL<ReplayBundle>(asset(`/bundles/${encodeURIComponent(demo)}/${encodeURIComponent(r)}.replay.json.gz`));
     },
   };
 }
 
-export const api = {
+const serverApi = {
   investigations: () => getJSON<{ investigations: Investigation[]; runs_dir_set: boolean }>('/api/investigations'),
   investigation: (id: string) =>
     getJSON<{ investigation: Investigation; cards: CaseCard[] }>(`/api/investigations/${encodeURIComponent(id)}`),
@@ -420,6 +425,24 @@ export const api = {
     return body as { id: string };
   },
 };
+
+// staticApi stands in for the Go API in the GitHub Pages build: anything
+// that needs the server rejects with STATIC_NOTE; the bench page reads the
+// results files shipped under results/ (there is no S1 matrix yet).
+const noServer = <T,>(): Promise<T> => Promise.reject(new ApiError(0, STATIC_NOTE));
+const staticApi: typeof serverApi = {
+  investigations: () => noServer(),
+  investigation: () => noServer(),
+  finding: () => noServer(),
+  replay: () => noServer(),
+  featured: () => noServer(),
+  examples: () => noServer(),
+  bench: () => Promise.resolve<BenchResults>({ study: 'S1', cells: [], missing: true }),
+  result: <T,>(name: string) => getJSON<T>(asset(`/results/${encodeURIComponent(name)}.json`)),
+  start: () => noServer(),
+};
+
+export const api = STATIC ? staticApi : serverApi;
 
 // SSE payloads from internal/api/live.go.
 export interface PhaseMsg {
@@ -451,7 +474,14 @@ export interface LiveHandlers {
   error?: (msg: string) => void;
 }
 
-export function openLive(id: string, h: LiveHandlers, speed?: number): () => void {
+export const openLive: (id: string, h: LiveHandlers, speed?: number) => () => void = STATIC
+  ? (_id, h) => {
+      h.error?.(STATIC_NOTE);
+      return () => {};
+    }
+  : openLiveServer;
+
+function openLiveServer(id: string, h: LiveHandlers, speed?: number): () => void {
   const url = `/api/live/${encodeURIComponent(id)}${speed ? `?speed=${speed}` : ''}`;
   const es = new EventSource(url);
   let finished = false;
@@ -532,7 +562,7 @@ export function openRecordedPack(id: string, h: LiveHandlers, speed = 20): () =>
       if (!(p.bundles ?? []).includes(r.id)) continue;
       let b: ReplayBundle;
       try {
-        b = await readBundleFromURL<ReplayBundle>(`/bundles/${encodeURIComponent(id)}/${encodeURIComponent(r.id)}.replay.json.gz`);
+        b = await readBundleFromURL<ReplayBundle>(asset(`/bundles/${encodeURIComponent(id)}/${encodeURIComponent(r.id)}.replay.json.gz`));
       } catch {
         continue;
       }

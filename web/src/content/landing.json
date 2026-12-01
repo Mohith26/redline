@@ -1,0 +1,45 @@
+{
+  "numcheck_inputs": "plan_bug_targets=12, plan_controls=3, plan_methods=4",
+  "note": "Landing page copy, drawn from README.md. Numbers here are declared inputs from README.md; tools/numcheck scans this file.",
+  "intro": "Redline finds the load that takes a service down and keeps it down. It drives real traffic at a small local fleet, and only a deterministic judge can confirm a collapse. This is an MVP, and every number here was measured, not projected.",
+  "cards": {
+    "inv_20261201025720_23895": "Confirmed, but with the wrong mechanism; the fix VERIFY accepted removes a capacity cap, not the planted bug.",
+    "inv_20261201030519_31364": "The agents named the right mechanism, lock contention. VERIFY rejected their fix when the gateway crash-looped.",
+    "inv_20261130223029_52897": "Plain sweep search, with no model, confirmed a collapse that recovered. It names no mechanism and tried no fix."
+  },
+  "how": [
+    {
+      "t": "Build",
+      "d": "Redline copies the service into a sandbox with no internet access, builds it with docker compose, and maps its timeouts, retries, pools, locks, and caches with file and line evidence."
+    },
+    {
+      "t": "Fleet",
+      "d": "The entry service runs as a few replicas behind my own load balancer, every dependency edge goes through toxiproxy, and a generator drives open-loop traffic on the same network."
+    },
+    {
+      "t": "Suspects",
+      "d": "Agents on a local model read the code and propose hypotheses in a strict schema; a quote that is not at the cited line is dropped. Plain search proposes suspects with no model."
+    },
+    {
+      "t": "Judge",
+      "d": "Each experiment has a baseline, a trigger, and a recovery window. The judge reads goodput only, and confirms a bug only when the bad verdict repeats and a control with the trigger off stays stable."
+    },
+    {
+      "t": "Edge",
+      "d": "For a confirmed finding, Redline bisects each trigger lever toward the harmless end to find where the service tips over."
+    },
+    {
+      "t": "Fix and verify",
+      "d": "A Fixer agent proposes a patch. Redline rebuilds and reruns, and accepts the fix only if the bad verdict is gone, the baseline did not regress, and the edge moved."
+    }
+  ],
+  "notyet": [
+    "The full benchmark matrix (12 bug targets, 3 controls, 4 methods) has not run, so I claim no detection rate.",
+    "I have not measured the agents against plain search yet, so I do not claim they help.",
+    "There is no production-quality agent fix. The one fix VERIFY accepted removes a capacity cap instead of fixing the planted timeout bug, and the mailgate fix was rejected.",
+    "The agent team found nothing on sinkhole within its run budget, and on timeoutcascade it confirmed the wrong mechanism.",
+    "Zoo validation is partial: herdlock fails, and several targets have no result yet.",
+    "Runs on open-source services are baselines only, with no candidate findings.",
+    "Fleets are laptop scale. Nothing here says anything about production scale."
+  ]
+}

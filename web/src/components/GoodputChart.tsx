@@ -54,9 +54,6 @@ export function GoodputChart({
 
   const path = (s: [number, number][]) =>
     s.map(([t, g], i) => `${i === 0 ? 'M' : 'L'}${x(t).toFixed(1)},${y(g).toFixed(1)}`).join('');
-  const area = (s: [number, number][]) =>
-    s.length ? `${path(s)}L${x(s[s.length - 1][0]).toFixed(1)},${y(0)}L${x(s[0][0]).toFixed(1)},${y(0)}Z` : '';
-
   const toT = (clientX: number) => {
     const r = wrapRef.current!.getBoundingClientRect();
     return Math.max(0, Math.min(tMax, ((clientX - r.left - PAD_L) / iw) * tMax));
@@ -84,23 +81,17 @@ export function GoodputChart({
         }}
         onPointerUp={() => (dragging.current = false)}
       >
-        <defs>
-          <linearGradient id="gp-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="var(--text)" stopOpacity="0.14" />
-            <stop offset="1" stopColor="var(--text)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
         {showBands &&
           bands.map((b, i) => {
             const trig = b.kind === 'trigger_on';
-            const fill = trig ? 'var(--red-soft)' : b.kind === 'trigger_off' ? 'var(--band-rec)' : 'var(--band-base)';
+            const fill = trig ? 'var(--accent-soft)' : b.kind === 'trigger_off' ? 'var(--band-rec)' : 'var(--band-base)';
             return (
               <g key={i}>
-                <rect x={x(b.t)} y={PAD_T - 6} width={Math.max(0, x(b.band_end_t!) - x(b.t))} height={ih + 6} fill={fill} rx={4} />
-                <text className="band-label" x={x(b.t) + 6} y={PAD_T - 10}>
+                <rect x={x(b.t)} y={PAD_T - 6} width={Math.max(0, x(b.band_end_t!) - x(b.t))} height={ih + 6} fill={fill} rx={2} />
+                <text className="band-label" x={x(b.t) + 6} y={PAD_T - 10} style={trig ? { fill: 'var(--accent-ink)' } : undefined}>
                   {bandLabel(b.label ?? b.kind, x(b.band_end_t!) - x(b.t))}
                 </text>
-                {trig && <line x1={x(b.t)} x2={x(b.t)} y1={PAD_T - 6} y2={PAD_T + ih} stroke="var(--red)" strokeOpacity={0.5} strokeDasharray="2 3" />}
+                {trig && <line x1={x(b.t)} x2={x(b.t)} y1={PAD_T - 6} y2={PAD_T + ih} stroke="var(--accent)" strokeOpacity={0.7} strokeWidth={1} />}
               </g>
             );
           })}
@@ -118,19 +109,18 @@ export function GoodputChart({
         <text className="axis-label" x={PAD_L} y={height - 4}>
           0 s
         </text>
-        {series.length > 1 && <path d={area(series)} fill="url(#gp-fill)" />}
         {overlay && overlay.length > 1 && (
-          <path d={path(overlay)} fill="none" stroke="var(--green)" strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" />
+          <path d={path(overlay)} fill="none" stroke="var(--meta)" strokeWidth={1.5} strokeDasharray="4 4" strokeLinejoin="round" />
         )}
-        {series.length > 1 && <path d={path(series)} fill="none" stroke="var(--text)" strokeWidth={2} strokeLinejoin="round" />}
+        {series.length > 1 && <path d={path(series)} fill="none" stroke="var(--ink)" strokeWidth={1.5} strokeLinejoin="round" />}
         {time != null && (
           <g>
-            <line x1={x(time)} x2={x(time)} y1={PAD_T - 6} y2={PAD_T + ih} stroke="var(--text-2)" strokeWidth={1} />
-            {cur != null && <circle cx={x(time)} cy={y(cur)} r={4.5} fill="var(--bg)" stroke="var(--text)" strokeWidth={2} />}
+            <line x1={x(time)} x2={x(time)} y1={PAD_T - 6} y2={PAD_T + ih} stroke="var(--line2)" strokeWidth={1} />
+            {cur != null && <circle cx={x(time)} cy={y(cur)} r={3.5} fill="var(--panel)" stroke="var(--ink)" strokeWidth={1.5} />}
           </g>
         )}
         {overlay && overlayLabel && overlay.length > 1 && (
-          <text className="band-label" x={w - PAD_R} y={y(overlay[overlay.length - 1][1]) - 8} textAnchor="end" style={{ fill: 'var(--green)' }}>
+          <text className="band-label" x={w - PAD_R} y={y(overlay[overlay.length - 1][1]) - 8} textAnchor="end" style={{ fill: 'var(--meta)' }}>
             {overlayLabel}
           </text>
         )}

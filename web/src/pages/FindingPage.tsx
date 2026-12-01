@@ -13,7 +13,8 @@ import { DiffView } from '../components/DiffView';
 import { TrialList } from '../components/TrialList';
 import { ModelLedger } from '../components/ModelLedger';
 import { SignalList } from '../components/SignalList';
-import { fmtDate, fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, humanClass, shortRun } from '../lib/format';
+import { ErrorNote } from '../components/Note';
+import { fmtDate, fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, humanClass, shortRun, displayRef } from '../lib/format';
 
 export function FindingPage({ demo }: { demo?: boolean } = {}) {
   const { id = '' } = useParams();
@@ -48,7 +49,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
     document.getElementById('replay')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  if (err) return <div className="page"><div className="error-box" role="alert">{err}</div></div>;
+  if (err) return <div className="page"><ErrorNote msg={err} /></div>;
   if (!fv || !inv) return <div className="page"><div className="empty">Loading finding</div></div>;
 
   const f = fv.finding;
@@ -74,38 +75,21 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
     <div className="page">
       {demo && (
         <div className="demo-bar">
-          <span className="chip" style={{ borderColor: 'var(--blue)' }}><span className="dot" style={{ color: 'var(--blue)' }} />Recorded investigation</span>
-          <span className="muted">Static export of {inv.id}; no server needed.</span>
-          <span style={{ flex: 1 }} />
-          <Link className="btn" to={prefix}>Watch it run</Link>
+          <span>A recorded investigation, replayed from its exported artifacts in this tab.</span>
+          <Link className="tlink" to={prefix}>Watch it run</Link>
         </div>
       )}
       <header className="f-head">
-        <div className="meta">
-          <span className="chip">{inv.target}</span>
-          {confirmed ? (
-            status === 'CONFIRMED_UNEXPLAINED' ? (
-              <span className="chip amber" title="The judge confirmed the collapse, but none of the mechanism signals the hypothesis named appeared in the data (Section 8.4)"><span className="dot" />Confirmed, mechanism unexplained</span>
-            ) : (
-              <span className="chip red"><span className="dot" />Confirmed by the judge</span>
-            )
-          ) : (
-            <span className="chip amber"><span className="dot" />Not confirmed</span>
-          )}
-          {card?.class && fv.ledger?.method === 'sweep' && (
-            <span className="chip" title="Sweep search samples the lever space without a model and names no mechanism">no mechanism named (sweep)</span>
-          )}
-          {card?.class && fv.ledger?.method !== 'sweep' && (
-            <span className="chip" data-testid="agent-class" title="The mechanism class as the agent's hypothesis named it. Redline does not check it against any known answer.">
-              class named by the agent: {humanClass(card.class)}
-            </span>
-          )}
-          {verifyRan && (
-            <span className={`chip ${verify!.accepted ? 'green' : 'red'}`}><span className="dot" />{verify!.accepted ? 'Fix accepted by VERIFY' : 'Fix rejected by VERIFY'}</span>
-          )}
-          {!verifyRan && verify?.fix_status === 'skipped' && <span className="chip">Detect only, no fix</span>}
-          {fv.ledger?.method && <span className="chip">method {fv.ledger.method}</span>}
-          <span className="faint small">{fmtDate(inv.created_at)}</span>
+        <div className="meta-line" data-testid="finding-meta">
+          {metaParts({
+            target: inv.target,
+            confirmed,
+            status,
+            cls: card?.class,
+            method: fv.ledger?.method,
+            fix: verifyRan ? (verify!.accepted ? 'accepted' : 'rejected') : verify?.fix_status === 'skipped' ? 'skipped' : undefined,
+            date: fmtDate(inv.created_at),
+          })}
         </div>
         {summary ? (
           <h1 className="h-headline" data-testid="headline">{summary}</h1>
@@ -155,11 +139,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
           <h2 className="h-section">Collapse replay</h2>
           <label className="small muted" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             Run
-            <select
-              value={runId ?? ''}
-              onChange={(e) => setParams({ run: e.target.value })}
-              style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '5px 8px', maxWidth: '62vw' }}
-            >
+            <select className="run-select" value={runId ?? ''} onChange={(e) => setParams({ run: e.target.value })}>
               {inv.runs.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.trial
@@ -251,7 +231,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
         </div>
         <div className="two-col">
           <div>
-            <p style={{ fontSize: 16, lineHeight: 1.6, marginTop: 0 }}>{String(f.mechanism_paragraph ?? card?.claim ?? '').replace(/\s*\(source=[^)]*\)\s*$/, '')}</p>
+            <p style={{ fontSize: 17, lineHeight: 1.65, marginTop: 0, color: 'var(--ink)' }}>{String(f.mechanism_paragraph ?? card?.claim ?? '').replace(/\s*\(source=[^)]*\)\s*$/, '')}</p>
             {f.mechanism_paragraph_source != null && <p className="faint small">Paragraph source: {String(f.mechanism_paragraph_source)}</p>}
             {card?.falsifier && <p className="muted small"><b style={{ color: 'var(--text)' }}>Falsifier.</b> {card.falsifier}</p>}
             {(card?.evidence ?? []).map((ev, i) => <CodeExcerpt key={i} ev={ev} />)}
@@ -282,7 +262,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
             )}
             {(fv.ledger?.fix?.attempts ?? []).length > 0 && (
               <div className="card" style={{ padding: 14, marginTop: 12 }}>
-                <div className="small" style={{ fontWeight: 600 }}>Fixer attempts</div>
+                <div className="pt">Fixer attempts</div>
                 {fv.ledger!.fix!.attempts!.map((a) => (
                   <div key={a.n} className="small muted" style={{ marginTop: 6 }} title={a.error || undefined}>
                     attempt {a.n}: {a.error ? `failed, ${clip(a.error)}` : 'applied'}; {fmtNum(a.tokens)} tokens{a.rationale ? `. ${a.rationale}` : ''}
@@ -349,7 +329,7 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
       <footer className="prov" id="provenance">
         <dl><dt>Redline</dt><dd>{String(fv.provenance.redline_version ?? 'n/a')}</dd></dl>
         <dl><dt>Investigation</dt><dd>{demo ? inv.id : <Link to={`/investigation/${inv.id}`}>{inv.id}</Link>}</dd></dl>
-        <dl><dt>Target</dt><dd>{inv.target_ref || 'n/a'}</dd></dl>
+        <dl><dt>Target</dt><dd>{displayRef(inv.target_ref) || 'n/a'}</dd></dl>
         <dl><dt>Target commit</dt><dd>not recorded</dd></dl>
         <dl><dt>Profile, seed</dt><dd>{inv.profile ?? 'n/a'}, seed {inv.seed ?? 'n/a'}</dd></dl>
         <dl><dt>Hypothesis source</dt><dd>{card?.source || String(fv.provenance.hypothesis_source || 'n/a')}</dd></dl>
@@ -368,6 +348,33 @@ export function FindingPage({ demo }: { demo?: boolean } = {}) {
   );
 }
 
+// metaParts folds target, verdict, mechanism class, method, fix, and date
+// into one quiet line. Labels are the same honest ones the chips carried:
+// the class is the one the agent's hypothesis named, and a fix is
+// "accepted by VERIFY", not "correct".
+function metaParts(m: { target: string; confirmed: boolean; status: string; cls?: string; method?: string; fix?: 'accepted' | 'rejected' | 'skipped'; date: string }) {
+  const parts: React.ReactNode[] = [<b key="t">{m.target}</b>];
+  if (m.confirmed) {
+    parts.push(
+      m.status === 'CONFIRMED_UNEXPLAINED' ? (
+        <span key="v" className="on" title="The judge confirmed the collapse, but none of the mechanism signals the hypothesis named appeared in the data (Section 8.4)">confirmed, mechanism unexplained</span>
+      ) : (
+        <span key="v" className="on">confirmed by the judge</span>
+      ),
+    );
+  } else {
+    parts.push(<span key="v">not confirmed</span>);
+  }
+  if (m.cls && m.method === 'sweep') parts.push(<span key="c" title="Sweep search samples the lever space without a model and names no mechanism">no mechanism named (sweep)</span>);
+  else if (m.cls) parts.push(<span key="c" data-testid="agent-class" title="The mechanism class as the agent's hypothesis named it. Redline does not check it against any known answer.">class named by the agent: {humanClass(m.cls).toLowerCase()}</span>);
+  if (m.method) parts.push(<span key="m">method {m.method === 'team' ? 'agent team' : m.method.replace(/_/g, ' ')}</span>);
+  if (m.fix === 'accepted') parts.push(<span key="f">fix accepted by VERIFY</span>);
+  else if (m.fix === 'rejected') parts.push(<span key="f">fix rejected by VERIFY</span>);
+  else if (m.fix === 'skipped') parts.push(<span key="f">detect only, no fix</span>);
+  parts.push(<span key="d">{m.date}</span>);
+  return parts.flatMap((p, i) => (i ? [<span key={`s${i}`} className="sep" aria-hidden>·</span>, p] : [p]));
+}
+
 interface TraceLever {
   lever: string;
   benign_end: number;
@@ -383,7 +390,7 @@ interface TraceLever {
 function TraceTable({ levers }: { levers: TraceLever[] }) {
   return (
     <div className="card" style={{ padding: 18 }}>
-      <div style={{ fontWeight: 600 }}>Edge trace, one lever at a time</div>
+      <div className="pt">Edge trace, one lever at a time</div>
       <table className="ba-table" style={{ marginTop: 10 }} data-testid="trace-table">
         <thead>
           <tr><th>Lever</th><th className="r">Confirmed at</th><th className="r">Edge (still bad)</th><th className="r">Safe neighbor</th><th className="r">Runs</th><th>Boundary repeat</th></tr>
@@ -445,7 +452,7 @@ function TrialJudge({ run, claimed, outcomeSignals, reason }: { run: RunInfo; cl
   return (
     <div className="card" style={{ padding: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <div style={{ fontWeight: 600 }}>Judge on {shortRun(run.id)}</div>
+        <div className="pt">Judge on {shortRun(run.id)}</div>
         <span className={`chip ${t.verdict === 'STABLE' ? 'green' : t.verdict === 'INCONCLUSIVE' ? '' : 'red'}`}>{humanClass(t.verdict)}</span>
       </div>
       <div className="muted small" style={{ margin: '6px 0 10px' }}>{t.reason}.</div>
@@ -456,7 +463,7 @@ function TrialJudge({ run, claimed, outcomeSignals, reason }: { run: RunInfo; cl
           ))}
         </tbody>
       </table>
-      <div style={{ fontWeight: 600, marginTop: 16 }}>Mechanism signals</div>
+      <div className="pt" style={{ marginTop: 18 }}>Mechanism signals</div>
       <SignalList claimed={claimed} results={outcomeSignals ?? t.signals} />
       {reason && <div className="faint small" style={{ marginTop: 10 }}>Outcome: {reason}.</div>}
     </div>
@@ -491,7 +498,7 @@ export function VerifyPanel({ verify, runs }: { verify?: VerifyRec; runs?: RunIn
   return (
     <div className="card" style={{ padding: 18 }} data-testid="verify">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <div style={{ fontWeight: 600 }}>Verify</div>
+        <div className="pt">Verify</div>
         {ran ? (
           <span className={`chip ${verify.accepted ? 'green' : 'red'}`}>{verify.accepted ? 'Fix accepted' : 'Fix rejected'}</span>
         ) : (
@@ -547,7 +554,7 @@ function JudgeEvidence({ fv }: { fv: FindingView }) {
   return (
     <div className="card" style={{ padding: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <div style={{ fontWeight: 600 }}>Judge on the baseline run</div>
+        <div className="pt">Judge on the baseline run</div>
         <span className={`chip ${bv.Class === 'STABLE' ? 'green' : bv.Class === 'INCONCLUSIVE' ? '' : 'red'}`}>{humanClass(bv.Class)}</span>
       </div>
       <div className="muted small" style={{ margin: '6px 0 10px' }}>{bv.Reason}.</div>
@@ -586,7 +593,7 @@ export function BeforeAfter({ runs }: { runs: RunInfo[] }) {
   const cell = (rs: RunInfo[], f: (r: RunInfo) => number, fmt: (x: number) => string) => (rs.length ? fmt(median(rs.map(f))) : 'not measured');
   return (
     <div className="card" style={{ padding: 18 }}>
-      <div style={{ fontWeight: 600 }}>Before and after, by measured load</div>
+      <div className="pt">Before and after, by measured load</div>
       <div className="muted small" style={{ margin: '4px 0 10px' }}>Medians over runs in each 0.1x bin. Before: baseline, test, and trace runs. After: verify runs with the fix applied.</div>
       <table className="ba-table" data-testid="before-after">
         <thead>
@@ -619,7 +626,7 @@ function VerifyRecord({ verify, traceMin }: { verify?: Record<string, unknown>; 
   const placeholder = edge != null && traceMin != null && Math.abs(edge - (traceMin + 0.5)) < 1e-9;
   return (
     <div className="card" style={{ padding: 18, marginTop: 16 }}>
-      <div style={{ fontWeight: 600 }}>verify.json as recorded</div>
+      <div className="pt">verify.json as recorded</div>
       <dl className="kv" style={{ marginTop: 10 }}>
         {entries.map(([k, v]) => (
           <div key={k} style={{ display: 'contents' }}>
@@ -652,7 +659,7 @@ export function VerifyTrials({ runs, before, after, keyRun, fixRun, onSelect }: 
   };
   return (
     <div className="card" style={{ padding: 18, overflowX: 'auto' }}>
-      <div style={{ fontWeight: 600 }}>Before and after the fix, trial by trial</div>
+      <div className="pt">Before and after the fix, trial by trial</div>
       <div className="muted small" style={{ margin: '4px 0 10px' }}>Before: the trials the judge counted as confirming. After: the verify trials in verify.json, run on the patched fleet. Click a row to replay it.</div>
       <table className="ba-table" data-testid="verify-trials">
         <thead>

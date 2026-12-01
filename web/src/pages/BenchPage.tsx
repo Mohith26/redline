@@ -53,14 +53,15 @@ export function BenchPage() {
 
   return (
     <div className="page">
-      <h1 className="h-display" style={{ fontSize: 38 }}>Redline Bench</h1>
-      <p className="lede" style={{ maxWidth: 760, marginTop: 12 }}>
+      <h1 className="h-display">Bench</h1>
+      <p className="lede" style={{ marginTop: 18 }}>
         Does each search method find the planted bug, and what does it cost? One dot per recorded cell of {b.study}
         {b.ts ? `, written ${fmtDate(b.ts)}` : ''}.
         {nNotRun > 0 && ` ${nNotRun} of ${b.cells.length} cells ended in under 5 s, so no investigation ran for them; they are drawn dashed and are not counted.`}
       </p>
-      {b.missing && <div className="error-box" style={{ marginTop: 16 }}>results/S1.json was not found under the repository root.</div>}
+      {b.missing && <p className="static-note" style={{ marginTop: 16 }}>There is no results/S1.json yet: the S1 benchmark matrix has not run, so no detection rate is claimed.</p>}
 
+      {b.cells.length > 0 && (
       <div className="card plot" style={{ padding: '18px 18px 8px', marginTop: 22, position: 'relative' }}>
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="bench dot plot">
           {METHODS.map((m, j) => {
@@ -68,7 +69,7 @@ export function BenchPage() {
             const r = cs.filter(ran);
             return (
               <g key={m}>
-                <text className="axis-title" x={L + j * colW + colW / 2} y={20} textAnchor="middle" style={{ fontWeight: 600, fill: 'var(--text)' }}>{METHOD_LABEL[m]}</text>
+                <text className="axis-title" x={L + j * colW + colW / 2} y={20} textAnchor="middle" style={{ fontWeight: 500, fill: 'var(--ink)' }}>{METHOD_LABEL[m]}</text>
                 <text className="tick" x={L + j * colW + colW / 2} y={40} textAnchor="middle">
                   found {r.filter((c) => c.found).length} of {r.length} that ran{cs.length !== r.length ? `, ${cs.length - r.length} did not run` : ''}
                 </text>
@@ -115,7 +116,7 @@ export function BenchPage() {
         </svg>
         {hover && (
           <div className="tip" style={{ left: `${(hover.x / W) * 100}%`, top: `${(hover.y / H) * 100}%`, transform: 'translate(14px, -50%)' }}>
-            <div style={{ fontWeight: 600 }}>{hover.c.target}, {METHOD_LABEL[hover.c.method] ?? hover.c.method}, seed {hover.c.seed}</div>
+            <div className="pt">{hover.c.target}, {METHOD_LABEL[hover.c.method] ?? hover.c.method}, seed {hover.c.seed}</div>
             <div className="faint">
               {hover.c.found ? 'found' : 'not found'} · wall {fmtDuration(hover.c.wall_s ?? 0)} · tokens {hover.c.tokens ?? 0} · ${hover.c.usd ?? 0}
             </div>
@@ -129,6 +130,7 @@ export function BenchPage() {
           <span className="faint">Controls (clean-*) have no planted bug; a red dot there is a false positive.</span>
         </div>
       </div>
+      )}
 
       {s4 && (
         <section className="f-section">
@@ -155,7 +157,7 @@ function S4Grid({ s4 }: { s4: S4 }) {
   const rh = 46;
   const H = T + s4.rows.length * rh + 30;
   return (
-    <div className="card plot" style={{ padding: 18, maxWidth: 820 }}>
+    <div className="plot" style={{ maxWidth: 820 }}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="goodput by cores and load">
         {loads.map((l, j) => (
           <text key={l} className="tick" x={L + j * cw + cw / 2} y={18} textAnchor="middle">{l}x</text>
@@ -168,8 +170,8 @@ function S4Grid({ s4 }: { s4: S4 }) {
               const col = g >= 0.9 ? 'var(--green)' : g >= 0.5 ? 'var(--amber)' : 'var(--red)';
               return (
                 <g key={k}>
-                  <rect x={L + j * cw + 4} y={T + i * rh + 4} width={cw - 8} height={rh - 8} rx={8} fill={g >= 0.9 ? 'var(--green-soft)' : g >= 0.5 ? 'var(--amber-soft)' : 'var(--red-soft)'} />
-                  <text x={L + j * cw + cw / 2} y={T + i * rh + rh / 2 + 5} textAnchor="middle" className="num" style={{ fill: col, fontSize: 13.5, fontWeight: 600 }}>{fmtPct(g)}</text>
+                  <rect x={L + j * cw + 4} y={T + i * rh + 4} width={cw - 8} height={rh - 8} rx={6} fill={g >= 0.9 ? 'var(--green-soft)' : g >= 0.5 ? 'var(--amber-soft)' : 'var(--red-soft)'} />
+                  <text x={L + j * cw + cw / 2} y={T + i * rh + rh / 2 + 5} textAnchor="middle" className="num" style={{ fill: col, fontSize: 13.5, fontWeight: 500 }}>{fmtPct(g)}</text>
                 </g>
               );
             })}

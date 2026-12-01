@@ -81,3 +81,14 @@ export function fmtMs(ms: number | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return 'n/a';
   return ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
+
+// displayRef shows a recorded target reference without the recording
+// machine's home directory: an absolute path into a checkout becomes the
+// repo-relative path ("bench/targets/sinkhole"). Other refs (repo URLs,
+// images) are returned as recorded.
+export function displayRef(ref: string | undefined): string {
+  if (!ref) return '';
+  const m = /\/(bench\/targets\/[^\s]+)$/.exec(ref);
+  if (m && ref.startsWith('/')) return m[1];
+  return ref;
+}
