@@ -255,3 +255,19 @@ func TestLockWaitSignal(t *testing.T) {
 		t.Fatalf("CPU-bound ceiling reported as lock wait: %+v", r)
 	}
 }
+
+func TestDelayedCollapseIsNotStable(t *testing.T) {
+	var ticks []Tick
+	for i := 0; i < 60; i++ {
+		g := 1.0
+		if i >= 40 { // collapses after the trigger window ends at 30
+			g = 0
+		}
+		ticks = append(ticks, Tick{T: float64(i), OfferedRPS: 100, CompletedRPS: 100 * g, Goodput: g})
+	}
+	p := Protocol{WarmupEnd: 5, BaselineEnd: 15, VulnerableEnd: 20, TriggerEnd: 30, RecoveryEnd: 60, RecoveryTailS: 10}
+	v := Classify(&Timeseries{Ticks: ticks}, p, DefaultThresholds())
+	if v.Class == Stable || !IsMetastable(v.Class) {
+		t.Fatalf("delayed collapse classified %s", v.Class)
+	}
+}
