@@ -35,6 +35,9 @@ func stringBody(s string) io.ReadCloser { return io.NopCloser(strings.NewReader(
 //     lies in [0.9, 1.1] (Poisson has CV = 1).
 func TestRunnerScheduleLag(t *testing.T) {
 	if testing.Short() {
+		t.Skip("real-time test: needs a quiet host; run `make test-realtime`")
+	}
+	if testing.Short() {
 		t.Skip("skipping in short mode")
 	}
 

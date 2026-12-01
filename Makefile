@@ -1,4 +1,4 @@
-.PHONY: build test vet unit integration clean tidy fmt web web-test docs-check
+.PHONY: test-realtime build test vet unit integration clean tidy fmt web web-test docs-check
 
 GO ?= go
 BIN := bin
@@ -19,7 +19,7 @@ web-test:
 test: vet unit
 
 unit:
-	$(GO) test ./... -count=1 -timeout=180s
+	$(GO) test -short ./... -count=1 -timeout=600s
 
 integration:
 	$(GO) test -tags=integration ./... -count=1 -timeout=600s
@@ -38,3 +38,7 @@ tidy:
 
 clean:
 	rm -rf $(BIN)
+
+# Real-time tests (load generator lag, live check, MCP end to end). Run on a quiet host (load avg under ~8).
+test-realtime:
+	$(GO) test ./cmd/... -count=1 -timeout=900s
