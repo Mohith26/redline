@@ -128,6 +128,7 @@ type trialResult struct {
 	WallS       float64              `json:"wall_s"`
 	Hysteresis  bool                 `json:"hysteresis_probe"`
 	RestartsObs int                  `json:"entry_restarts"`
+	OOMs        []oomEvent           `json:"oom_events,omitempty"`
 
 	ts         *judge.Timeseries
 	proto      judge.Protocol
@@ -378,6 +379,19 @@ func (rc *runCtx) runTrial(ctx context.Context, h types.Hypothesis, kind string,
 	if tr.RestartsObs > 0 && !tr.restarted {
 		ts.RestartEvents = tr.RestartsObs
 		v = judge.Classify(ts, p, rc.thresholds)
+	}
+	// OOM kills during the trial: an OOM of Redline's own infrastructure
+	// (rl-lb, ingress, toxiproxy) invalidates the trial; a target-service
+	// OOM is a real failure mode and is kept as evidence.
+	if ooms, err := rc.oomEvents(context.Background(), started, time.Now()); err == nil {
+		tr.OOMs = ooms
+		for _, o := range ooms {
+			if o.Infra {
+				v.Class = judge.Inconclusive
+				v.Reason = "infra_oom: " + o.Service + " was OOM-killed during the trial; " + v.Reason
+				break
+			}
+		}
 	}
 	tr.Verdict = v
 	tr.ts = ts
