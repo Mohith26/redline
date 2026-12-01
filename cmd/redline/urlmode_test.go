@@ -202,3 +202,13 @@ func TestCodeAccessFlagValidated(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestRedoFromNeedsResumeAndValidState(t *testing.T) {
+	if err := cmdRunImpl([]string{t.TempDir(), "--redo-from", "FIX"}); err == nil || !strings.Contains(err.Error(), "--resume") {
+		t.Fatalf("got %v", err)
+	}
+	rc := &runCtx{}
+	if err := rc.redoFrom(context.Background(), "BUILD"); err == nil {
+		t.Fatal("BUILD is not a redo state")
+	}
+}

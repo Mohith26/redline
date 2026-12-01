@@ -1,0 +1,33 @@
+networks:
+  default:
+    internal: true
+    labels:
+      redline.managed: "true"
+      redline.investigation: "inv_20261130223029_52897"
+  rl-ingress:
+    labels:
+      redline.managed: "true"
+      redline.investigation: "inv_20261130223029_52897"
+services:
+  node:
+    ports: !reset []
+    deploy:
+      replicas: 6
+    labels:
+      redline.managed: "true"
+      redline.investigation: "inv_20261130223029_52897"
+  rl-lb:
+    image: redline-rl-lb:engine
+    labels:
+      redline.managed: "true"
+      redline.investigation: "inv_20261130223029_52897"
+    environment:
+      RL_LB_CONFIG: /etc/rl-lb/config.json
+    volumes:
+      - "/tmp/rl-detect/runs/inv_20261130223029_52897/lb.json:/etc/rl-lb/config.json:ro"
+    ports:
+      - "127.0.0.1:20849:8080"
+      - "127.0.0.1:28768:9090"
+    mem_limit: 128m
+    networks: [default, rl-ingress]
+    depends_on: [node]

@@ -109,3 +109,40 @@ func TestEnrichScenariosAddsHypothesisAndFixed(t *testing.T) {
 		t.Fatalf("fixed scenario: %+v", f)
 	}
 }
+
+func TestCheckUpdateRecordsFixedVerdictThenRevertFails(t *testing.T) {
+	sp := engineScenario(t, `{"scenarios":[{"name":"s","target_dir":"/tmp/x","expect_verdict":"METASTABLE_LOAD_RECOVERABLE","edge_lever":"capacity_loss","edge_redline":2,"hypothesis":`+engineHyp+`}]}`)
+	var calls []string
+	stuck := func(ctx context.Context, e scenarioEntry, h types.Hypothesis, kind string, th judge.Thresholds) (judge.Verdict, error) {
+		if int(get(h, "capacity_loss")) >= 2 {
+			return judge.Verdict{Class: judge.MetastableStuck}, nil
+		}
+		return judge.Verdict{Class: judge.Stable}, nil
+	}
+	var buf bytes.Buffer
+	// Unchanged buggy target: another METASTABLE subclass is not a regression.
+	if err := runCheckWith(context.Background(), sp, "", &buf, nil, stuck); err != nil {
+		t.Fatalf("METASTABLE_STUCK vs METASTABLE_LOAD_RECOVERABLE must pass: %v\n%s", err, buf.String())
+	}
+	// A fix lands; --update records STABLE.
+	checkUpdate = true
+	defer func() { checkUpdate = false }()
+	buf.Reset()
+	if err := runCheckWith(context.Background(), sp, "", &buf, nil, fakeFleet(99, &calls)); err != nil {
+		t.Fatalf("update: %v\n%s", err, buf.String())
+	}
+	sf, _ := loadScenarios(sp)
+	if sf.Scenarios[0].ExpectVerdict != "STABLE" || sf.Scenarios[0].Hypothesis == nil {
+		t.Fatalf("not recorded: %+v", sf.Scenarios[0])
+	}
+	checkUpdate = false
+	// Fixed target passes; reverting the fix fails.
+	buf.Reset()
+	if err := runCheckWith(context.Background(), sp, "", &buf, nil, fakeFleet(99, &calls)); err != nil {
+		t.Fatalf("fixed must pass: %v", err)
+	}
+	buf.Reset()
+	if err := runCheckWith(context.Background(), sp, "", &buf, nil, stuck); err == nil || !strings.Contains(buf.String(), "verdict worsened") {
+		t.Fatalf("revert must fail:\n%s", buf.String())
+	}
+}

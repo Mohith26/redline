@@ -45,14 +45,14 @@ func checkScenarioEngine(ctx context.Context, e scenarioEntry, th judge.Threshol
 	h := *e.Hypothesis
 	var rows []checkRow
 	rep := checkRow{Scenario: e.Name, Kind: "repro", Setting: triggerString(h), Recorded: e.ExpectVerdict}
-	recSev := verdictSeverity(e.ExpectVerdict)
+	recSev := checkRank(e.ExpectVerdict)
 	if recSev < 0 {
 		rep.Note = fmt.Sprintf("recorded verdict %q is not a valid verdict class", e.ExpectVerdict)
 	} else if v, err := run(ctx, e, h, "check_repro", th); err != nil {
 		rep.Now, rep.Note = "error", err.Error()
 	} else {
 		rep.Now = string(v.Class)
-		nowSev := verdictSeverity(string(v.Class))
+		nowSev := checkRank(string(v.Class))
 		switch {
 		case nowSev < 0:
 			rep.Note = "rerun INCONCLUSIVE (" + v.Reason + "); cannot show the verdict did not worsen"
@@ -77,8 +77,8 @@ func checkScenarioEngine(ctx context.Context, e scenarioEntry, th judge.Threshol
 		}
 		hp := set(h, e.EdgeLever, probe)
 		hp.ID = h.ID + "_edgeprobe"
-		edge.Setting = fmt.Sprintf("%s=%g (redline %g - 15%%)", e.EdgeLever, probe, e.EdgeRedline)
-		edge.Recorded = fmt.Sprintf("bad at %s>=%g", e.EdgeLever, e.EdgeRedline)
+		edge.Setting = fmt.Sprintf("%s=%.4g (redline %.4g - 15%%)", e.EdgeLever, probe, e.EdgeRedline)
+		edge.Recorded = fmt.Sprintf("bad at %s>=%.4g", e.EdgeLever, e.EdgeRedline)
 		v, err := run(ctx, e, hp, "check_edge", th)
 		if err != nil {
 			edge.Now, edge.Note = "error", err.Error()

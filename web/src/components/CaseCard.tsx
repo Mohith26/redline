@@ -8,6 +8,8 @@ const stateChip: Record<Card['state'], { label: string; cls: string }> = {
   tested: { label: 'Tested', cls: '' },
   confirmed: { label: 'Confirmed', cls: 'red' },
   not_confirmed: { label: 'Not confirmed', cls: '' },
+  refuted: { label: 'Refuted', cls: 'green' },
+  not_tested: { label: 'Not tested', cls: '' },
 };
 
 function ClassIcon({ cls }: { cls: string }) {
@@ -29,7 +31,10 @@ function ClassIcon({ cls }: { cls: string }) {
 }
 
 export function CaseCardView({ card, onRun, runsMeta, maxEvidence = 2 }: { card: Card; onRun?: (id: string) => void; runsMeta?: Record<string, string | undefined>; maxEvidence?: number }) {
-  const st = stateChip[card.state] ?? { label: card.state, cls: '' };
+  let st = stateChip[card.state] ?? { label: card.state, cls: '' };
+  if (card.state === 'confirmed' && card.status === 'CONFIRMED_UNEXPLAINED') st = { label: 'Confirmed, unexplained', cls: 'amber' };
+  if (card.state === 'not_confirmed' && card.status) st = { label: humanClass(card.status), cls: '' };
+  const seen = (card.signals ?? []).filter((s) => s.seen);
   const claim = card.claim.replace(/\s*\(source=[^)]*\)\s*$/, '');
   const applied = (card.levers ?? []).filter((l) => l.applied !== undefined);
   return (
@@ -49,7 +54,10 @@ export function CaseCardView({ card, onRun, runsMeta, maxEvidence = 2 }: { card:
         <span className={`chip ${st.cls}`}><span className="dot" />{st.label}</span>
         {card.predicted_verdict && <span className="chip">predicts {humanClass(card.predicted_verdict).toLowerCase()}</span>}
         {card.verdict && <span className="chip red">{humanClass(card.verdict)}</span>}
+        {seen.length > 0 && <span className="chip green" title={seen.map((x) => `${x.signal}: ${x.detail}`).join('; ')}>{seen.length} signal{seen.length === 1 ? '' : 's'} seen</span>}
+        {card.source && <span className="chip" title="where this hypothesis came from">{card.source}</span>}
       </div>
+      {card.reason && <div className="faint small" style={{ marginTop: 8 }}>{card.reason}</div>}
       {applied.length > 0 && (
         <div className="case-foot">
           {applied.map((l) => (

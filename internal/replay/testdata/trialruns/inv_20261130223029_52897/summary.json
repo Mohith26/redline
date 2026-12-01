@@ -1,0 +1,205 @@
+{
+  "candidates": 0,
+  "edge_map": "",
+  "finding_hypothesis": {
+    "id": "hyp_sweep_03_57b69ebb",
+    "author": "search.sweep",
+    "class": "other",
+    "mechanism": "Search point sampled from the restart_wave region of the lever space; no causal model.",
+    "evidence": null,
+    "env": {
+      "cpu_cores": [
+        2
+      ],
+      "client_retry": {
+        "max": 3,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "least_conn"
+    },
+    "trigger": {
+      "load": 1.85,
+      "restart_wave": 3,
+      "duration_s": 49
+    },
+    "predicted_verdict": "COLLAPSE_RECOVERED",
+    "signals": null,
+    "falsifier": "The point does not tip the service.",
+    "prior": 0.1
+  },
+  "finding_path": "/tmp/rl-detect/runs/inv_20261130223029_52897/finding-find_inv_20261130223029_52897.json",
+  "fix": {
+    "status": "skipped",
+    "reason": "--detect-only",
+    "source": "none"
+  },
+  "investigation_id": "inv_20261130223029_52897",
+  "llm": "none",
+  "llm_calls": 0,
+  "llm_errors": 0,
+  "llm_tokens": 0,
+  "llm_totals": {
+    "calls": 0,
+    "completion_tokens": 0,
+    "prompt_tokens": 0,
+    "total_tokens": 0,
+    "usd": 0,
+    "wall_ms": 0
+  },
+  "method": "sweep",
+  "model": "qwen2.5:7b",
+  "model_calls": null,
+  "outcomes": [
+    {
+      "class": "other",
+      "control_runs": 2,
+      "control_stable": 2,
+      "escalation_bad": 0,
+      "escalation_runs": 0,
+      "hypothesis_id": "hyp_sweep_03_57b69ebb",
+      "own_bad": 2,
+      "own_runs": 2,
+      "reason": "bad 2/2 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data",
+      "signals": null,
+      "source": "search.sweep",
+      "status": "CONFIRMED_UNEXPLAINED"
+    }
+  ],
+  "profile": "fast",
+  "redline_tuple": null,
+  "replay_path": "/tmp/rl-detect/runs/inv_20261130223029_52897/finding-find_inv_20261130223029_52897.replay.json.gz",
+  "run_budget": 30,
+  "runs_to_first_confirmation": 7,
+  "safe_neighbor": null,
+  "seed": 1,
+  "status": "CONFIRMED_UNEXPLAINED",
+  "target": "sinkhole",
+  "test_runs_used": 7,
+  "thresholds": {
+    "StableFrac": 0.9,
+    "CollapseFrac": 0.5,
+    "CollapseWinS": 5,
+    "RecoveryFrac": 0.9,
+    "BaselineCVMax": 0.05,
+    "GeneratorLagMax": 0.02,
+    "HysteresisFrac": 0.9
+  },
+  "thresholds_source": "/Users/mohithgajjela/redline-detect/configs/judge.yaml",
+  "total_trials": 8,
+  "trials": [
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "baseline",
+      "kind": "baseline",
+      "min_g_trigger": 1,
+      "n": 1,
+      "seed": 1,
+      "surge": 1,
+      "trigger_s": 30,
+      "verdict": "STABLE",
+      "wall_s": 134
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_00_a4773745",
+      "kind": "screen",
+      "min_g_trigger": 1,
+      "n": 2,
+      "seed": 11,
+      "surge": 1.64,
+      "trigger_s": 43,
+      "verdict": "STABLE",
+      "wall_s": 168
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_01_1d2c6049",
+      "kind": "screen",
+      "min_g_trigger": 1,
+      "n": 3,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 18,
+      "verdict": "STABLE",
+      "wall_s": 103
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_02_bc37a4b4",
+      "kind": "screen",
+      "min_g_trigger": 1,
+      "n": 4,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 58,
+      "verdict": "STABLE",
+      "wall_s": 206
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_03_57b69ebb",
+      "kind": "screen",
+      "min_g_trigger": 0.117,
+      "n": 5,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 49,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 183
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_03_57b69ebb",
+      "kind": "trigger",
+      "min_g_trigger": 0.121,
+      "n": 6,
+      "seed": 12,
+      "surge": 1,
+      "trigger_s": 49,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 184
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_03_57b69ebb",
+      "kind": "control",
+      "min_g_trigger": 1,
+      "n": 7,
+      "seed": 1,
+      "surge": 1,
+      "trigger_s": 49,
+      "verdict": "STABLE",
+      "wall_s": 184
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_sweep_03_57b69ebb",
+      "kind": "control",
+      "min_g_trigger": 1,
+      "n": 8,
+      "seed": 2,
+      "surge": 1,
+      "trigger_s": 49,
+      "verdict": "STABLE",
+      "wall_s": 183
+    }
+  ],
+  "verify": {
+    "accepted": false,
+    "reason": "--detect-only",
+    "fix_status": "skipped",
+    "bad_repeats": 0,
+    "repeats": 0,
+    "edge_moved": false
+  },
+  "wall_s": 1353
+}

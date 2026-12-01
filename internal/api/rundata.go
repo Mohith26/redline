@@ -49,9 +49,17 @@ type RunInfo struct {
 	LoadX     float64         `json:"load_x,omitempty"`
 	Stats     replay.RunStats `json:"stats"`
 	Baseline  bool            `json:"baseline"`
+	// Trial is set for engines that write runs/<inv>/trials/ (one document
+	// per trial with its verdict and lever timing).
+	Trial *TrialMeta `json:"trial,omitempty"`
 
-	path    string
-	started time.Time
+	path      string
+	aggPath   string
+	trialPath string
+	trial     *replay.Trial
+	trigOffer float64 // mean offered rps inside the recorded trigger band
+	started   time.Time
+	loadT0    time.Time
 }
 
 // Investigation is the assembled view of one runs/<inv> directory.
@@ -73,6 +81,10 @@ type Investigation struct {
 	Confirmed   *bool           `json:"confirmed,omitempty"`
 	KeyRun      string          `json:"key_run,omitempty"`
 	Done        bool            `json:"done"`
+	// Status is the engine's status for the investigation (summary.json),
+	// for example CONFIRMED, CONFIRMED_UNEXPLAINED, NO_FINDING.
+	Status string     `json:"status,omitempty"`
+	Ledger *RunLedger `json:"ledger,omitempty"`
 
 	dir     string
 	created time.Time
@@ -109,6 +121,9 @@ func scanRuns(root string) []string {
 
 func isInvDir(p string) bool {
 	if _, err := os.Stat(filepath.Join(p, "state.db")); err == nil {
+		return true
+	}
+	if hasTrials(p) {
 		return true
 	}
 	m, _ := filepath.Glob(filepath.Join(p, "agg-*.jsonl"))
@@ -257,6 +272,12 @@ func loadInvestigation(dir string) (*Investigation, error) {
 	}
 
 	// Runs.
+	if hasTrials(dir) {
+		inv.Runs = loadTrialRuns(dir, inv.created)
+		for i := range inv.Runs {
+			inv.Runs[i].Phase = phaseAt(inv.Phases, inv.Runs[i].StartS)
+		}
+	}
 	files, _ := filepath.Glob(filepath.Join(dir, "agg-*.jsonl"))
 	for _, f := range files {
 		m := aggNameRe.FindStringSubmatch(filepath.Base(f))
@@ -281,7 +302,7 @@ func loadInvestigation(dir string) (*Investigation, error) {
 	// Baseline: runs recorded during BASELINE; else the lowest offered rate.
 	var base float64
 	for i := range inv.Runs {
-		if inv.Runs[i].Phase == "BASELINE" && inv.Runs[i].Stats.Rows > 0 {
+		if (inv.Runs[i].Phase == "BASELINE" || inv.Runs[i].Baseline) && inv.Runs[i].Stats.Rows > 0 {
 			inv.Runs[i].Baseline = true
 			if base == 0 {
 				base = inv.Runs[i].Stats.OfferedMean
@@ -299,6 +320,11 @@ func loadInvestigation(dir string) (*Investigation, error) {
 	if base > 0 {
 		for i := range inv.Runs {
 			inv.Runs[i].LoadX = round2(inv.Runs[i].Stats.OfferedMean / base)
+			if inv.Runs[i].trigOffer > 0 {
+				// Trial runs: measured offered load inside the trigger band
+				// relative to the baseline trial's mean offered load.
+				inv.Runs[i].LoadX = round2(inv.Runs[i].trigOffer / base)
+			}
 		}
 	}
 
@@ -325,6 +351,13 @@ func loadInvestigation(dir string) (*Investigation, error) {
 				}
 			}
 			break
+		}
+	}
+	inv.Ledger = readLedger(dir)
+	if m, ok := readJSONFile(filepath.Join(dir, "summary.json")); ok {
+		inv.Status, _ = m["status"].(string)
+		if t, ok := m["target"].(string); ok && inv.Target == "" {
+			inv.Target = t
 		}
 	}
 	if inv.Target == "" && inv.TargetRef != "" {
@@ -367,9 +400,34 @@ func phaseAt(ps []PhaseSpan, t float64) string {
 // run (TEST or TRACE first) with the lowest tail goodput, ties broken by
 // higher load. Selection uses only measured stats.
 func keyRun(inv *Investigation) string {
+	// Trial engines name the confirming trials in the finding; lead with the
+	// first one that is not infra-invalid.
+	if inv.finding != nil {
+		if cs, ok := inv.finding["confirmations"].([]any); ok {
+			for _, c := range cs {
+				cm, _ := c.(map[string]any)
+				ts, _ := cm["timeseries"].(string)
+				id := strings.TrimSuffix(filepath.Base(ts), ".json")
+				if r := inv.run(id); r != nil && r.Trial != nil && !r.Trial.InfraInvalid {
+					return id
+				}
+			}
+		}
+	}
 	best := -1
 	score := func(r RunInfo) float64 { return r.Stats.GoodputTail - 0.001*r.LoadX }
 	pref := func(r RunInfo) int {
+		if r.Trial != nil {
+			switch {
+			case r.Trial.InfraInvalid:
+				return 4
+			case strings.HasPrefix(r.Trial.Kind, "verify"):
+				return 2
+			case r.Trial.Kind == "baseline", r.Trial.Kind == "control":
+				return 3
+			}
+			return 0
+		}
 		switch r.Phase {
 		case "TEST", "TRACE":
 			return 0
@@ -438,6 +496,13 @@ func buildBundle(inv *Investigation, runID string) (*replay.Bundle, error) {
 	if r == nil {
 		return nil, errNotFound
 	}
+	if r.Trial != nil {
+		top, err := replay.TopologyFromRunDir(inv.dir)
+		if err != nil {
+			return nil, err
+		}
+		return trialBundle(inv, r, top)
+	}
 	rows, err := replay.ReadAgg(r.path)
 	if err != nil {
 		return nil, err
@@ -468,6 +533,16 @@ type caseCard struct {
 	Levers    []leverStatus   `json:"levers,omitempty"`
 	Runs      []string        `json:"runs"`
 	Raw       json.RawMessage `json:"raw,omitempty"`
+	// Trial-engine fields: the engine's outcome status and reason, the
+	// signals the hypothesis claimed and which ones the data showed
+	// (Section 8.4), control runs, and where the hypothesis came from.
+	Status         string                `json:"status,omitempty"`
+	Reason         string                `json:"reason,omitempty"`
+	Source         string                `json:"source,omitempty"`
+	PlannerAdded   []string              `json:"planner_added,omitempty"`
+	ClaimedSignals []string              `json:"claimed_signals,omitempty"`
+	Signals        []replay.SignalResult `json:"signals,omitempty"`
+	ControlRuns    []string              `json:"control_runs,omitempty"`
 }
 
 type evidence struct {
@@ -596,6 +671,9 @@ func reversePatch(cur []string, patch, file string) ([]string, bool) {
 }
 
 func caseBoard(inv *Investigation) []caseCard {
+	if hasTrials(inv.dir) {
+		return trialCaseBoard(inv)
+	}
 	hm, ok := readJSONFile(filepath.Join(inv.dir, "hypothesis.json"))
 	if !ok {
 		return []caseCard{}
@@ -748,6 +826,7 @@ type findingView struct {
 	FixRun        string          `json:"fix_run,omitempty"`
 	FixRunNote    string          `json:"fix_run_note,omitempty"`
 	Provenance    map[string]any  `json:"provenance"`
+	Ledger        *RunLedger      `json:"ledger,omitempty"`
 }
 
 type reproView struct {
@@ -757,7 +836,9 @@ type reproView struct {
 }
 
 type fixView struct {
-	Patch string `json:"patch"`
+	Patch  string `json:"patch"`
+	Status string `json:"status,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 func buildFindingView(inv *Investigation) (*findingView, error) {
@@ -768,9 +849,16 @@ func buildFindingView(inv *Investigation) (*findingView, error) {
 	fv.Finding, _ = json.Marshal(inv.finding)
 	fv.Baseline = rawJSONFile(filepath.Join(inv.dir, "baseline_verdict.json"))
 	fv.EdgeTrace = rawJSONFile(filepath.Join(inv.dir, "edge_trace.json"))
-	fv.EdgeMap = rawJSONFile(filepath.Join(inv.dir, "edge_map.json"))
+	fv.EdgeMap = edgeMapMeasured(rawJSONFile(filepath.Join(inv.dir, "edge_map.json")), inv)
+	fv.Ledger = inv.Ledger
 	fv.Verify = rawJSONFile(filepath.Join(inv.dir, "verify.json"))
-	if sc := rawJSONFile(filepath.Join(inv.dir, "repro.scenario.json")); sc != nil {
+	if rm, ok := readJSONFile(filepath.Join(inv.dir, "repro.json")); ok {
+		cmd, _ := rm["how_to_rerun"].(string)
+		delete(rm, "confirming_trial") // shown in the trial list
+		delete(rm, "how_to_rerun")
+		sc, _ := json.Marshal(rm)
+		fv.Repro = &reproView{Path: "repro.json", Scenario: sc, Command: cmd}
+	} else if sc := rawJSONFile(filepath.Join(inv.dir, "repro.scenario.json")); sc != nil {
 		fv.Repro = &reproView{Path: "repro.scenario.json", Scenario: sc,
 			Command: "rl-load --scenario repro.scenario.json"}
 	}
@@ -780,11 +868,25 @@ func buildFindingView(inv *Investigation) (*findingView, error) {
 			break
 		}
 	}
+	if fm, ok := readJSONFile(filepath.Join(inv.dir, "fix.json")); ok {
+		if fv.Fix == nil {
+			fv.Fix = &fixView{}
+		}
+		if p, ok := fm["patch"].(string); ok && fv.Fix.Patch == "" {
+			fv.Fix.Patch = p
+		}
+		fv.Fix.Status, _ = fm["status"].(string)
+		fv.Fix.Reason, _ = fm["reason"].(string)
+	}
 	// Fix overlay: a VERIFY-phase run at the load closest to the key run.
 	if kr := inv.run(inv.KeyRun); kr != nil {
 		best, bd := "", math.Inf(1)
 		for _, r := range inv.Runs {
-			if r.Phase != "VERIFY" || r.Stats.Rows == 0 {
+			isVerify := r.Phase == "VERIFY"
+			if r.Trial != nil {
+				isVerify = strings.HasPrefix(r.Trial.Kind, "verify") && r.Trial.TriggerOn
+			}
+			if !isVerify || r.Stats.Rows == 0 {
 				continue
 			}
 			if d := math.Abs(r.LoadX - kr.LoadX); d < bd {

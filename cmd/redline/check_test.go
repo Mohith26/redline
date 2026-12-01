@@ -169,6 +169,9 @@ func TestCheckReadsJudgeConfig(t *testing.T) {
 // 3.0x, so the probe runs at 2.55x = 153 RPS.
 func TestCheckEndToEndRealRLLoad(t *testing.T) {
 	if testing.Short() {
+		t.Skip("real-time test: needs a quiet host; run `make test-realtime`")
+	}
+	if testing.Short() {
 		t.Skip("runs rl-load for about 100 s")
 	}
 	bin := t.TempDir()

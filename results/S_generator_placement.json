@@ -1,0 +1,163 @@
+{
+  "study": "S_generator_placement",
+  "title": "rl-load as a container on the fleet network (default) versus on the macOS host, redline run on sinkhole",
+  "engine_commit": "a0c15c8 (ws/wiring2)",
+  "commands": {
+    "container": "redline run bench/targets/sinkhole --profile fast --method sweep --llm none --detect-only --budget runs=4 --deadline 40m --runs-dir /tmp/wiring2-runs",
+    "host": "REDLINE_GENERATOR=host redline run bench/targets/sinkhole --profile fast --method sweep --llm none --detect-only --budget runs=4 --deadline 40m --runs-dir /tmp/wiring2-runs-host"
+  },
+  "generator_record_example": {
+    "where": "container",
+    "image": "redline-rl-load:b1dfb43d1f08",
+    "container": "rl-inv_20261201025213_17066-load-001-baseline-a",
+    "networks": "rl-inv_20261201025213_17066_rl-ingress, rl-inv_20261201025213_17066_default",
+    "cpus": 4,
+    "gomaxprocs": 4,
+    "target": "http://rl-lb:8080",
+    "control": "127.0.0.1:52922",
+    "control_ready_after": "944ms"
+  },
+  "baseline_window": "ticks 12-24 of each trial (fast profile: 12 s warmup, then 12 s baseline)",
+  "host_load_source": "uptime 1-minute load average sampled every 15 s during each trial (shared machine, other workers running)",
+  "container_trials": [
+    {
+      "trial": "001-baseline",
+      "generator": "container",
+      "target": "http://rl-lb:8080",
+      "verdict": "INCONCLUSIVE",
+      "host_load1_mean": 41.9,
+      "baseline_window_max_lag": 0.0109,
+      "baseline_window_mean_lag": 0.0021,
+      "ticks": 115,
+      "ticks_lag_over_2pct": 42,
+      "stall_ticks_offered0_lag1": 19,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "002-screen",
+      "generator": "container",
+      "target": "http://rl-lb:8080",
+      "verdict": "STABLE",
+      "host_load1_mean": 19.2,
+      "baseline_window_max_lag": 0.0182,
+      "baseline_window_mean_lag": 0.0022,
+      "ticks": 121,
+      "ticks_lag_over_2pct": 1,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "003-screen",
+      "generator": "container",
+      "target": "http://rl-lb:8080",
+      "verdict": "STABLE",
+      "host_load1_mean": 10.9,
+      "baseline_window_max_lag": 0.0086,
+      "baseline_window_mean_lag": 0.0007,
+      "ticks": 92,
+      "ticks_lag_over_2pct": 1,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "004-screen",
+      "generator": "container",
+      "target": "http://rl-lb:8080",
+      "verdict": "INCONCLUSIVE",
+      "host_load1_mean": 22.6,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 169,
+      "ticks_lag_over_2pct": 75,
+      "stall_ticks_offered0_lag1": 26,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "005-screen",
+      "generator": "container",
+      "target": "http://rl-lb:8080",
+      "verdict": "DEGRADED_RECOVERED",
+      "host_load1_mean": 28.5,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 92,
+      "ticks_lag_over_2pct": 0,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    }
+  ],
+  "host_trials": [
+    {
+      "trial": "001-baseline",
+      "generator": "host",
+      "target": "http://127.0.0.1:32251",
+      "verdict": "STABLE",
+      "host_load1_mean": 15.0,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 115,
+      "ticks_lag_over_2pct": 4,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "002-screen",
+      "generator": "host",
+      "target": "http://127.0.0.1:32251",
+      "verdict": "STABLE",
+      "host_load1_mean": 13.1,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 121,
+      "ticks_lag_over_2pct": 2,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "003-screen",
+      "generator": "host",
+      "target": "http://127.0.0.1:32251",
+      "verdict": "STABLE",
+      "host_load1_mean": 11.6,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 92,
+      "ticks_lag_over_2pct": 4,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "004-screen",
+      "generator": "host",
+      "target": "http://127.0.0.1:32251",
+      "verdict": "STABLE",
+      "host_load1_mean": 11.9,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 141,
+      "ticks_lag_over_2pct": 3,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    },
+    {
+      "trial": "005-screen",
+      "generator": "host",
+      "target": "http://127.0.0.1:32251",
+      "verdict": "COLLAPSE_RECOVERED",
+      "host_load1_mean": 9.6,
+      "baseline_window_max_lag": 0,
+      "baseline_window_mean_lag": 0.0,
+      "ticks": 108,
+      "ticks_lag_over_2pct": 1,
+      "stall_ticks_offered0_lag1": 0,
+      "baseline_G0": 1
+    }
+  ],
+  "findings": [
+    "Container generator: baseline-window schedule lag max 1.8%, mean at most 0.22%, in all 5 trials (judge gate 2%), at host load 11 to 42.",
+    "Host generator: baseline-window lag 0 in all 5 trials, but that run happened at host load 10 to 15, so this pair does not show a lag improvement by itself.",
+    "Two container trials (001 at host load 42, 004 at 23) had a 19 to 26 s freeze in the middle of the run: rl-load scheduled nothing (lag 1.0, then a catch-up burst), every target container showed about 0% CPU, and rl-lb proxied 0 requests. The judge marked both INCONCLUSIVE. Because the generator now runs inside the Docker VM, a VM-wide stall shows up as generator lag (INCONCLUSIVE) instead of as zero goodput with no lag, which a host generator would record and the judge could read as a collapse (the G0=0-with-idle-containers symptom seen before).",
+    "No verdict-level comparison is claimed: the two runs differ in host load and in one sweep point."
+  ],
+  "ts": "2026-11-30T22:19:23-0500"
+}

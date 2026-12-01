@@ -1,0 +1,14 @@
+name: memos
+entry: memos
+port: 5230
+replicas: 6
+dependencies: [db]
+traffic:
+  baseline_rps: 150
+  mix:
+    - {method: GET, path: "/api/v1/memos/m{user}", weight: 0.45}
+    - {method: GET, path: "/api/v1/memos?pageSize=20", weight: 0.3}
+    - {method: GET, path: "/api/v1/users/admin", weight: 0.1}
+    - {method: GET, path: "/api/v1/instance/profile", weight: 0.15}
+  slo_ms: 300
+  client_retry: {max: 1, backoff: none, timeout_ms: 1000}

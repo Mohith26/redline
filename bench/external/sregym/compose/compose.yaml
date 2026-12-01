@@ -15,8 +15,6 @@ services:
       RESERV_SERVICE_GRPC_DIAL_ADDR: reserv-service:12345
       SEARCH_SERVICE_GRPC_DIAL_ADDR: search-service:12345
       USER_SERVICE_GRPC_DIAL_ADDR: user-service:12345
-    ports:
-    - 127.0.0.1:${RL_SREGYM_PORT:-18490}:2000
   geo-db:
     image: mongo
     mem_limit: 384m

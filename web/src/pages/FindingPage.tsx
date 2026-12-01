@@ -3,17 +3,21 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { api, type FindingView, type RunInfo } from '../lib/api';
+import { dataSource, type FindingView, type RunInfo, type SignalResult } from '../lib/api';
 import type { ReplayBundle } from '../types/replay';
 import { ReplayPlayer } from '../components/ReplayPlayer';
 import { EdgeMap } from '../components/EdgeMap';
 import { RunScatter } from '../components/RunScatter';
 import { CodeExcerpt } from '../components/CodeExcerpt';
 import { DiffView } from '../components/DiffView';
-import { fmtDate, fmtLoad, fmtNum, fmtPct, humanClass, shortRun } from '../lib/format';
+import { TrialList } from '../components/TrialList';
+import { ModelLedger } from '../components/ModelLedger';
+import { SignalList } from '../components/SignalList';
+import { fmtDate, fmtDuration, fmtLoad, fmtNum, fmtPct, fmtTokens, humanClass, shortRun } from '../lib/format';
 
-export function FindingPage() {
+export function FindingPage({ demo }: { demo?: boolean } = {}) {
   const { id = '' } = useParams();
+  const src = useMemo(() => dataSource(demo ? id : undefined), [demo, id]);
   const [params, setParams] = useSearchParams();
   const [fv, setFv] = useState<FindingView | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -22,21 +26,22 @@ export function FindingPage() {
   const runParam = params.get('run');
 
   useEffect(() => {
-    api.finding(id).then(setFv).catch((e) => setErr((e as Error).message));
-  }, [id]);
+    src.finding(id).then(setFv).catch((e) => setErr((e as Error).message));
+  }, [id, src]);
 
   const inv = fv?.investigation;
   const runId = runParam ?? inv?.key_run ?? null;
 
   useEffect(() => {
     if (!inv || !runId) return;
-    api.replay(inv.id, runId).then(setBundle).catch((e) => setErr((e as Error).message));
-  }, [inv?.id, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+    setBundle(null);
+    src.replay(inv.id, runId).then(setBundle).catch((e) => setErr((e as Error).message));
+  }, [inv?.id, runId, src]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!inv || !fv?.fix_run) return;
-    api.replay(inv.id, fv.fix_run).then(setFixBundle).catch(() => setFixBundle(null));
-  }, [inv?.id, fv?.fix_run]); // eslint-disable-line react-hooks/exhaustive-deps
+    src.replay(inv.id, fv.fix_run).then(setFixBundle).catch(() => setFixBundle(null));
+  }, [inv?.id, fv?.fix_run, src]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectRun = (r: string) => {
     setParams({ run: r }, { replace: false });
@@ -47,58 +52,86 @@ export function FindingPage() {
   if (!fv || !inv) return <div className="page"><div className="empty">Loading finding</div></div>;
 
   const f = fv.finding;
-  const card = fv.cards[0];
+  const card = fv.cards.find((c) => c.state === 'confirmed') ?? fv.cards[0];
   const confirmed = f.confirmed === true;
-  const nConf = Array.isArray(f.confirmations) ? f.confirmations.length : 0;
+  const status = String(f.status ?? inv.status ?? '');
+  const confs = (Array.isArray(f.confirmations) ? f.confirmations : []) as { run_id?: string; timeseries?: string; verdict_class?: string }[];
+  const nConf = confs.length;
+  const confRuns = new Set(confs.map((c) => (c.timeseries ?? '').split('/').pop()?.replace(/\.json$/, '') ?? ''));
+  const ctrlRuns = new Set(card?.control_runs ?? []);
   const selRun = inv.runs.find((r) => r.id === runId);
-  const trace = fv.edge_trace as { min_load?: number; runs?: number; skipped?: boolean; reason?: string } | undefined;
+  const keyRun = inv.runs.find((r) => r.id === inv.key_run);
+  const trace = fv.edge_trace as { min_load?: number; runs?: number; skipped?: boolean; reason?: string; levers?: TraceLever[]; redline_tuple?: Record<string, unknown> } | undefined;
+  const hasTrials = inv.runs.some((r) => r.trial);
+  const prefix = demo ? `/demo/${inv.id}` : '';
+  const summary = headlineIsEmpty(f.headline) ? trialSummary(inv.target, confs, keyRun, f) : null;
 
   return (
     <div className="page">
+      {demo && (
+        <div className="demo-bar">
+          <span className="chip" style={{ borderColor: 'var(--blue)' }}><span className="dot" style={{ color: 'var(--blue)' }} />Recorded investigation</span>
+          <span className="muted">Static export of {inv.id}; no server needed.</span>
+          <span style={{ flex: 1 }} />
+          <Link className="btn" to={prefix}>Watch it run</Link>
+        </div>
+      )}
       <header className="f-head">
         <div className="meta">
           <span className="chip">{inv.target}</span>
           {confirmed ? (
-            <span className="chip red"><span className="dot" />Confirmed by the judge</span>
+            status === 'CONFIRMED_UNEXPLAINED' ? (
+              <span className="chip amber" title="The judge confirmed the collapse, but none of the mechanism signals the hypothesis named appeared in the data (Section 8.4)"><span className="dot" />Confirmed, mechanism unexplained</span>
+            ) : (
+              <span className="chip red"><span className="dot" />Confirmed by the judge</span>
+            )
           ) : (
             <span className="chip amber"><span className="dot" />Not confirmed</span>
           )}
           {card?.class && <span className="chip">{humanClass(card.class)}</span>}
+          {fv.ledger?.method && <span className="chip">method {fv.ledger.method}</span>}
           <span className="faint small">{fmtDate(inv.created_at)}</span>
         </div>
-        <h1 className="h-headline" data-testid="headline">
-          {(fv.headline_parts ?? [{ text: f.headline }]).map((p, i) =>
-            p.run ? (
-              <a
-                key={i}
-                className="hl-num num"
-                href={`?run=${p.run}`}
-                title={`${shortRun(p.run)}${p.note ? `, ${p.note}` : ''}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  selectRun(p.run!);
-                }}
-              >
-                {p.text}
-              </a>
-            ) : (
-              <span key={i}>{p.text}</span>
-            ),
-          )}
-        </h1>
+        {summary ? (
+          <h1 className="h-headline" data-testid="headline">{summary}</h1>
+        ) : (
+          <h1 className="h-headline" data-testid="headline">
+            {(fv.headline_parts ?? [{ text: f.headline }]).map((p, i) =>
+              p.run ? (
+                <a
+                  key={i}
+                  className="hl-num num"
+                  href={`?run=${p.run}`}
+                  title={`${shortRun(p.run)}${p.note ? `, ${p.note}` : ''}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    selectRun(p.run!);
+                  }}
+                >
+                  {p.text}
+                </a>
+              ) : (
+                <span key={i}>{p.text}</span>
+              ),
+            )}
+          </h1>
+        )}
         <p className="status-note">
+          {summary && <>The engine wrote no redline tuple for this finding ({trace?.skipped ? `edge trace skipped: ${trace.reason}` : 'no traced edge'}), so this sentence is assembled from the trial records. </>}
           {confirmed
-            ? `The judge recorded ${nConf} confirming ${nConf === 1 ? 'experiment' : 'experiments'} for this hypothesis.`
-            : `The engine's summary of the tested hypothesis; the judge recorded ${nConf} confirming experiments. Below is what was measured.`}
+            ? `The judge recorded ${nConf} confirming ${nConf === 1 ? 'trial' : 'trials'}${f.control_runs != null ? `; the control was stable in ${String(f.control_stable)} of ${String(f.control_runs)}` : ''}.`
+            : `The engine's summary of the tested hypothesis; the judge recorded ${nConf} confirming trials. Below is what was measured.`}
         </p>
       </header>
 
       <nav className="toc" aria-label="sections">
         <a href="#replay">Collapse replay</a>
+        {hasTrials && <a href="#trials">Trials</a>}
         <a href="#edgemap">Edge map</a>
         <a href="#mechanism">Mechanism</a>
+        <a href="#fix">Fix and verify</a>
+        <a href="#agents">Agents</a>
         <a href="#repro">Repro</a>
-        <a href="#fix">Fix</a>
         <a href="#provenance">Provenance</a>
       </nav>
 
@@ -110,11 +143,13 @@ export function FindingPage() {
             <select
               value={runId ?? ''}
               onChange={(e) => setParams({ run: e.target.value })}
-              style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '5px 8px' }}
+              style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '5px 8px', maxWidth: '62vw' }}
             >
               {inv.runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {shortRun(r.id, r.started_at)} · {r.phase?.toLowerCase()} · {fmtLoad(r.load_x)} · tail {fmtPct(r.stats.goodput_tail)}
+                  {r.trial
+                    ? `${shortRun(r.id)} · ${humanClass(r.trial.verdict) || 'running'} · ${fmtLoad(r.load_x)}${r.trial.infra_invalid ? ' · infra invalid' : ''}`
+                    : `${shortRun(r.id, r.started_at)} · ${r.phase?.toLowerCase()} · ${fmtLoad(r.load_x)} · tail ${fmtPct(r.stats.goodput_tail)}`}
                 </option>
               ))}
             </select>
@@ -126,11 +161,20 @@ export function FindingPage() {
             overlay={fixBundle && fv.fix_run !== runId ? fixBundle : null}
             overlayLabel="verify run, fix applied"
             overlayNote={fv.fix_run_note}
-            topoHeight={260}
+            topoHeight={280}
             title={
               selRun ? (
                 <span className="small muted">
-                  <b style={{ color: 'var(--text)' }}>{shortRun(selRun.id, selRun.started_at)}</b>, {selRun.phase?.toLowerCase()}, {fmtLoad(selRun.load_x)} of the {fmtNum(inv.baseline_rps ?? 0)} rps baseline
+                  <b style={{ color: 'var(--text)' }}>{shortRun(selRun.id, selRun.started_at)}</b>
+                  {selRun.trial ? (
+                    <>
+                      , judge: {humanClass(selRun.trial.verdict)}, {fmtLoad(selRun.load_x)} of the {fmtNum(inv.baseline_rps ?? 0)} rps baseline in the trigger band
+                      {confRuns.has(selRun.id) && <>, a confirming trial</>}
+                      {ctrlRuns.has(selRun.id) && <>, a control trial</>}
+                    </>
+                  ) : (
+                    <>, {selRun.phase?.toLowerCase()}, {fmtLoad(selRun.load_x)} of the {fmtNum(inv.baseline_rps ?? 0)} rps baseline</>
+                  )}
                   {selRun.stats.first_collapse_t >= 0 && <>; below 50% from {selRun.stats.first_collapse_t} s</>}
                 </span>
               ) : null
@@ -141,30 +185,41 @@ export function FindingPage() {
         )}
       </section>
 
+      {hasTrials && (
+        <section className="f-section" id="trials">
+          <div className="sec-head">
+            <h2 className="h-section">Trials</h2>
+            <span className="muted small">
+              {inv.runs.length} trials{fv.ledger?.run_budget ? ` of a ${fv.ledger.run_budget} run budget` : ''}. Red edge: confirming trial. Expand a row for the judge's reason and every lever action.
+            </span>
+          </div>
+          <TrialList runs={inv.runs} selected={runId} onSelect={selectRun} highlight={confRuns} />
+        </section>
+      )}
+
       <section className="f-section" id="edgemap">
         <div className="sec-head">
           <h2 className="h-section">Edge map</h2>
           <span className="muted small">
-            {trace?.min_load != null && <>Edge trace minimum load {trace.min_load}x{trace.skipped ? `, trace skipped: ${trace.reason}` : `, ${trace.runs ?? 0} trace runs`}.</>}
+            {trace?.skipped ? `Edge trace skipped: ${trace.reason}.` : trace?.min_load != null ? `Edge trace minimum load ${trace.min_load}x, ${trace.runs ?? 0} trace runs.` : ''}
           </span>
         </div>
-        <div className={fv.edge_map ? 'two-col' : ''}>
+        {trace?.levers && trace.levers.length > 0 && <TraceTable levers={trace.levers} />}
+        <div className={fv.edge_map ? 'two-col' : ''} style={{ marginTop: trace?.levers?.length ? 16 : 0 }}>
           {!fv.edge_map && (
             <div className="muted small" style={{ marginBottom: 12 }}>
               No edge_map.json was recorded for this investigation, so there is no 2D region map. Below is every run that was measured.
             </div>
           )}
-          {fv.edge_map && <div className="card" style={{ padding: 18 }}>
-            <div className="small muted" style={{ marginBottom: 10 }}>
-              Recorded 2D map {fv.edge_map ? `(${fv.edge_map.axes.map((a) => a.lever.replace(/_/g, ' ')).join(' by ')})` : ''}
+          {fv.edge_map && (
+            <div className="card" style={{ padding: 18 }}>
+              <div className="small muted" style={{ marginBottom: 10 }}>
+                Recorded 2D map ({fv.edge_map.axes.map((a) => a.lever.replace(/_/g, ' ')).join(' by ')}), {fv.edge_map.cells_measured_shown ?? 0} of {fv.edge_map.cells_total ?? 0} cells measured
+              </div>
+              <EdgeMap data={fv.edge_map} onRun={selectRun} />
+              {fv.edge_map.note && <div className="faint small" style={{ marginTop: 8 }}>{fv.edge_map.note}.</div>}
             </div>
-            {fv.edge_map ? (
-              <>
-                <EdgeMap data={fv.edge_map} onRun={selectRun} />
-                {fv.edge_map.note && <div className="faint small" style={{ marginTop: 8 }}>{fv.edge_map.note}.</div>}
-              </>
-            ) : null}
-          </div>}
+          )}
           <div className="card" style={{ padding: 18 }}>
             <div className="small muted" style={{ marginBottom: 10 }}>Every measured run. Click a dot to replay it.</div>
             <RunScatter runs={inv.runs} selected={runId ?? undefined} onSelect={selectRun} frontier={trace?.min_load} wide={!fv.edge_map} />
@@ -175,18 +230,58 @@ export function FindingPage() {
       <section className="f-section" id="mechanism">
         <div className="sec-head">
           <h2 className="h-section">Mechanism</h2>
-          {card?.author && <span className="muted small">proposed by {card.author}{fv.provenance.hypothesis_source ? `, source ${String(fv.provenance.hypothesis_source)}` : ''}</span>}
+          {card?.author && <span className="muted small">proposed by {card.author}{card.source ? `, source ${card.source}` : fv.provenance.hypothesis_source ? `, source ${String(fv.provenance.hypothesis_source)}` : ''}</span>}
         </div>
         <div className="two-col">
           <div>
-            <p style={{ fontSize: 16, lineHeight: 1.6, marginTop: 0 }}>{card?.claim.replace(/\s*\(source=[^)]*\)\s*$/, '')}</p>
+            <p style={{ fontSize: 16, lineHeight: 1.6, marginTop: 0 }}>{String(f.mechanism_paragraph ?? card?.claim ?? '').replace(/\s*\(source=[^)]*\)\s*$/, '')}</p>
+            {f.mechanism_paragraph_source != null && <p className="faint small">Paragraph source: {String(f.mechanism_paragraph_source)}</p>}
             {card?.falsifier && <p className="muted small"><b style={{ color: 'var(--text)' }}>Falsifier.</b> {card.falsifier}</p>}
             {(card?.evidence ?? []).map((ev, i) => <CodeExcerpt key={i} ev={ev} />)}
+            {(card?.evidence ?? []).length === 0 && <p className="muted small">This hypothesis cites no code: it came from {card?.source ?? 'a search method'}, which samples the lever space without reading the source.</p>}
           </div>
           <div>
-            <JudgeEvidence fv={fv} />
+            {keyRun?.trial ? <TrialJudge run={keyRun} claimed={card?.claimed_signals} outcomeSignals={card?.signals} reason={card?.reason} /> : <JudgeEvidence fv={fv} />}
           </div>
         </div>
+      </section>
+
+      <section className="f-section" id="fix">
+        <div className="sec-head">
+          <h2 className="h-section">Fix and verify</h2>
+          {fv.fix?.status && <span className="muted small">fixer status {fv.fix.status}{fv.fix.reason ? `: ${fv.fix.reason}` : ''}</span>}
+        </div>
+        <div className="two-col">
+          <div>
+            {fv.fix?.patch ? (
+              <DiffView patch={fv.fix.patch} />
+            ) : (
+              <div className="empty">{fv.fix?.status ? `No patch: the fixer ${fv.fix.status === 'skipped' ? 'was skipped' : `ended ${fv.fix.status}`}${fv.fix.reason ? ` (${fv.fix.reason})` : ''}.` : 'No fix.patch was recorded for this investigation.'}</div>
+            )}
+            {(fv.ledger?.fix?.attempts ?? []).length > 0 && (
+              <div className="card" style={{ padding: 14, marginTop: 12 }}>
+                <div className="small" style={{ fontWeight: 600 }}>Fixer attempts</div>
+                {fv.ledger!.fix!.attempts!.map((a) => (
+                  <div key={a.n} className="small muted" style={{ marginTop: 6 }}>
+                    attempt {a.n}: {a.error ? `failed, ${a.error}` : 'applied'}; {fmtNum(a.tokens)} tokens{a.rationale ? `. ${a.rationale}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <VerifyPanel verify={(fv.verify ?? fv.ledger?.verify) as VerifyRec | undefined} />
+            {!hasTrials && <BeforeAfter runs={inv.runs} />}
+          </div>
+        </div>
+      </section>
+
+      <section className="f-section" id="agents">
+        <div className="sec-head">
+          <h2 className="h-section">Agents</h2>
+          {fv.ledger?.wall_s != null && <span className="muted small">investigation wall time {fmtDuration(fv.ledger.wall_s)}</span>}
+        </div>
+        <ModelLedger ledger={fv.ledger} />
       </section>
 
       <section className="f-section" id="repro">
@@ -196,12 +291,12 @@ export function FindingPage() {
         {fv.repro ? (
           <div className="two-col">
             <div>
-              <div className="muted small">Run the recorded scenario against the fleet with one command:</div>
-              <div className="code-block"><div className="code-body code"><div className="code-line"><span className="ln">$</span><span>{fv.repro.command}</span></div></div></div>
+              <div className="muted small">Rerun the recorded scenario:</div>
+              <div className="code-block"><div className="code-body code"><div className="code-line"><span className="ln">$</span><span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{fv.repro.command}</span></div></div></div>
             </div>
             <div className="code-block" style={{ marginTop: 0 }}>
               <div className="code-head"><span className="path">{fv.repro.path}</span></div>
-              <div className="code-body code">
+              <div className="code-body code" style={{ maxHeight: 420, overflow: 'auto' }}>
                 {JSON.stringify(fv.repro.scenario, null, 2).split('\n').map((l, i) => (
                   <div className="code-line" key={i}><span className="ln">{i + 1}</span><span>{l}</span></div>
                 ))}
@@ -213,27 +308,14 @@ export function FindingPage() {
         )}
       </section>
 
-      <section className="f-section" id="fix">
-        <div className="sec-head">
-          <h2 className="h-section">Fix</h2>
-        </div>
-        <div className="two-col">
-          <div>{fv.fix ? <DiffView patch={fv.fix.patch} /> : <div className="empty">No fix.patch was recorded for this investigation.</div>}</div>
-          <div>
-            <BeforeAfter runs={inv.runs} />
-            <VerifyRecord verify={fv.verify} traceMin={trace?.min_load} />
-          </div>
-        </div>
-      </section>
-
       <footer className="prov" id="provenance">
         <dl><dt>Redline</dt><dd>{String(fv.provenance.redline_version ?? 'n/a')}</dd></dl>
-        <dl><dt>Investigation</dt><dd><Link to={`/investigation/${inv.id}`}>{inv.id}</Link></dd></dl>
+        <dl><dt>Investigation</dt><dd>{demo ? inv.id : <Link to={`/investigation/${inv.id}`}>{inv.id}</Link>}</dd></dl>
         <dl><dt>Target</dt><dd>{inv.target_ref || 'n/a'}</dd></dl>
         <dl><dt>Target commit</dt><dd>not recorded</dd></dl>
         <dl><dt>Profile, seed</dt><dd>{inv.profile ?? 'n/a'}, seed {inv.seed ?? 'n/a'}</dd></dl>
-        <dl><dt>Hypothesis source</dt><dd>{String(fv.provenance.hypothesis_source || 'n/a')}</dd></dl>
-        <dl><dt>Model tokens and spend</dt><dd>not recorded{inv.budget ? `; budget ${fmtNum(inv.budget.llm_tokens ?? 0)} tokens, $${inv.budget.llm_usd ?? 0}` : ''}</dd></dl>
+        <dl><dt>Hypothesis source</dt><dd>{card?.source || String(fv.provenance.hypothesis_source || 'n/a')}</dd></dl>
+        <dl><dt>Model tokens and spend</dt><dd>{fv.ledger?.llm_totals ? `${fmtTokens(fv.ledger.llm_totals.total_tokens)} tokens in ${fv.ledger.llm_totals.calls} calls, $${fv.ledger.llm_totals.usd.toFixed(2)}${fv.ledger.model && fv.ledger.llm !== 'none' ? `, ${fv.ledger.model}` : ''}` : 'not recorded'}</dd></dl>
         <dl><dt>Created</dt><dd>{inv.created_at ?? 'n/a'}</dd></dl>
         <dl style={{ gridColumn: '1 / -1' }}>
           <dt>Run IDs ({inv.runs.length})</dt>
@@ -244,6 +326,154 @@ export function FindingPage() {
           </dd>
         </dl>
       </footer>
+    </div>
+  );
+}
+
+interface TraceLever {
+  lever: string;
+  benign_end: number;
+  confirming_value: number;
+  range_max: number;
+  edge: number;
+  safe_neighbor: number;
+  margin: number;
+  runs: number;
+  boundary_repeat_bad: boolean;
+}
+
+function TraceTable({ levers }: { levers: TraceLever[] }) {
+  return (
+    <div className="card" style={{ padding: 18 }}>
+      <div style={{ fontWeight: 600 }}>Edge trace, one lever at a time</div>
+      <table className="ba-table" style={{ marginTop: 10 }} data-testid="trace-table">
+        <thead>
+          <tr><th>Lever</th><th className="r">Confirmed at</th><th className="r">Edge (still bad)</th><th className="r">Safe neighbor</th><th className="r">Runs</th><th>Boundary repeat</th></tr>
+        </thead>
+        <tbody>
+          {levers.map((l) => (
+            <tr key={l.lever}>
+              <td>{l.lever.replace(/_/g, ' ')}</td>
+              <td className="r num">{l.confirming_value}</td>
+              <td className="r num">{l.edge}</td>
+              <td className="r num">{l.safe_neighbor}</td>
+              <td className="r num">{l.runs}</td>
+              <td>{l.boundary_repeat_bad ? 'bad again' : 'not bad on repeat'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function headlineIsEmpty(h: unknown): boolean {
+  const s = String(h ?? '').trim();
+  return s === '' || /with \.$/.test(s) || !/\d/.test(s);
+}
+
+// trialSummary assembles a sentence from the finding's recorded counts and
+// the key trial's measured values only.
+function trialSummary(target: string, confs: { verdict_class?: string }[], kr: RunInfo | undefined, f: Record<string, unknown>): string {
+  const v = humanClass(confs[0]?.verdict_class ?? kr?.trial?.verdict ?? '').toLowerCase();
+  const parts = [`${target}: ${v || 'bad verdict'} in ${confs.length} confirming ${confs.length === 1 ? 'trial' : 'trials'}`];
+  if (kr?.load_x) parts.push(`at ${fmtLoad(kr.load_x)} measured load`);
+  const lv = kr?.trial?.trigger_band?.levers?.filter((l) => !l.startsWith('L1 ')) ?? [];
+  if (lv.length) parts.push(`with ${lv.map((l) => l.replace(/^L\d+ /, '').replace(/_/g, ' ')).join(', ')}`);
+  let s = parts.join(' ');
+  if (f.control_runs != null) s += `; control stable in ${String(f.control_stable)} of ${String(f.control_runs)}`;
+  return s + '.';
+}
+
+function TrialJudge({ run, claimed, outcomeSignals, reason }: { run: RunInfo; claimed?: string[]; outcomeSignals?: SignalResult[]; reason?: string }) {
+  const t = run.trial!;
+  const m = t.metrics ?? {};
+  const rows: [string, string][] = [
+    ['Baseline goodput G0', fmtPct(Number(m.G0))],
+    ['Baseline p99', `${fmtNum(Number(m.P0MS), 1)} ms`],
+    ['Baseline variation', fmtNum(Number(m.BaselineCV), 3)],
+    ['Min goodput in trigger', fmtPct(Number(m.MinGTrigger))],
+    ['Seconds collapsed', fmtNum(Number(m.DurationCollapsedS))],
+    ['Recovery goodput', fmtPct(Number(m.GRec))],
+    ['Generator lag, worst tick', fmtNum(Number(m.GeneratorLagMax), 3)],
+  ];
+  return (
+    <div className="card" style={{ padding: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+        <div style={{ fontWeight: 600 }}>Judge on {shortRun(run.id)}</div>
+        <span className={`chip ${t.verdict === 'STABLE' ? 'green' : t.verdict === 'INCONCLUSIVE' ? '' : 'red'}`}>{humanClass(t.verdict)}</span>
+      </div>
+      <div className="muted small" style={{ margin: '6px 0 10px' }}>{t.reason}.</div>
+      <table className="ba-table">
+        <tbody>
+          {rows.map(([k, v]) => (
+            <tr key={k}><td className="muted">{k}</td><td className="r num">{v}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ fontWeight: 600, marginTop: 16 }}>Mechanism signals</div>
+      <SignalList claimed={claimed} results={outcomeSignals ?? t.signals} />
+      {reason && <div className="faint small" style={{ marginTop: 10 }}>Outcome: {reason}.</div>}
+    </div>
+  );
+}
+
+interface VerifyRec {
+  accepted?: boolean;
+  reason?: string;
+  fix_status?: string;
+  bad_repeats?: number;
+  repeats?: number;
+  trials?: number[];
+  before?: Record<string, number>;
+  after?: Record<string, number>;
+  retrace_lever?: string;
+  retrace_probe?: number;
+  retrace_verdict?: string;
+  edge_before?: number;
+  edge_after_lower_bound?: number;
+  edge_moved?: boolean;
+  EdgePoint?: number;
+}
+
+function VerifyPanel({ verify }: { verify?: VerifyRec }) {
+  if (!verify) return <div className="empty">No verify record.</div>;
+  if (verify.EdgePoint !== undefined) return <VerifyRecord verify={verify as Record<string, unknown>} />;
+  const keys = Array.from(new Set([...Object.keys(verify.before ?? {}), ...Object.keys(verify.after ?? {})]));
+  const ran = (verify.repeats ?? 0) > 0;
+  return (
+    <div className="card" style={{ padding: 18 }} data-testid="verify">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+        <div style={{ fontWeight: 600 }}>Verify</div>
+        {ran ? (
+          <span className={`chip ${verify.accepted ? 'green' : 'red'}`}>{verify.accepted ? 'Fix accepted' : 'Fix rejected'}</span>
+        ) : (
+          <span className="chip">Not run</span>
+        )}
+      </div>
+      <div className="muted small" style={{ marginTop: 6 }}>{verify.reason}</div>
+      {ran && (
+        <div className="verify-grid">
+          <div className="cell"><div className="k">Bad verdict with the fix</div><div className="v num">{verify.bad_repeats} of {verify.repeats}</div></div>
+          {verify.retrace_lever && (
+            <div className="cell"><div className="k">Re-trace on {verify.retrace_lever.replace(/_/g, ' ')}</div><div className="v num">{verify.retrace_probe}</div><div className="faint small">{humanClass(verify.retrace_verdict)}</div></div>
+          )}
+          {verify.edge_before != null && (
+            <div className="cell"><div className="k">Edge before, after (lower bound)</div><div className="v num">{verify.edge_before} to {verify.edge_after_lower_bound ?? 'n/a'}</div><div className="faint small">{verify.edge_moved ? 'edge moved toward harsher conditions' : 'edge did not move'}</div></div>
+          )}
+        </div>
+      )}
+      {keys.length > 0 && (
+        <table className="ba-table" style={{ marginTop: 12 }}>
+          <thead><tr><th>Metric</th><th className="r">Before</th><th className="r">After</th></tr></thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k}><td className="muted">{k.replace(/_/g, ' ')}</td><td className="r num">{fmtNum(verify.before?.[k] ?? NaN, 3)}</td><td className="r num">{fmtNum(verify.after?.[k] ?? NaN, 3)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {(verify.trials ?? []).length > 0 && <div className="faint small" style={{ marginTop: 8 }}>Verify trials: {verify.trials!.join(', ')}</div>}
     </div>
   );
 }

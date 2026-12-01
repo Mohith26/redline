@@ -34,8 +34,7 @@ for d in docs:
          'labels': {'redline.managed': 'true'}}
     if env:
         s['environment'] = dict(sorted(env.items()))
-    if name == 'frontend-service':
-        s['ports'] = ['127.0.0.1:${RL_SREGYM_PORT:-18490}:2000']
+    # No published ports: `redline run` exposes the entry itself.
     services[name] = s
 yaml.safe_dump({'name': 'rl-sregym-compose', 'services': dict(sorted(services.items()))},
                sys.stdout, sort_keys=False, default_flow_style=False)

@@ -92,6 +92,9 @@ func copyTree(t *testing.T, src, dst string) {
 // cannot be pulled (a real `redline run` that reports its id, then fails).
 func TestMCPServerStdio(t *testing.T) {
 	if testing.Short() {
+		t.Skip("real-time test: needs a quiet host; run `make test-realtime`")
+	}
+	if testing.Short() {
 		t.Skip("builds binaries and runs rl-load")
 	}
 	bin := t.TempDir()

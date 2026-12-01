@@ -23,6 +23,8 @@ createRoot(root).render(
           <Route index element={<StartPage />} />
           <Route path="investigation/:id" element={<InvestigationPage />} />
           <Route path="finding/:id" element={<FindingPage />} />
+          <Route path="demo/:id" element={<InvestigationPage demo key="demo-inv" />} />
+          <Route path="demo/:id/finding" element={<FindingPage demo key="demo-finding" />} />
           <Route path="bench" element={<BenchPage />} />
           <Route path="replay" element={<ReplayModePage />} />
           <Route path="lab/perf" element={<PerfPage />} />

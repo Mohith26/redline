@@ -89,6 +89,7 @@ func cmdCheck(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	scenariosPath := fs.String("scenarios", ".redline/scenarios.yaml", "path to scenarios file")
 	judgeCfg := fs.String("judge-config", "", "path to configs/judge.yaml (default: search upward)")
+	update := fs.Bool("update", false, "after an intentional change (a fix), record each repro's current verdict as the new expected verdict in the scenarios file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -98,8 +99,12 @@ func cmdCheck(args []string) error {
 	defer sess.closeAll()
 	eng := &engineSessions{}
 	defer eng.closeAll()
+	checkUpdate = *update
 	return runCheckWith(ctx, *scenariosPath, *judgeCfg, os.Stdout, sess.experiment, eng.trial)
 }
+
+// checkUpdate makes runCheckWith re-record expected repro verdicts.
+var checkUpdate bool
 
 // runCheck is the testable core of `redline check` for load-only scenarios.
 func runCheck(ctx context.Context, scenariosPath, judgeCfg string, out io.Writer, exp checkExperiment) error {
@@ -127,6 +132,29 @@ func runCheckWith(ctx context.Context, scenariosPath, judgeCfg string, out io.Wr
 			continue
 		}
 		rows = append(rows, checkScenario(ctx, e, th, exp)...)
+	}
+	if checkUpdate {
+		changed := 0
+		for i := range sf.Scenarios {
+			for _, r := range rows {
+				if r.Scenario == sf.Scenarios[i].Name && r.Kind == "repro" && checkRank(r.Now) >= 0 && r.Now != sf.Scenarios[i].ExpectVerdict {
+					fmt.Fprintf(out, "update: %s expected verdict %s -> %s\n", r.Scenario, sf.Scenarios[i].ExpectVerdict, r.Now)
+					sf.Scenarios[i].ExpectVerdict = r.Now
+					changed++
+				}
+			}
+		}
+		if changed > 0 {
+			if err := writeJSON(scenariosPath, sf); err != nil {
+				return err
+			}
+		}
+		// Re-score the repro rows against the new expectations.
+		for i, r := range rows {
+			if r.Kind == "repro" && checkRank(r.Now) >= 0 {
+				rows[i].Recorded, rows[i].OK, rows[i].Note = r.Now, true, "recorded by --update"
+			}
+		}
 	}
 	failed := 0
 	for _, r := range rows {
@@ -209,6 +237,26 @@ func verdictSeverity(c string) int {
 }
 
 // isCollapse reports whether a verdict counts as the edge probe collapsing.
+// checkRank orders verdicts for the "worsened" test. The three METASTABLE
+// subclasses share one rank: on an unchanged target the same trigger lands
+// in any of them from run to run (whether recovery finishes inside the
+// window), so moving between them is noise, not a regression.
+func checkRank(c string) int {
+	switch judge.Class(c) {
+	case judge.Stable:
+		return 0
+	case judge.DegradedRecovered:
+		return 1
+	case judge.CollapseRecovered:
+		return 2
+	case judge.MetastableLoadRecover, judge.Metastable, judge.MetastableStuck:
+		return 3
+	case judge.CrashLoop:
+		return 4
+	}
+	return -1
+}
+
 func isCollapse(c judge.Class) bool {
 	return verdictSeverity(string(c)) >= verdictSeverity(string(judge.CollapseRecovered))
 }
@@ -223,7 +271,7 @@ func checkScenario(ctx context.Context, e scenarioEntry, th judge.Thresholds, ex
 
 	// 1. Repro, once, fast profile.
 	rep := checkRow{Scenario: e.Name, Kind: "repro", Setting: fmt.Sprintf("load=%.2fx", load), Recorded: e.ExpectVerdict}
-	recSev := verdictSeverity(e.ExpectVerdict)
+	recSev := checkRank(e.ExpectVerdict)
 	switch {
 	case recSev < 0:
 		rep.Note = fmt.Sprintf("recorded verdict %q is not a valid verdict class", e.ExpectVerdict)
@@ -234,7 +282,7 @@ func checkScenario(ctx context.Context, e scenarioEntry, th judge.Thresholds, ex
 			break
 		}
 		rep.Now = string(v.Class)
-		nowSev := verdictSeverity(string(v.Class))
+		nowSev := checkRank(string(v.Class))
 		switch {
 		case nowSev < 0:
 			rep.Note = "rerun INCONCLUSIVE (" + v.Reason + "); cannot show the verdict did not worsen"

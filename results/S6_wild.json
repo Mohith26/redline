@@ -1,0 +1,562 @@
+{
+  "study": "S6 wild run (spec Sections 2.2 S2 and 15 S6)",
+  "status_note": "Anything Redline flags on these services is a candidate finding only (constraint 7). Nothing was reported to maintainers.",
+  "engine_commit": "ff4f7a51629c84b73414f81da4252c27f2f9ff31",
+  "status": "PARTIAL: paused by the lead at 2026-11-30 20:17 ET (MVP priority). Done: baseline 3/3 on all five; sweep on openfga, postgrest, dex; team on openfga (prompt refused by secret guard) and postgrest (Ollama timeouts). Not run: memos and hasura sweeps, every valid team run (Ollama starved; Dex blocked by the secret guard).",
+  "engine_note": "each run's command names its binary: /tmp/rl-wild/bin = engine 81458c1 (openfga team+sweep, postgrest team+sweep); /tmp/rl-wild/bin2 = origin/main ff4f7a5 merged into ws/wild (dex sweep)",
+  "not_candidates": "Every bad verdict seen (COLLAPSE_RECOVERED, DEGRADED_RECOVERED) recovered, no hypothesis was CONFIRMED in any run, and the worst screens were restart_wave of all replicas (an expected full outage). INCONCLUSIVE screens on postgrest with generator lag near 1.0 after restart waves look like a harness/ingress artifact of engine 81458c1, not a service result.",
+  "baseline_source": "results/S6_baseline.json",
+  "baseline_command": "go test -tags=wildvalidate -run TestWildBaseline -timeout 120m -v ./bench/wild/ -args --targets=openfga,postgrest,dex,memos,hasura --repeats=3 --out=results/S6_baseline.json",
+  "generator": "python3 bench/wild/s6_report.py",
+  "services": {
+    "openfga": {
+      "source": "https://github.com/openfga/openfga",
+      "tag": "v1.23.0",
+      "commit": "d67ba7b1d2eaf945cffab3a9129ca1a4c7ad5251",
+      "image": "openfga/openfga:v1.23.0",
+      "license": "Apache-2.0 (see LICENSE.md)",
+      "target_config": "bench/wild/openfga/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 200,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 12.721,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.053475935828877004,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 5.211,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.06796116504854369,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 7.1,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.14622641509433962,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [
+        {
+          "investigation_id": "inv_20261130235143_64798",
+          "command": "/tmp/rl-wild/bin/redline run bench/wild/openfga --method team --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/openfga-team.log",
+          "method": "team",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 12,
+            "verdict": "STABLE",
+            "wall_s": 89
+          },
+          "candidates": 0,
+          "test_runs_used": 0,
+          "total_trials": 1,
+          "trial_verdict_counts": {
+            "STABLE": 1
+          },
+          "llm_calls": 0,
+          "llm_errors": 0,
+          "llm_tokens": 0,
+          "model_call_errors": [
+            "agents: refusing to send prompt with secret-like content"
+          ],
+          "outcomes": [],
+          "finding_hypothesis": null,
+          "wall_s": 96
+        },
+        {
+          "investigation_id": "inv_20261130235323_68848",
+          "command": "/tmp/rl-wild/bin/redline run bench/wild/openfga --method sweep --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/openfga-sweep.log",
+          "method": "sweep",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 12,
+            "verdict": "STABLE",
+            "wall_s": 90
+          },
+          "candidates": 0,
+          "test_runs_used": 12,
+          "total_trials": 13,
+          "trial_verdict_counts": {
+            "STABLE": 8,
+            "COLLAPSE_RECOVERED": 1,
+            "DEGRADED_RECOVERED": 4
+          },
+          "llm_calls": 0,
+          "llm_errors": 0,
+          "llm_tokens": 0,
+          "model_call_errors": [],
+          "outcomes": [
+            {
+              "hypothesis_id": null,
+              "class": null,
+              "status": "UNRESOLVED",
+              "reason": "bad 1/3 at own trigger, 0/2 at escalation",
+              "own_trigger_verdicts": null,
+              "control_stable": 0,
+              "control_runs": 0
+            }
+          ],
+          "finding_hypothesis": null,
+          "wall_s": 1393
+        }
+      ],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": "first team run used the full tree incl. tests; src/internal/authn/oidc/oidc_test.go tripped the secret guard and all 7 roles were refused. After fetch.sh dropped tests, the 5 knob files pass the guard; the team run was repeated"
+    },
+    "dex": {
+      "source": "https://github.com/dexidp/dex",
+      "tag": "v2.46.1",
+      "commit": "75eb19238e10fc4750e7efb05a4031b254b04029",
+      "image": "ghcr.io/dexidp/dex:v2.46.1",
+      "license": "Apache-2.0 (see LICENSE.md)",
+      "target_config": "bench/wild/dex/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 150,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 29.699,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.16455696202531644,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.176,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.014814814814814815,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.698,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.013157894736842105,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [
+        {
+          "investigation_id": "inv_20261201005755_45703",
+          "command": "/tmp/rl-wild/bin2/redline run bench/wild/dex --method sweep --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/dex-sweep.log",
+          "method": "sweep",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 30,
+            "verdict": "STABLE",
+            "wall_s": 118
+          },
+          "candidates": 0,
+          "test_runs_used": 12,
+          "total_trials": 13,
+          "trial_verdict_counts": {
+            "STABLE": 9,
+            "DEGRADED_RECOVERED": 4
+          },
+          "llm_calls": 0,
+          "llm_errors": 0,
+          "llm_tokens": 0,
+          "model_call_errors": [],
+          "outcomes": [],
+          "finding_hypothesis": null,
+          "wall_s": 1693
+        }
+      ],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": "the most relevant file (src/storage/sql/config.go, pool settings) trips internal/llm.HasSecret on line 228 'Passwd: s.Password,', so the engine refuses every agent prompt (agents.go:116); team runs on Dex make no model calls"
+    },
+    "postgrest": {
+      "source": "https://github.com/PostgREST/postgrest",
+      "tag": "v13.0.8",
+      "commit": "f9e1af2fa55dbc9f505e11814aaf90ddf7ec3659",
+      "image": "postgrest/postgrest:v13.0.8",
+      "license": "MIT (see LICENSE.md)",
+      "target_config": "bench/wild/postgrest/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 300,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 3.91,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.02912621359223301,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 6.698,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.08934707903780069,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 4.27,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.3227848101265823,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [
+        {
+          "investigation_id": "inv_20261201001639_30816",
+          "command": "/tmp/rl-wild/bin/redline run bench/wild/postgrest --method team --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/postgrest-team.log",
+          "method": "team",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 12,
+            "verdict": "STABLE",
+            "wall_s": 88
+          },
+          "candidates": 0,
+          "test_runs_used": 0,
+          "total_trials": 1,
+          "trial_verdict_counts": {
+            "STABLE": 1
+          },
+          "llm_calls": 7,
+          "llm_errors": 7,
+          "llm_tokens": 0,
+          "model_call_errors": [
+            "Post \"http://localhost:11434/api/generate\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+          ],
+          "outcomes": [],
+          "finding_hypothesis": null,
+          "wall_s": 933
+        },
+        {
+          "investigation_id": "inv_20261201003216_73104",
+          "command": "/tmp/rl-wild/bin/redline run bench/wild/postgrest --method sweep --llm ollama --profile fast --budget-runs 12 --detect-only --deadline 40m --seed 1 --runs-dir bench/wild/.runs/redline",
+          "log": "bench/wild/.runs/redline/logs/postgrest-sweep.log",
+          "method": "sweep",
+          "status": "NO_FINDING",
+          "baseline": {
+            "g0": 1,
+            "g_rec": 1,
+            "hypothesis_id": "baseline",
+            "kind": "baseline",
+            "min_g_trigger": 1,
+            "n": 1,
+            "seed": 1,
+            "surge": 1,
+            "trigger_s": 12,
+            "verdict": "STABLE",
+            "wall_s": 88
+          },
+          "candidates": 0,
+          "test_runs_used": 12,
+          "total_trials": 13,
+          "trial_verdict_counts": {
+            "STABLE": 7,
+            "INCONCLUSIVE": 4,
+            "DEGRADED_RECOVERED": 2
+          },
+          "llm_calls": 0,
+          "llm_errors": 0,
+          "llm_tokens": 0,
+          "model_call_errors": [],
+          "outcomes": [],
+          "finding_hypothesis": null,
+          "wall_s": 1507
+        }
+      ],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": "Haskell: internal/intake scans only .go/.py/.js/.ts, so the ServiceMap has no knobs and the fallback scan finds no files; agents see topology and fleet facts only (no code)"
+    },
+    "memos": {
+      "source": "https://github.com/usememos/memos",
+      "tag": "v0.31.0",
+      "commit": "2b2192d4e153bd04f1d325b60fd880cf00d68b01",
+      "image": "neosmemo/memos:0.31.0",
+      "license": "MIT (see LICENSE.md)",
+      "target_config": "bench/wild/memos/target.yaml",
+      "baseline": {
+        "replicas": 6,
+        "baseline_rps": 150,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "INCONCLUSIVE",
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "INCONCLUSIVE",
+            "seed": 1,
+            "G0": 0.8362068965517241,
+            "min_G": 0,
+            "G_rec": 0,
+            "p0_ms": 930.987,
+            "baseline_cv": 0.5349876870503883,
+            "generator_lag_max": 0.6232876712328768,
+            "reason": "baseline noisy or generator lag too high"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 9.515,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.05755395683453238,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 14.409,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.0390625,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 4,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 5.811,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.019736842105263157,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [
+        {
+          "title": "Concurrent CreateMemo returns HTTP 500 on Postgres serialization failures",
+          "source": "seen while seeding the fixture, not flagged by Redline; reported here as an observation, not a Redline finding and not a confirmed bug",
+          "mechanism_evidence": [
+            "src/store/db/postgres/memo_attachment.go:16 ApplyMemoMutation opens a sql.LevelSerializable transaction",
+            "no retry on SQLSTATE 40001 on that path; src/store/db/postgres/auth_config.go:19 has a 40001/40P01 retryable check for auth config writes only",
+            "Postgres log: 'ERROR: could not serialize access due to read/write dependencies among transactions'"
+          ],
+          "setup": "bench/wild/memos compose, one memos replica (smoke project rl-wild-smoke-memos), MEMOS_RATE_LIMIT=false, 10 concurrent writers x 30 creates, one admin token",
+          "command": "docker compose -f bench/wild/memos/compose.yaml -p rl-wild-smoke-memos run --rm -T --entrypoint sh -v \"$PWD/bench/wild/memos/repro_concurrent_create.sh:/r.sh:ro\" memos-init /r.sh trialN",
+          "trials": [
+            {
+              "trial": 1,
+              "creates": 300,
+              "http500": 18,
+              "other_errors": 0
+            },
+            {
+              "trial": 2,
+              "creates": 300,
+              "http500": 15,
+              "other_errors": 0
+            },
+            {
+              "trial": 3,
+              "creates": 300,
+              "http500": 29,
+              "other_errors": 0
+            }
+          ],
+          "reproduced": "3 of 3",
+          "postgres_serialization_errors_logged": 71,
+          "date": "2026-11-30"
+        }
+      ],
+      "agent_input_limits": "agents saw 5 Go files with knob evidence; none tripped the prompt secret guard"
+    },
+    "hasura": {
+      "source": "https://github.com/hasura/graphql-engine",
+      "tag": "v2.51.9",
+      "commit": "ff4c853daf2a5b01bc59d8b6e8e2ac3885dcf722",
+      "image": "hasura/graphql-engine:v2.51.9-ce",
+      "license": "Apache-2.0 (the `server/` engine; the community-edition image is used, not the EE binary) (see LICENSE.md)",
+      "target_config": "bench/wild/hasura/target.yaml",
+      "baseline": {
+        "replicas": 4,
+        "baseline_rps": 200,
+        "verdicts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "attempts": [
+          "STABLE",
+          "STABLE",
+          "STABLE"
+        ],
+        "stable_count": 3,
+        "pass_3_of_3": true,
+        "runs": [
+          {
+            "verdict": "STABLE",
+            "seed": 1,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 3.395,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.02564102564102564,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 2,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 2.366,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.027777777777777776,
+            "reason": "min trigger goodput above stable threshold"
+          },
+          {
+            "verdict": "STABLE",
+            "seed": 3,
+            "G0": 1,
+            "min_G": 1,
+            "G_rec": 1,
+            "p0_ms": 6.558,
+            "baseline_cv": 0,
+            "generator_lag_max": 0.05025125628140704,
+            "reason": "min trigger goodput above stable threshold"
+          }
+        ]
+      },
+      "redline_runs": [],
+      "candidate_findings": [],
+      "incidental_observations": [],
+      "agent_input_limits": "Haskell: same as PostgREST, agents see no code"
+    }
+  }
+}

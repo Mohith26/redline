@@ -114,6 +114,9 @@ func runLagScenario(t *testing.T, rate float64, dur time.Duration, beforeSend fu
 // and make the judge return INCONCLUSIVE (Section 8.2).
 func TestSlowSenderTripsJudgeLagGate(t *testing.T) {
 	if testing.Short() {
+		t.Skip("real-time test: needs a quiet host; run `make test-realtime`")
+	}
+	if testing.Short() {
 		t.Skip("slow")
 	}
 	ticks := runLagScenario(t, 1000, 4*time.Second, func() { time.Sleep(5 * time.Millisecond) })
@@ -158,6 +161,9 @@ func fullTickLag(ticks []judge.Tick) (mean, median, mn float64, n int) {
 // rightly counts; the median ignores those isolated stalls). The same rate
 // with a slowed sender is separated from it by at least 10x.
 func TestHealthySenderPassesLagGate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real-time test: needs a quiet host; run `make test-realtime`")
+	}
 	if testing.Short() {
 		t.Skip("slow")
 	}

@@ -19,9 +19,10 @@ export function fmtLoad(x: number | undefined): string {
 
 export function fmtDuration(s: number): string {
   if (!Number.isFinite(s) || s < 0) return 'n/a';
-  if (s < 60) return `${s.toFixed(0)} s`;
+  s = Math.round(s);
+  if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
-  const r = Math.round(s % 60);
+  const r = s % 60;
   if (m < 60) return `${m} m ${r.toString().padStart(2, '0')} s`;
   return `${Math.floor(m / 60)} h ${(m % 60).toString().padStart(2, '0')} m`;
 }
@@ -35,6 +36,8 @@ export function fmtDate(iso?: string): string {
 
 // shortRun turns "agg-100-1796031468067608000" into "run 100 @ 09:37:48".
 export function shortRun(id: string, startedAt?: string): string {
+  const tm = /^(\d{3})-([a-z_]+)$/.exec(id);
+  if (tm) return `trial ${Number(tm[1])} ${tm[2].replace(/_/g, ' ')}`;
   const m = /^agg-(-?\d+)-(\d+)$/.exec(id);
   if (!m) return id;
   const when = startedAt ? new Date(startedAt) : new Date(Number(BigInt(m[2]) / 1000000n));
@@ -51,4 +54,30 @@ export function goodputColor(g: number): string {
   if (g >= 0.9) return 'var(--green)';
   if (g >= 0.5) return 'var(--amber)';
   return 'var(--red)';
+}
+
+// verdictTone maps a judge verdict class to a chip color.
+export function verdictTone(v: string | undefined): '' | 'green' | 'amber' | 'red' {
+  if (!v) return '';
+  const s = v.toUpperCase();
+  if (s === 'STABLE') return 'green';
+  if (s === 'DEGRADED_RECOVERED') return 'amber';
+  if (s === 'INCONCLUSIVE') return '';
+  return 'red';
+}
+
+// verdictColor is the swatch color for a verdict.
+export function verdictColor(v: string | undefined): string {
+  const t = verdictTone(v);
+  return t === 'green' ? 'var(--green)' : t === 'amber' ? 'var(--amber)' : t === 'red' ? 'var(--red)' : 'var(--text-3)';
+}
+
+export function fmtTokens(n: number | undefined): string {
+  if (n == null || !Number.isFinite(n)) return 'n/a';
+  return n.toLocaleString('en-US');
+}
+
+export function fmtMs(ms: number | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return 'n/a';
+  return ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
