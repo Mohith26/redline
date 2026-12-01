@@ -3,24 +3,27 @@ name: herdlock
 bug_class: cache_stampede
 location:
   files:
-    - {file: src/app.py, line_start: 21, line_end: 35}
-    - {file: src/app.py, line_start: 48, line_end: 53}
+    - {file: src/app.py, line_start: 22, line_end: 36}
+    - {file: src/app.py, line_start: 49, line_end: 57}
 mechanism: |
   Each proxy refreshes its token under a per-process lock, and every
   request that finds the token near expiry waits on that lock; the refresh
-  shares the idp's 8 request slots with /api traffic. At baseline (175 rps,
-  about 88% of the idp's ~200 rps) a refresh takes ~200 ms. Under a 1.2x
-  surge the idp queue grows, a refresh waits behind it and times out at
-  the proxy's 1 s client timeout, and every request on that replica then
-  queues on the lock behind a chain of timing-out refreshes: whole
-  replicas go dark in turn and goodput collapses. When the surge ends the
-  idp queue drains, refreshes succeed again, and goodput returns. The
-  known trigger uses clients that do not retry; with no-backoff client
-  retries the amplified load keeps the idp saturated (METASTABLE).
+  (about 200 ms of an idp slot, 5x an /api call) shares the idp's 8
+  request slots with /api traffic. At the 120 rps baseline the idp
+  (~200 /api calls/s) is about 60% busy and a refresh takes ~200 ms.
+  Under a 2x surge the idp queue grows past the proxy's 1 s client
+  timeout, so the next refresh on each replica times out and every
+  request on that replica queues on the lock behind a chain of
+  timing-out refreshes: replicas go dark in turn and goodput collapses.
+  When the surge ends the idp queue drains (the proxy drops a request
+  after its 2 s budget, so the lock queue stays short), the next
+  refresh succeeds, and goodput returns. The known trigger uses clients
+  that do not retry; with no-backoff client retries the amplified load
+  keeps the idp saturated (METASTABLE).
 known_trigger:
   env:
     client_retry: {max: 0, backoff: none, timeout_ms: 1500}
   trigger:
-    load: 1.2
+    load: 2.0
     duration_s: 30
 expected_verdict: COLLAPSE_RECOVERED

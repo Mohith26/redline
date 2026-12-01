@@ -21,7 +21,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	n := atomic.AddInt64(&inFlight, 1)
 	defer atomic.AddInt64(&inFlight, -1)
 	// index scan
-	lat := 5*time.Millisecond + time.Duration(n)*2*time.Millisecond
+	lat := 5*time.Millisecond + time.Duration(n)*time.Millisecond
 	if lat > 1500*time.Millisecond {
 		lat = 1500 * time.Millisecond
 	}

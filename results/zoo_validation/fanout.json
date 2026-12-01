@@ -1,0 +1,5 @@
+{
+  "name": "fanout",
+  "status": "NOT_RUN",
+  "status_note": "Retuned (shard 1 ms per call in flight, baseline 18 -> 28 rps, trigger 2.0x for 20 s; prior main run baseline was [STABLE, METASTABLE_STUCK, STABLE]) but never validated: waited in the slot queue until the MVP priority change stopped zoo work. No verdicts exist for the retuned target."
+}
