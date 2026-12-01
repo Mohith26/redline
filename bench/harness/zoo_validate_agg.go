@@ -8,6 +8,14 @@
 // aggregate is "complete" only when all 15 zoo targets have a finished file
 // that passes.
 //
+// Two per-target formats exist on main, and the aggregate reads both:
+//   - ZooTargetDoc (written with --out-dir): {"target", "status", "pass", "result": ZooResult, ...}
+//   - a run file (written with --out for a single target): {"status", "redline_commit",
+//     "command", "targets": [ZooResult], "status_note"}; its file-level status
+//     ("partial") describes the 15-target run, so the target counts as finished
+//     when its ZooResult has finished_at.
+//   - a not-run stub: {"name", "status": "NOT_RUN", "status_note"}.
+//
 // Rebuild the aggregate without Docker:
 //
 //	go test -tags=zoovalidate -run TestZooAggregate ./bench/harness/
@@ -68,9 +76,16 @@ type ZooTargetDoc struct {
 // ZooAggEntry is one target's line in the aggregate.
 type ZooAggEntry struct {
 	Target             string   `json:"target"`
+	Name               string   `json:"name"` // = Target; read by ValidationGate
 	Kind               string   `json:"kind"`
-	State              string   `json:"state"` // PASS | FAIL | IN_PROGRESS | MISSING
+	State              string   `json:"state"` // PASS | FAIL | IN_PROGRESS | NOT_RUN | MISSING
+	Pass               bool     `json:"pass"`  // State == PASS; read by ValidationGate
+	TriggerMatched     int      `json:"trigger_matched_count"`
+	BaselineStable     int      `json:"baseline_stable_count"`
 	File               string   `json:"file"`
+	Format             string   `json:"format,omitempty"` // target_doc | run_file | not_run
+	Note               string   `json:"note,omitempty"`   // status_note of a run file or stub
+	RedlineCommit      string   `json:"redline_commit,omitempty"`
 	HarnessCommit      string   `json:"harness_commit,omitempty"`
 	TargetCommit       string   `json:"target_commit,omitempty"`
 	ExpectedVerdict    string   `json:"expected_verdict,omitempty"`
@@ -132,6 +147,48 @@ func ReadTargetDoc(dir, target string) (ZooTargetDoc, error) {
 	return d, err
 }
 
+// zooRunFile is the run-file and not-run-stub shape (see the file comment).
+type zooRunFile struct {
+	Name          string      `json:"name"`
+	Status        string      `json:"status"`
+	StatusNote    string      `json:"status_note"`
+	RedlineCommit string      `json:"redline_commit"`
+	Targets       []ZooResult `json:"targets"`
+}
+
+// readAnyTargetDoc reads <dir>/<target>.json in any of the three formats.
+// It returns a ZooTargetDoc (for a run file: Status "finished" when the
+// target's result has finished_at, Pass from the result), the format name,
+// and the file's status_note. ok is false when the file is absent or holds
+// no entry for target.
+func readAnyTargetDoc(dir, target string) (d ZooTargetDoc, format, note string, ok bool) {
+	b, err := os.ReadFile(TargetDocPath(dir, target))
+	if err != nil {
+		return d, "", "", false
+	}
+	if json.Unmarshal(b, &d) == nil && d.Target == target {
+		return d, "target_doc", "", true
+	}
+	var rf zooRunFile
+	if err := json.Unmarshal(b, &rf); err != nil {
+		return ZooTargetDoc{}, "", "", false
+	}
+	for _, r := range rf.Targets {
+		if r.Name != target {
+			continue
+		}
+		st := "in_progress"
+		if r.FinishedAt != "" {
+			st = "finished"
+		}
+		return ZooTargetDoc{Target: target, Status: st, Pass: r.Pass, RedlineCommit: rf.RedlineCommit, Result: r}, "run_file", rf.StatusNote, true
+	}
+	if rf.Name == target && strings.EqualFold(rf.Status, "NOT_RUN") {
+		return ZooTargetDoc{Target: target, Status: "not_run"}, "not_run", rf.StatusNote, true
+	}
+	return ZooTargetDoc{}, "", "", false
+}
+
 // AggregateZoo builds the aggregate from the per-target files in dir.
 // relDir is how dir is named inside the aggregate (e.g. results/zoo_validation).
 func AggregateZoo(dir, relDir string) ZooAggDoc {
@@ -147,10 +204,14 @@ func AggregateZoo(dir, relDir string) ZooAggDoc {
 	}
 	commits := map[string]bool{}
 	for _, n := range ZooTargets {
-		e := ZooAggEntry{Target: n, File: relDir + "/" + n + ".json", State: "MISSING"}
-		d, err := ReadTargetDoc(dir, n)
-		if err == nil && d.Target == n {
+		e := ZooAggEntry{Target: n, Name: n, File: relDir + "/" + n + ".json", State: "MISSING"}
+		d, format, note, ok := readAnyTargetDoc(dir, n)
+		if ok && format == "not_run" {
+			e.State, e.Format, e.Note = "NOT_RUN", format, note
+		} else if ok {
 			r := d.Result
+			e.Format, e.Note, e.RedlineCommit = format, note, d.RedlineCommit
+			e.TriggerMatched, e.BaselineStable = r.TriggerMatched, r.BaselineStable
 			e.Kind, e.HarnessCommit, e.TargetCommit = r.Kind, d.HarnessCommit, d.TargetCommit
 			e.ExpectedVerdict, e.AcceptedVerdicts = r.ExpectedVerdict, r.AcceptedVerdicts
 			e.BaselineRPS, e.Replicas = r.BaselineRPS, r.Replicas
@@ -165,7 +226,7 @@ func AggregateZoo(dir, relDir string) ZooAggDoc {
 			case d.Status != "finished" || r.FinishedAt == "":
 				e.State = "IN_PROGRESS"
 			case d.Pass:
-				e.State = "PASS"
+				e.State, e.Pass = "PASS", true
 			default:
 				e.State = "FAIL"
 			}
@@ -178,6 +239,9 @@ func AggregateZoo(dir, relDir string) ZooAggDoc {
 		if len(e.ControlTriggers) > 0 {
 			agg.Summary[n] += " controls: " + strings.Join(e.ControlTriggers, "; ")
 		}
+		if e.Note != "" {
+			agg.Summary[n] += " note: " + e.Note
+		}
 		agg.Targets = append(agg.Targets, e)
 	}
 	for c := range commits {
@@ -188,8 +252,8 @@ func AggregateZoo(dir, relDir string) ZooAggDoc {
 	if agg.Totals["PASS"] == len(ZooTargets) {
 		agg.Status = "complete"
 	}
-	agg.Summary["_totals"] = fmt.Sprintf("%d of %d targets pass (%d fail, %d in progress, %d missing)",
-		agg.Totals["PASS"], len(ZooTargets), agg.Totals["FAIL"], agg.Totals["IN_PROGRESS"], agg.Totals["MISSING"])
+	agg.Summary["_totals"] = fmt.Sprintf("%d of %d targets pass (%d fail, %d in progress, %d not run, %d missing)",
+		agg.Totals["PASS"], len(ZooTargets), agg.Totals["FAIL"], agg.Totals["IN_PROGRESS"], agg.Totals["NOT_RUN"], agg.Totals["MISSING"])
 	return agg
 }
 
