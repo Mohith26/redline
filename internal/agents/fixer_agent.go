@@ -156,9 +156,88 @@ func ApplyEdits(files map[string]string, edits []FixEdit) (map[string]string, er
 			out[e.File] = strings.Replace(ns, nf, e.Replace, 1)
 			continue
 		}
-		return nil, fmt.Errorf("edit %d: find text not found in %s", i+1, e.File)
+		// Retry ignoring indentation (tabs vs spaces) on every line.
+		if r, ok := replaceIgnoringIndent(src, e.Find, e.Replace); ok {
+			out[e.File] = r
+			continue
+		}
+		return nil, fmt.Errorf("edit %d: find text not found in %s%s", i+1, e.File, notFoundHint(src, e.Find))
 	}
 	return out, nil
+}
+
+// replaceIgnoringIndent replaces the unique run of lines in src that equals
+// find line by line after trimming surrounding whitespace.
+func replaceIgnoringIndent(src, find, repl string) (string, bool) {
+	fl := strings.Split(strings.Trim(find, "\n"), "\n")
+	sl := strings.Split(src, "\n")
+	if len(fl) == 0 || strings.TrimSpace(strings.Join(fl, "")) == "" {
+		return "", false
+	}
+	at, n := -1, 0
+	for i := 0; i+len(fl) <= len(sl); i++ {
+		ok := true
+		for j := range fl {
+			if strings.TrimSpace(sl[i+j]) != strings.TrimSpace(fl[j]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			at, n = i, n+1
+		}
+	}
+	if n != 1 {
+		return "", false
+	}
+	outLines := append([]string{}, sl[:at]...)
+	outLines = append(outLines, strings.Split(strings.Trim(repl, "\n"), "\n")...)
+	outLines = append(outLines, sl[at+len(fl):]...)
+	return strings.Join(outLines, "\n"), true
+}
+
+// notFoundHint tells the model why a find failed and shows the file's exact
+// text where it most likely meant to edit (the line sharing the longest
+// prefix with find's first line), so the retry can copy it verbatim.
+func notFoundHint(src, find string) string {
+	var b strings.Builder
+	if strings.Contains(find, "...") || strings.Contains(find, "\u2026") {
+		b.WriteString(". \"find\" must be the exact lines from the file; do not abbreviate code with \"...\"")
+	}
+	first := ""
+	for _, l := range strings.Split(find, "\n") {
+		if t := strings.TrimSpace(l); t != "" {
+			first = t
+			break
+		}
+	}
+	if k := strings.Index(first, "..."); k >= 0 {
+		first = first[:k]
+	}
+	sl := strings.Split(src, "\n")
+	best, bestN := -1, 0
+	for i, l := range sl {
+		t := strings.TrimSpace(l)
+		n := 0
+		for n < len(t) && n < len(first) && t[n] == first[n] {
+			n++
+		}
+		if n > bestN {
+			best, bestN = i, n
+		}
+	}
+	if best >= 0 && bestN >= 8 {
+		end := best + 30
+		if end > len(sl) {
+			end = len(sl)
+		}
+		region := strings.Join(sl[best:end], "\n")
+		if len(region) > 1000 {
+			region = region[:1000]
+		}
+		fmt.Fprintf(&b, ". The file's exact text where you meant to edit (from line %d) is below; copy \"find\" from it character for character, as whole lines:\n%s", best+1, region)
+	}
+	return b.String()
 }
 
 func truncate(s string, n int) string {
