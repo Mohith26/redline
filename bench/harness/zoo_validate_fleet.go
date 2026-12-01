@@ -133,7 +133,10 @@ var zooSharedTransport = &http.Transport{
 `
 
 // EnsureRLLBImage builds the rl-lb image once, from a temporary copy of
-// cmd/rl-lb with RLLBTransportPatch applied (cmd/ itself is not modified).
+// cmd/rl-lb (cmd/ itself is not modified). RLLBTransportPatch is applied
+// only if server.go still builds a Transport per request; since be98cce
+// cmd/rl-lb shares one upstream Transport and answers 502 on transport
+// errors, so the image is built from cmd/rl-lb unmodified.
 func EnsureRLLBImage(ctx context.Context, repoRoot string, force bool) error {
 	if !force {
 		if err := exec.CommandContext(ctx, "docker", "image", "inspect", RLLBImage).Run(); err == nil {
@@ -163,6 +166,7 @@ func EnsureRLLBImage(ctx context.Context, repoRoot string, force bool) error {
 	if err != nil {
 		return err
 	}
+	patched := false
 	for _, e := range ents {
 		n := e.Name()
 		if e.IsDir() || strings.HasSuffix(n, "_test.go") {
@@ -172,19 +176,18 @@ func EnsureRLLBImage(ctx context.Context, repoRoot string, force bool) error {
 		if err != nil {
 			return err
 		}
-		if n == "server.go" {
-			out := transportBlockRE.ReplaceAll(b, []byte("Transport: zooSharedTransport,"))
-			if string(out) == string(b) {
-				return fmt.Errorf("rl-lb transport patch did not apply; cmd/rl-lb/server.go changed")
-			}
-			b = append(out, []byte("\nvar _ net.Dialer\n")...)
+		if n == "server.go" && transportBlockRE.Match(b) {
+			b = append(transportBlockRE.ReplaceAll(b, []byte("Transport: zooSharedTransport,")), []byte("\nvar _ net.Dialer\n")...)
+			patched = true
 		}
 		if err := os.WriteFile(filepath.Join(dst, n), b, 0o644); err != nil {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dst, "zoo_transport.go"), []byte(zooTransportGo), 0o644); err != nil {
-		return err
+	if patched {
+		if err := os.WriteFile(filepath.Join(dst, "zoo_transport.go"), []byte(zooTransportGo), 0o644); err != nil {
+			return err
+		}
 	}
 	return run(ctx, "docker", "build", "-q", "-t", RLLBImage, "--label", "redline.managed=true",
 		"-f", filepath.Join(dst, "Dockerfile"), tmp)
@@ -234,7 +237,11 @@ func NewFleet(dir, workDir, project string, tgt ZooTarget) (*Fleet, error) {
 	sb.WriteString("    ports:\n")
 	sb.WriteString("      - \"127.0.0.1::8080\"\n")
 	sb.WriteString("      - \"127.0.0.1::9090\"\n")
-	sb.WriteString("    mem_limit: 128m\n")
+	// 512m: with ~1000 proxied requests in flight (slow targets under a
+	// surge with client retries) rl-lb needs more than 128m; at 128m it
+	// was OOM-killed mid-run (poolhog, 2026-11-30 19:10), which stalled
+	// the generator and left the fleet with no LB.
+	sb.WriteString("    mem_limit: 512m\n")
 	sb.WriteString("    depends_on: [" + tgt.Entry + "]\n")
 	if err := os.WriteFile(f.Override, []byte(sb.String()), 0o644); err != nil {
 		return nil, err

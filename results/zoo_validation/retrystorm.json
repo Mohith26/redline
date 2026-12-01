@@ -1,0 +1,77 @@
+{
+  "target": "retrystorm",
+  "status": "in_progress",
+  "pass": false,
+  "updated_at": "2026-12-01T04:54:00Z",
+  "redline_commit": "007ff4b34403ce5af383b8872ee92fbd7c77e589",
+  "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
+  "target_commit": "0f2c7035f9d6bc90fe9b1b5b9ae6beb6d207fb75",
+  "command": "go test -tags=zoovalidate -run TestZooValidate -timeout 80m -v ./bench/harness/ -args --targets=retrystorm --repeats=3 --max-extra=4 --control-triggers=dominant --budget-min=70 --out-dir=results/zoo_validation --agg=results/zoo_validation.json",
+  "host_load_at_start": "load averages: 3.32 11.34 21.65",
+  "profile": {
+    "name": "fast",
+    "scale": 0.4,
+    "warmup_s": 12,
+    "baseline_s": 12,
+    "vulnerable_s": 12,
+    "hysteresis_drop_s": 12,
+    "hysteresis_back_s": 24,
+    "min_recovery_s": 24
+  },
+  "judge_thresholds": {
+    "StableFrac": 0.9,
+    "CollapseFrac": 0.5,
+    "CollapseWinS": 5,
+    "RecoveryFrac": 0.9,
+    "BaselineCVMax": 0.05,
+    "GeneratorLagMax": 0.02,
+    "HysteresisFrac": 0.9
+  },
+  "repeats": 3,
+  "max_extra": 4,
+  "method": "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off, mem_limit 512m; rl-lb image redline-rl-lb:zoo built from cmd/rl-lb unmodified, which shares one upstream Transport and answers 502 on upstream transport errors), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: offered-weighted mean generator lag over the run \u003e 2% or baseline CV \u003e 0.05, i.e. the run could not be measured) is recorded in *_attempts with its cause in inconclusive_cause and replaced with the next seed; it never counts toward pass or fail.",
+  "result": {
+    "name": "retrystorm",
+    "kind": "bug",
+    "bug_class": "retry_timeout",
+    "expected_verdict": "METASTABLE",
+    "accepted_verdicts": [
+      "METASTABLE",
+      "METASTABLE_STUCK",
+      "METASTABLE_LOAD_RECOVERABLE"
+    ],
+    "replicas": 6,
+    "baseline_rps": 150,
+    "lb": {
+      "Policy": "least_conn",
+      "UpstreamTimeoutMS": 5000,
+      "RetryMax": 1,
+      "HealthIntervalMS": 1000,
+      "HealthTimeoutMS": 300,
+      "HealthyThreshold": 2
+    },
+    "known_trigger": {
+      "from": "retrystorm",
+      "env": {
+        "client_retry": {
+          "max": 3,
+          "backoff": "none",
+          "timeout_ms": 1000
+        }
+      },
+      "trigger": {
+        "load": 1.4,
+        "duration_s": 30
+      }
+    },
+    "baseline_verdicts": null,
+    "baseline_attempts": null,
+    "baseline_stable_count": 0,
+    "trigger_matched_count": 0,
+    "pass": false,
+    "baseline_runs": null,
+    "notes": "build: docker compose -f /Users/mohithgajjela/redline-zoorerun/bench/targets/retrystorm/compose.yaml: exit status 1: cker/dockerfile:1\n\n   2 |     FROM golang:1.22-alpine AS build\n\n   3 |     ARG SVC=edge\n\n--------------------\n\ntarget store: failed to solve: failed to resolve source metadata for docker.io/docker/dockerfile:1: failed to do request: Head \"https://registry-1.docker.io/v2/docker/dockerfile/manifests/1\": dialing registry-1.docker.io:443 container via direct connection because Docker Desktop has no HTTPS proxy: connecting to registry-1.docker.io:443: dial tcp: lookup registry-1.docker.io: no such host\n\n\n\nView build details: docker-desktop://dashboard/build/default/default/mvluu4bmglom8t3kvrddxetbg",
+    "started_at": "2026-12-01T04:54:00Z",
+    "finished_at": ""
+  }
+}
