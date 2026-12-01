@@ -1,0 +1,75 @@
+{
+  "axes": [
+    {
+      "lever": "load",
+      "max": 1.88,
+      "min": 1,
+      "steps": 3,
+      "values": [
+        1,
+        1.44,
+        1.88
+      ]
+    },
+    {
+      "lever": "duration_s",
+      "max": 75,
+      "min": 5,
+      "steps": 3,
+      "values": [
+        5,
+        40,
+        75
+      ]
+    }
+  ],
+  "cells_measured": 9,
+  "cells_total": 9,
+  "frontier": [
+    null,
+    null,
+    5
+  ],
+  "frontier_axis": "duration_s",
+  "frontier_load": 1.5,
+  "grid": [
+    [
+      "STABLE",
+      "STABLE",
+      "STABLE"
+    ],
+    [
+      "STABLE",
+      "COLLAPSE_RECOVERED",
+      "COLLAPSE_RECOVERED"
+    ],
+    [
+      "METASTABLE_STUCK",
+      "METASTABLE_LOAD_RECOVERABLE",
+      "COLLAPSE_RECOVERED"
+    ]
+  ],
+  "grid_steps": 3,
+  "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+  "note": "3x3 grid (default 5x5; smaller only via REDLINE_EDGEMAP_STEPS for time); each cell is one trial with both lever values applied; UNMEASURED cells were not run (investigation deadline)",
+  "profile": "fast",
+  "run_ids": [
+    [
+      "inv_20261201030519_31364/trial/41",
+      "inv_20261201030519_31364/trial/42",
+      "inv_20261201030519_31364/trial/43"
+    ],
+    [
+      "inv_20261201030519_31364/trial/44",
+      "inv_20261201030519_31364/trial/45",
+      "inv_20261201030519_31364/trial/46"
+    ],
+    [
+      "inv_20261201030519_31364/trial/47",
+      "inv_20261201030519_31364/trial/48",
+      "inv_20261201030519_31364/trial/49"
+    ]
+  ],
+  "target": "mailgate",
+  "ts": "2026-12-01T05:44:25Z"
+}

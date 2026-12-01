@@ -1,0 +1,8 @@
+{
+  "accepted": false,
+  "reason": "no fix applied (failed): fixed service did not come up: entry did not answer at http://127.0.0.1:29093/ within 1m30s",
+  "fix_status": "failed",
+  "bad_repeats": 0,
+  "repeats": 0,
+  "edge_moved": false
+}

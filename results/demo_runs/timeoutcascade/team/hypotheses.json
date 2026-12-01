@@ -1,0 +1,278 @@
+[
+  {
+    "hypothesis": {
+      "id": "hyp_retry_timeout_6134051a",
+      "author": "suspect.retry_timeout",
+      "class": "retry_timeout",
+      "mechanism": "The edge service sets a fixed timeout for upstream requests, which can lead to retries if the backend is slow. However, the backend service does not have any timeout or backoff mechanism, causing it to become a bottleneck under load. This can result in a retry loop where the edge service retries requests indefinitely, leading to poor performance and potential crashes.",
+      "evidence": [
+        {
+          "file": "src/edge/server.js",
+          "line": 18,
+          "quote": "|       bodyTimeout: UPSTREAM_TIMEOUT_MS, headersTimeout: UPSTREAM_TIMEOUT_MS,"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          1
+        ],
+        "memory_mb": 128
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "retries_amplified",
+        "lock_wait"
+      ],
+      "falsifier": "The backend service handles requests quickly and the edge service does not experience retries.",
+      "prior": 0.7
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_back_cache_c671305e",
+      "author": "suspect.cache_stampede",
+      "class": "cache_stampede",
+      "mechanism": "The backend service uses a fixed pool of query slots, which can lead to a cache stampede if all slots are busy and new requests queue indefinitely. When the load increases, the backend service becomes saturated, and requests start queuing, leading to a self-sustaining state where retries and backpressure amplify the issue.",
+      "evidence": [
+        {
+          "file": "src/back/server.js",
+          "line": 10,
+          "quote": "function acquire() {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 14,
+          "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 1024
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "backpool_exhausted",
+        "back_queue_unbounded"
+      ],
+      "falsifier": "Goodput returns to baseline after the trigger is removed and load is reduced.",
+      "prior": 0.7
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_001_c48951ac",
+      "author": "suspect.pools_queues",
+      "class": "pools_queues",
+      "mechanism": "The backend service uses a small pool of query slots (4) without admission control. When the pool is full, requests are queued in an array. If the load exceeds the pool capacity, requests will queue indefinitely, leading to a growing backlog and eventually a collapse of the service.",
+      "evidence": [
+        {
+          "file": "src/back/server.js",
+          "line": 10,
+          "quote": "function acquire() {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 14,
+          "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 1024
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "backlog_after_restart",
+        "queue_unbounded"
+      ],
+      "falsifier": "The service recovers and maintains goodput after the trigger is removed.",
+      "prior": 0.8
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_lock_contention_core_scaling_b17421e7",
+      "author": "suspect.lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "mechanism": "The backend service uses a semaphore-like mechanism to manage query slots, but the acquire function does not release the lock immediately when the request is destroyed. This can lead to a situation where requests are queued indefinitely, causing lock contention and reducing the effective throughput of the service as the number of cores increases.",
+      "evidence": [
+        {
+          "file": "src/back/server.js",
+          "line": 10,
+          "quote": "function acquire() {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 14,
+          "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 26,
+          "quote": "await acquire();"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 1024
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "lock_wait",
+        "backlog_after_restart"
+      ],
+      "falsifier": "The service should recover goodput after the trigger is removed and the load returns to baseline.",
+      "prior": 0.8
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_memory_gc_c73a151e",
+      "author": "suspect.memory_gc",
+      "class": "memory_gc",
+      "mechanism": "The backend service uses a fixed-size pool of query slots, which can lead to a backlog of requests if the pool is exhausted. When the pool is full, incoming requests are queued, leading to increased latency and potential GC thrash under high load.",
+      "evidence": [
+        {
+          "file": "src/back/server.js",
+          "line": 10,
+          "quote": "function acquire() {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 14,
+          "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 256
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "queue_unbounded",
+        "lock_wait"
+      ],
+      "falsifier": "The backend service recovers and maintains goodput under high load without a backlog or increased latency.",
+      "prior": 0.7
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_lb_sinkhole_fa27a4a1",
+      "author": "suspect.lb_failover",
+      "class": "lb_failover",
+      "mechanism": "The backend service (back) does not properly handle connection errors, leading to a situation where the load balancer (rl-lb) may sinkhole traffic to a failing replica. The backend service does not close connections properly, causing the load balancer to retry requests on the same replica, leading to a potential sinkhole.",
+      "evidence": [
+        {
+          "file": "src/edge/server.js",
+          "line": 20,
+          "quote": "|       headersTimeout: UPSTREAM_TIMEOUT_MS,"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 31,
+          "quote": "|     if (req.raw.socket \u0026\u0026 req.raw.socket.destroyed) {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 34,
+          "quote": "|     await new Promise((r) =\u003e setTimeout(r, 15 + Math.random() * 10));"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          8
+        ],
+        "memory_mb": 1024
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "lb_sinkhole",
+        "back_qps_spike"
+      ],
+      "falsifier": "The load balancer distributes traffic evenly among replicas, and the backend service handles connection errors gracefully.",
+      "prior": 0.7
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  },
+  {
+    "hypothesis": {
+      "id": "hyp_backlog_c42c4ac7",
+      "author": "suspect.recovery_backlog",
+      "class": "recovery_backlog",
+      "mechanism": "The backend service uses a fixed-size pool of query slots, and when the pool is busy, it queues requests. If the pool is exhausted, the edge service retries the request, leading to a backlog of requests. This backlog can cause the edge service to exceed its timeout, resulting in 504 errors and a decrease in goodput.",
+      "evidence": [
+        {
+          "file": "src/back/server.js",
+          "line": 10,
+          "quote": "function acquire() {"
+        },
+        {
+          "file": "src/back/server.js",
+          "line": 14,
+          "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+        },
+        {
+          "file": "src/edge/server.js",
+          "line": 16,
+          "quote": "const { statusCode, body } = await request(BACK_URL + \"/\", { bodyTimeout: UPSTREAM_TIMEOUT_MS, headersTimeout: UPSTREAM_TIMEOUT_MS, });"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 128
+      },
+      "trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "backlog_after_restart",
+        "pool_exhausted"
+      ],
+      "falsifier": "The backend service should recover and maintain goodput after the trigger is removed.",
+      "prior": 0.7
+    },
+    "source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00"
+  }
+]

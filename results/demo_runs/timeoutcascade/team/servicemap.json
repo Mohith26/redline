@@ -1,0 +1,77 @@
+{
+  "services": [
+    {
+      "name": "edge",
+      "replicas": 1,
+      "port": 0,
+      "lang": "node",
+      "knobs": [
+        {
+          "kind": "timeout",
+          "name": "bodyTimeout",
+          "scope": "cartographer",
+          "evidence": "src/edge/server.js:18"
+        },
+        {
+          "kind": "timeout",
+          "name": "headersTimeout",
+          "scope": "cartographer",
+          "evidence": "src/edge/server.js:19"
+        }
+      ]
+    },
+    {
+      "name": "back",
+      "replicas": 1,
+      "port": 0,
+      "lang": "node",
+      "knobs": [
+        {
+          "kind": "lock",
+          "name": "acquire",
+          "scope": "cartographer",
+          "evidence": "src/back/server.js:10"
+        },
+        {
+          "kind": "lock",
+          "name": "release",
+          "scope": "cartographer",
+          "evidence": "src/back/server.js:18"
+        },
+        {
+          "kind": "timeout",
+          "name": "setTimeout",
+          "scope": "cartographer",
+          "evidence": "src/back/server.js:34"
+        }
+      ]
+    }
+  ],
+  "edges": null,
+  "routes": [
+    {
+      "service": "back",
+      "method": "GET",
+      "path": "/",
+      "evidence": "src/back/server.js:27"
+    },
+    {
+      "service": "back",
+      "method": "GET",
+      "path": "/healthz",
+      "evidence": "src/back/server.js:41"
+    },
+    {
+      "service": "edge",
+      "method": "GET",
+      "path": "/",
+      "evidence": "src/edge/server.js:15"
+    },
+    {
+      "service": "edge",
+      "method": "GET",
+      "path": "/healthz",
+      "evidence": "src/edge/server.js:29"
+    }
+  ]
+}

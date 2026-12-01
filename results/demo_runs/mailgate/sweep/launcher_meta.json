@@ -1,0 +1,11 @@
+[
+  {
+    "tag": "mg-sweep",
+    "rc": 0,
+    "wall_s": 1510,
+    "investigation_id": "inv_20261201055133_2362",
+    "command": "redline run bench/targets/mailgate --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 100m --detect-only",
+    "engine_commit": "0da62e1",
+    "finished": "Tue Dec  1 01:16:43 EST 2026"
+  }
+]

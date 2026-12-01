@@ -1,0 +1,39 @@
+{
+  "hypothesis_id": "hyp_001_c48951ac",
+  "levers": [
+    {
+      "lever": "load",
+      "benign_end": 1,
+      "confirming_value": 1.5,
+      "range_max": 4,
+      "integer": false,
+      "edge": 1.5,
+      "safe_neighbor": 1.1875,
+      "margin": 0,
+      "runs": 5,
+      "boundary_repeat_bad": false
+    },
+    {
+      "lever": "duration_s",
+      "benign_end": 5,
+      "confirming_value": 60,
+      "range_max": 120,
+      "integer": true,
+      "edge": 11,
+      "safe_neighbor": 5,
+      "margin": 0.8909090909090909,
+      "runs": 4,
+      "boundary_repeat_bad": true
+    }
+  ],
+  "redline_tuple": {
+    "client_retry_max": 2,
+    "cpu_cores": 4,
+    "duration_s": 11,
+    "load": 1.5
+  },
+  "safe_neighbor": {
+    "duration_s": 5,
+    "load": 1.1875
+  }
+}

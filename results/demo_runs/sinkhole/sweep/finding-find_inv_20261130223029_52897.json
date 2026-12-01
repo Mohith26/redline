@@ -1,0 +1,75 @@
+{
+  "confirmations": [
+    {
+      "run_id": "inv_20261130223029_52897/trial/5",
+      "seed": 11,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261130223029_52897/trials/005-screen.json",
+      "verdict_class": "COLLAPSE_RECOVERED"
+    },
+    {
+      "run_id": "inv_20261130223029_52897/trial/6",
+      "seed": 12,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261130223029_52897/trials/006-trigger.json",
+      "verdict_class": "COLLAPSE_RECOVERED"
+    }
+  ],
+  "confirmed": true,
+  "confirmed_at": "own",
+  "control_runs": 2,
+  "control_stable": 2,
+  "edge_map": "",
+  "edge_trace": null,
+  "fix": {
+    "status": "skipped",
+    "reason": "--detect-only",
+    "source": "none"
+  },
+  "headline": "sinkhole collapses with .",
+  "hypothesis": {
+    "id": "hyp_sweep_03_57b69ebb",
+    "author": "search.sweep",
+    "class": "other",
+    "mechanism": "Search point sampled from the restart_wave region of the lever space; no causal model.",
+    "evidence": null,
+    "env": {
+      "cpu_cores": [
+        2
+      ],
+      "client_retry": {
+        "max": 3,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "least_conn"
+    },
+    "trigger": {
+      "load": 1.85,
+      "restart_wave": 3,
+      "duration_s": 49
+    },
+    "predicted_verdict": "COLLAPSE_RECOVERED",
+    "signals": null,
+    "falsifier": "The point does not tip the service.",
+    "prior": 0.1
+  },
+  "hypothesis_id": "hyp_sweep_03_57b69ebb",
+  "hypothesis_source": "search.sweep",
+  "id": "find_inv_20261130223029_52897",
+  "investigation_id": "inv_20261130223029_52897",
+  "mechanism_attributed": false,
+  "mechanism_paragraph": "Search point sampled from the restart_wave region of the lever space; no causal model.",
+  "method": "sweep",
+  "redline_tuple": null,
+  "repro_scenario": "/tmp/rl-detect/runs/inv_20261130223029_52897/repro.json",
+  "safe_neighbor": null,
+  "signals": null,
+  "status": "CONFIRMED_UNEXPLAINED",
+  "verify": {
+    "accepted": false,
+    "reason": "--detect-only",
+    "fix_status": "skipped",
+    "bad_repeats": 0,
+    "repeats": 0,
+    "edge_moved": false
+  }
+}

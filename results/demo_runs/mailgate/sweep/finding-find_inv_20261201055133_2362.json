@@ -1,0 +1,74 @@
+{
+  "confirmations": [
+    {
+      "run_id": "inv_20261201055133_2362/trial/5",
+      "seed": 21,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261201055133_2362/trials/005-escalation.json",
+      "verdict_class": "CRASH_LOOP"
+    },
+    {
+      "run_id": "inv_20261201055133_2362/trial/6",
+      "seed": 22,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261201055133_2362/trials/006-escalation.json",
+      "verdict_class": "CRASH_LOOP"
+    }
+  ],
+  "confirmed": true,
+  "confirmed_at": "escalation",
+  "control_runs": 2,
+  "control_stable": 2,
+  "edge_map": "",
+  "edge_trace": null,
+  "fix": {
+    "status": "skipped",
+    "reason": "--detect-only",
+    "source": "none"
+  },
+  "headline": "mailgate restarts repeatedly without recovering when load surges to 2.2x normal for 63 s and the load balancer uses random and the service runs on 8 cores.",
+  "hypothesis": {
+    "id": "hyp_sweep_00_c5b95662_esc",
+    "author": "search.sweep",
+    "class": "other",
+    "mechanism": "Search point sampled from the load_surge region of the lever space; no causal model.",
+    "evidence": null,
+    "env": {
+      "cpu_cores": [
+        8
+      ],
+      "client_retry": {
+        "max": 5,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "random"
+    },
+    "trigger": {
+      "load": 2.2125,
+      "duration_s": 63
+    },
+    "predicted_verdict": "COLLAPSE_RECOVERED",
+    "signals": null,
+    "falsifier": "The point does not tip the service.",
+    "prior": 0.1
+  },
+  "hypothesis_id": "hyp_sweep_00_c5b95662_esc",
+  "hypothesis_source": "search.sweep",
+  "id": "find_inv_20261201055133_2362",
+  "investigation_id": "inv_20261201055133_2362",
+  "mechanism_attributed": false,
+  "mechanism_paragraph": "Search point sampled from the load_surge region of the lever space; no causal model.",
+  "method": "sweep",
+  "redline_tuple": null,
+  "repro_scenario": "/tmp/rl-detect/runs/inv_20261201055133_2362/repro.json",
+  "safe_neighbor": null,
+  "signals": null,
+  "status": "CONFIRMED_UNEXPLAINED",
+  "verify": {
+    "accepted": false,
+    "reason": "--detect-only",
+    "fix_status": "skipped",
+    "bad_repeats": 0,
+    "repeats": 0,
+    "edge_moved": false
+  }
+}

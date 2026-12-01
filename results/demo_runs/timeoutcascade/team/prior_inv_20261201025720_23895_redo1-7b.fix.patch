@@ -1,0 +1,11 @@
+--- a/src/back/server.js
++++ b/src/back/server.js
+@@ -12,7 +12,7 @@
+     busy += 1;
+     return Promise.resolve();
+   }
+-  return new Promise((resolve) => waiting.push(resolve));
++  return new Promise((resolve) => waiting.push(resolve), []);
+ }
+ 
+ function release() {

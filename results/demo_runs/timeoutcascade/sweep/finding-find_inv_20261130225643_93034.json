@@ -1,0 +1,74 @@
+{
+  "confirmations": [
+    {
+      "run_id": "inv_20261130225643_93034/trial/2",
+      "seed": 11,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261130225643_93034/trials/002-screen.json",
+      "verdict_class": "COLLAPSE_RECOVERED"
+    },
+    {
+      "run_id": "inv_20261130225643_93034/trial/3",
+      "seed": 12,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261130225643_93034/trials/003-trigger.json",
+      "verdict_class": "COLLAPSE_RECOVERED"
+    }
+  ],
+  "confirmed": true,
+  "confirmed_at": "own",
+  "control_runs": 3,
+  "control_stable": 2,
+  "edge_map": "",
+  "edge_trace": null,
+  "fix": {
+    "status": "skipped",
+    "reason": "--detect-only",
+    "source": "none"
+  },
+  "headline": "timeoutcascade collapses with .",
+  "hypothesis": {
+    "id": "hyp_sweep_00_a4773745",
+    "author": "search.sweep",
+    "class": "other",
+    "mechanism": "Search point sampled from the load_surge region of the lever space; no causal model.",
+    "evidence": null,
+    "env": {
+      "cpu_cores": [
+        2
+      ],
+      "client_retry": {
+        "max": 1,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "round_robin"
+    },
+    "trigger": {
+      "load": 1.64,
+      "duration_s": 43
+    },
+    "predicted_verdict": "COLLAPSE_RECOVERED",
+    "signals": null,
+    "falsifier": "The point does not tip the service.",
+    "prior": 0.1
+  },
+  "hypothesis_id": "hyp_sweep_00_a4773745",
+  "hypothesis_source": "search.sweep",
+  "id": "find_inv_20261130225643_93034",
+  "investigation_id": "inv_20261130225643_93034",
+  "mechanism_attributed": false,
+  "mechanism_paragraph": "Search point sampled from the load_surge region of the lever space; no causal model.",
+  "method": "sweep",
+  "redline_tuple": null,
+  "repro_scenario": "/tmp/rl-detect/runs/inv_20261130225643_93034/repro.json",
+  "safe_neighbor": null,
+  "signals": null,
+  "status": "CONFIRMED_UNEXPLAINED",
+  "verify": {
+    "accepted": false,
+    "reason": "--detect-only",
+    "fix_status": "skipped",
+    "bad_repeats": 0,
+    "repeats": 0,
+    "edge_moved": false
+  }
+}

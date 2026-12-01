@@ -1,0 +1,19 @@
+{
+  "accepted": false,
+  "reason": "bad verdict still in 1 of 1 repeats",
+  "fix_status": "applied",
+  "bad_repeats": 1,
+  "repeats": 3,
+  "trials": [
+    25
+  ],
+  "before": {
+    "baseline_goodput": 1,
+    "baseline_p99_ms": 48.361
+  },
+  "after": {
+    "baseline_goodput": 1,
+    "baseline_p99_ms": 44.696
+  },
+  "edge_moved": false
+}

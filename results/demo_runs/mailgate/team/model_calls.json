@@ -1,0 +1,215 @@
+[
+  {
+    "role": "cartographer",
+    "ok": true,
+    "dropped": "cartographer added 1 knob(s)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.retry_timeout",
+    "ok": true,
+    "hypothesis_id": "hyp_001",
+    "class": "retry_timeout",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.cache_stampede",
+    "ok": true,
+    "hypothesis_id": "hyp_cache_stampede",
+    "class": "cache_stampede",
+    "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.pools_queues",
+    "ok": false,
+    "error": "agents: citation check: quote \"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock(); s, ok := sessions[user]; if !ok || time.Now().After(s.Expires) { s = \u0026Session{User: user, Expires: time.Now().Add(5 * time.Minute)}; sessions[user] = s; } next := nonceCtr + 1; if err := registerNonce(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\" not found near src/gateway/main.go:171",
+    "dropped": "invalid output dropped (citation check)",
+    "schema_ok": true,
+    "citation_ok": false,
+    "citation_exact": false,
+    "raw_tail": "e(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\"}],\"falsifier\":\"Increase the max_idle_connections and max_idle_connections_per_host values, or decrease the idle_connection_timeout value to allow more connections to be reused and reduce the likelihood of connection pool exhaustion.\",\"id\":\"hyp_001\",\"mechanism\":\"HTTP client connection pool exhaustion\",\"predicted_verdict\":\"DEGRADED_RECOVERED\",\"prior\":0.3,\"signals\":[\"HTTP 502 errors\",\"Increased latency for requests to /inbox, /send, and /search\"],\"trigger\":{\"concurrent_requests\":128,\"duration_s\":60}}",
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.lock_core",
+    "ok": true,
+    "hypothesis_id": "hyp_lock_contention_core_scaling",
+    "class": "lock_contention_core_scaling",
+    "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.memory_gc",
+    "ok": true,
+    "hypothesis_id": "hyp_memory_gc",
+    "class": "memory_gc",
+    "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.lb_failover",
+    "ok": true,
+    "hypothesis_id": "hyp_lb_sinkhole",
+    "class": "lb_failover",
+    "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "suspect.recovery",
+    "ok": true,
+    "hypothesis_id": "hyp_001",
+    "class": "recovery_backlog",
+    "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "planner",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false,
+    "recorded_at": "2026-11-30T21:00:53-05:00"
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  },
+  {
+    "role": "analyst",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "reporter",
+    "ok": false,
+    "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+    "schema_ok": false,
+    "citation_ok": false,
+    "citation_exact": false
+  }
+]

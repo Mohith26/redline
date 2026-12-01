@@ -1,0 +1,37 @@
+--- a/src/gateway/main.go
++++ b/src/gateway/main.go
+@@ -46,20 +46,20 @@
+ // new nonce is registered with the mailbox before it is handed out, so the
+ // mailbox never sees a nonce it does not know about and nonces stay ordered.
+ func getSession(user string) (*Session, error) {
+-	sessionsMu.Lock()
+-	defer sessionsMu.Unlock()
+-	s, ok := sessions[user]
+-	if !ok || time.Now().After(s.Expires) {
+-		s = &Session{User: user, Expires: time.Now().Add(5 * time.Minute)}
+-		sessions[user] = s
+-	}
+-	next := nonceCtr + 1
+-	if err := registerNonce(user, next); err != nil {
+-		return nil, err
+-	}
+-	nonceCtr = next
+-	s.Nonce = next
+-	return s, nil
++    sessionsMu.Lock()
++    defer sessionsMu.Unlock()
++    s, ok := sessions[user]
++    if !ok || time.Now().After(s.Expires) {
++        s = &Session{User: user, Expires: time.Now().Add(5 * time.Minute)}
++        sessions[user] = s
++    }
++    next := nonceCtr + 1
++    if err := registerNonce(user, next); err != nil {
++        return nil, err
++    }
++    nonceCtr = next
++    s.Nonce = next
++    return s, nil
+ }
+ 
+ func registerNonce(user string, nonce uint64) error {

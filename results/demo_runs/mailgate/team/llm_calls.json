@@ -1,0 +1,83 @@
+{
+  "calls": [
+    {
+      "seq": 1,
+      "role": "fixer",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T07:43:39.783463Z",
+      "wall_ms": 0,
+      "model_ms": 6014,
+      "prompt_tokens": 2732,
+      "completion_tokens": 215,
+      "total_tokens": 2947,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 2,
+      "role": "fixer",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T07:43:39.822091Z",
+      "wall_ms": 0,
+      "model_ms": 6710,
+      "prompt_tokens": 2765,
+      "completion_tokens": 121,
+      "total_tokens": 2886,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 3,
+      "role": "fixer",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T07:43:42.658886Z",
+      "wall_ms": 6686,
+      "model_ms": 6678,
+      "prompt_tokens": 3029,
+      "completion_tokens": 117,
+      "total_tokens": 3146,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 4,
+      "role": "analyst",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T07:52:07.328665Z",
+      "wall_ms": 0,
+      "model_ms": 2341,
+      "prompt_tokens": 519,
+      "completion_tokens": 104,
+      "total_tokens": 623,
+      "usd": 0,
+      "ok": true
+    },
+    {
+      "seq": 5,
+      "role": "reporter",
+      "provider": "cassette:cassette.json",
+      "model": "qwen2.5:7b",
+      "started_at": "2026-12-01T07:52:07.344389Z",
+      "wall_ms": 0,
+      "model_ms": 1300,
+      "prompt_tokens": 275,
+      "completion_tokens": 56,
+      "total_tokens": 331,
+      "usd": 0,
+      "ok": true
+    }
+  ],
+  "investigation_id": "inv_20261201030519_31364",
+  "totals": {
+    "calls": 5,
+    "completion_tokens": 613,
+    "prompt_tokens": 9320,
+    "total_tokens": 9933,
+    "usd": 0,
+    "wall_ms": 6686
+  }
+}

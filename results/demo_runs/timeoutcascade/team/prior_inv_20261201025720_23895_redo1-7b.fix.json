@@ -1,0 +1,25 @@
+{
+  "status": "applied",
+  "reason": "Passing an empty array as the second argument to `Promise` ensures the promise is not rejected due to the `resolve` callback being called with an error, which could otherwise cause the queue to fail and lead to a service collapse.",
+  "source": "llm.ollama",
+  "patch": "/tmp/rl-detect/runs/inv_20261201025720_23895/fix.patch",
+  "files": [
+    "src/back/server.js"
+  ],
+  "attempts": [
+    {
+      "n": 1,
+      "rationale": "Passing an empty array as the second argument to `Promise` ensures the promise is not rejected due to the `resolve` callback being called with an error, which could otherwise cause the queue to fail and lead to a service collapse.",
+      "edits": [
+        {
+          "file": "src/back/server.js",
+          "find": "return new Promise((resolve) =\u003e waiting.push(resolve));",
+          "replace": "return new Promise((resolve) =\u003e waiting.push(resolve), []);"
+        }
+      ],
+      "check": "node --check src/back/server.js: ok",
+      "tokens": 830
+    }
+  ],
+  "build_wall_s": 2.038259959
+}

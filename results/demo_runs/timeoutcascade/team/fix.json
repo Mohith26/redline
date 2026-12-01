@@ -1,0 +1,26 @@
+{
+  "status": "applied",
+  "reason": "Ensure that the waiting queue does not grow indefinitely by limiting its size to the number of slots.",
+  "source": "llm.ollama",
+  "patch": "/tmp/rl-detect/runs/inv_20261201025720_23895/fix.patch",
+  "files": [
+    "src/back/server.js"
+  ],
+  "attempts": [
+    {
+      "n": 1,
+      "rationale": "Ensure that the waiting queue does not grow indefinitely by limiting its size to the number of slots.",
+      "edits": [
+        {
+          "file": "src/back/server.js",
+          "start_line": 10,
+          "end_line": 16,
+          "replace": "function acquire() {\n  if (busy \u003c SLOTS) {\n    busy += 1;\n    return Promise.resolve();\n  }\n  if (waiting.length \u003c SLOTS) {\n    waiting.push(new Promise((resolve) =\u003e resolve()));\n  }\n  return waiting.shift();\n}"
+        }
+      ],
+      "check": "node --check src/back/server.js: ok",
+      "tokens": 1181
+    }
+  ],
+  "build_wall_s": 1.5645337499999998
+}

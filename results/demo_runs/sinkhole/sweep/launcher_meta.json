@@ -1,0 +1,13 @@
+[
+  {
+    "tag": "sh-sweep2",
+    "target": "sinkhole",
+    "method": "sweep",
+    "llm": "none",
+    "rc": 0,
+    "wall_s": 1356,
+    "investigation_id": "inv_20261130223029_52897",
+    "command": "redline run bench/targets/sinkhole --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 110m --detect-only",
+    "engine_commit": "8b73732"
+  }
+]

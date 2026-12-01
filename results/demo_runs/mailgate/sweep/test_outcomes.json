@@ -1,0 +1,94 @@
+[
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_sweep_00_c5b95662",
+        "author": "search.sweep",
+        "class": "other",
+        "mechanism": "Search point sampled from the load_surge region of the lever space; no causal model.",
+        "evidence": null,
+        "env": {
+          "cpu_cores": [
+            8
+          ],
+          "client_retry": {
+            "max": 5,
+            "backoff": "none",
+            "timeout_ms": 1000
+          },
+          "lb_policy": "random"
+        },
+        "trigger": {
+          "load": 1.77,
+          "duration_s": 42
+        },
+        "predicted_verdict": "COLLAPSE_RECOVERED",
+        "signals": null,
+        "falsifier": "The point does not tip the service.",
+        "prior": 0.1
+      },
+      "source": "search.sweep"
+    },
+    "effective_hypothesis": {
+      "id": "hyp_sweep_00_c5b95662_esc",
+      "author": "search.sweep",
+      "class": "other",
+      "mechanism": "Search point sampled from the load_surge region of the lever space; no causal model.",
+      "evidence": null,
+      "env": {
+        "cpu_cores": [
+          8
+        ],
+        "client_retry": {
+          "max": 5,
+          "backoff": "none",
+          "timeout_ms": 1000
+        },
+        "lb_policy": "random"
+      },
+      "trigger": {
+        "load": 2.2125,
+        "duration_s": 63
+      },
+      "predicted_verdict": "COLLAPSE_RECOVERED",
+      "signals": null,
+      "falsifier": "The point does not tip the service.",
+      "prior": 0.1
+    },
+    "status": "CONFIRMED_UNEXPLAINED",
+    "reason": "bad 2/2 at escalation trigger, control STABLE 2/2, no claimed mechanism signal in the data",
+    "own_trigger": {
+      "bad": 1,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        2,
+        3,
+        4
+      ]
+    },
+    "escalation": {
+      "bad": 2,
+      "runs": 2,
+      "conclusive": 2,
+      "inconclusive": 0,
+      "trials": [
+        5,
+        6
+      ]
+    },
+    "escalated_trigger": {
+      "load": 2.2125,
+      "duration_s": 63
+    },
+    "control_stable": 2,
+    "control_runs": 2,
+    "control_trials": [
+      7,
+      8
+    ],
+    "confirmed_at": "escalation",
+    "runs_used_before": 1
+  }
+]

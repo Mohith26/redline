@@ -1,0 +1,12 @@
+{
+  "calls": null,
+  "investigation_id": "inv_20261201024726_11967",
+  "totals": {
+    "calls": 0,
+    "completion_tokens": 0,
+    "prompt_tokens": 0,
+    "total_tokens": 0,
+    "usd": 0,
+    "wall_ms": 0
+  }
+}
