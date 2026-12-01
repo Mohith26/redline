@@ -1,8 +1,11 @@
 // fix.go is the FIX stage (Section 13 steps 1-3): the Fixer agent proposes
 // exact edits for the confirmed hypothesis, Redline applies them to the
 // investigation's private copy of the target (runs/<inv>/worktree), writes the
-// unified diff it applied as fix.patch, and rebuilds. If applying or building
-// fails, the error goes back to the Fixer once. Target-local fix.patch files
+// unified diff it applied as fix.patch, runs a language check on the changed
+// files (fixcheck.go), rebuilds, and waits for the entry to answer. If
+// applying, checking, building, or starting fails, the exact error (with a
+// container log tail for a failed start) goes back to the Fixer, up to two
+// retries. Target-local fix.patch files
 // in bench/targets are never used: they are test fixtures, not Redline output.
 package main
 
@@ -27,6 +30,7 @@ type fixAttempt struct {
 	N         int              `json:"n"`
 	Rationale string           `json:"rationale,omitempty"`
 	Edits     []agents.FixEdit `json:"edits,omitempty"`
+	Check     string           `json:"check,omitempty"`
 	Error     string           `json:"error,omitempty"`
 	Tokens    int              `json:"tokens"`
 }
@@ -207,77 +211,124 @@ func (rc *runCtx) fix(ctx context.Context) fixRecord {
 		return fixRecord{Status: "failed", Source: "llm", Reason: err.Error()}
 	}
 	rec := fixRecord{Source: "llm." + rc.llmMode, Files: paths}
+	restore := func() {
+		for f, c := range orig {
+			_ = os.WriteFile(filepath.Join(rc.worktree, f), []byte(c), 0o644)
+		}
+	}
 	prevErr := ""
-	for attempt := 1; attempt <= 2; attempt++ {
+	lastFail := ""
+	for attempt := 1; attempt <= fixMaxAttempts; attempt++ {
 		var fp agents.FixProposal
 		var tok llm.Tokens
 		var err error
 		if early, ok := earlyFix[rc]; ok && attempt == 1 {
 			// Proposed right after TEST (inside the model window); the
-			// apply and build checks below still run now.
+			// apply, check, and build steps below still run now.
 			fp, tok, err = early.fp, early.tok, early.err
 			rec.EarlyProposal = early.at
 		} else {
 			fp, tok, err = agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prevErr)
 		}
 		at := fixAttempt{N: attempt, Rationale: fp.Rationale, Edits: fp.Edits, Tokens: tok.Total}
-		if err != nil {
-			at.Error = err.Error()
+		fail := func(msg string) {
+			at.Error = msg
 			rec.Attempts = append(rec.Attempts, at)
-			prevErr = err.Error()
+			prevErr = msg
+			lastFail = msg
+		}
+		if err != nil {
+			fail(err.Error())
 			continue
 		}
 		newFiles, err := agents.ApplyEdits(orig, fp.Edits)
 		if err != nil {
-			at.Error = "apply: " + err.Error()
-			rec.Attempts = append(rec.Attempts, at)
-			prevErr = at.Error
+			fail("apply: " + err.Error())
 			continue
 		}
 		patch, err := unifiedDiff(rc.runsDir, orig, newFiles)
 		if err != nil || strings.TrimSpace(patch) == "" {
-			at.Error = "edits produced no change"
-			rec.Attempts = append(rec.Attempts, at)
-			prevErr = at.Error
+			fail("edits produced no change")
 			continue
 		}
+		_ = os.WriteFile(filepath.Join(rc.runsDir, fmt.Sprintf("fix.attempt-%d.patch", attempt)), []byte(patch), 0o644)
+		var changed []string
 		for f, c := range newFiles {
+			if c != orig[f] {
+				changed = append(changed, f)
+			}
 			_ = os.WriteFile(filepath.Join(rc.worktree, f), []byte(c), 0o644)
+		}
+		clog, cerr := runFixChecks(ctx, rc.worktree, changed)
+		at.Check = clog
+		fmt.Printf("[FIX] attempt %d check: %s\n", attempt, clog)
+		if cerr != nil {
+			restore()
+			fail(cerr.Error())
+			continue
 		}
 		t0 := time.Now()
 		out, berr := rc.composeBuild(ctx)
 		rec.BuildWall = time.Since(t0).Seconds()
 		if berr != nil {
-			for f, c := range orig {
-				_ = os.WriteFile(filepath.Join(rc.worktree, f), []byte(c), 0o644)
-			}
-			at.Error = "build: " + tailStr(out, 1200)
-			rec.Attempts = append(rec.Attempts, at)
-			prevErr = at.Error
+			restore()
+			fail("build: " + tailStr(out, 1200))
 			continue
 		}
-		rec.Attempts = append(rec.Attempts, at)
 		pp := filepath.Join(rc.runsDir, "fix.patch")
 		_ = os.WriteFile(pp, []byte(patch), 0o644)
 		rec.Patch = pp
 		if err := runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--force-recreate"), nil, 5*time.Minute); err != nil {
-			rec.Status, rec.Reason = "failed", "compose up after fix: "+err.Error()
-			return rec
+			restore()
+			fail("compose up after fix: " + err.Error() + "\n" + rc.fleetLogsTail(ctx))
+			continue
 		}
 		if port, err := rc.discoverEntryPort(ctx); err == nil {
 			rc.entryHostPort = port
 		}
 		if err := rc.waitEntryHTTP(ctx, 90*time.Second); err != nil {
-			rec.Status, rec.Reason = "failed", "fixed service did not come up: "+err.Error()
-			return rec
+			logs := rc.fleetLogsTail(ctx)
+			restore()
+			fail("the patched service did not come up (" + err.Error() + "). Container logs tail:\n" + logs)
+			continue
 		}
+		rec.Attempts = append(rec.Attempts, at)
 		rec.Status = "applied"
 		rec.Reason = fp.Rationale
 		return rec
 	}
+	// Leave the fleet on the unfixed code so later steps measure the
+	// original service.
+	restore()
+	if _, err := rc.composeBuild(ctx); err == nil {
+		_ = runCmd(ctx, "docker", rc.composeArgs("up", "-d", "--force-recreate"), nil, 5*time.Minute)
+	}
 	rec.Status = "failed"
-	rec.Reason = "Fixer did not produce an applicable, building patch in 2 attempts"
+	rec.Reason = fmt.Sprintf("Fixer did not produce a patch that applies, passes the language check, builds, and comes up in %d attempts; last error: %s", fixMaxAttempts, firstLine(lastFail))
 	return rec
+}
+
+// fixMaxAttempts is one proposal plus two retries with the error fed back.
+const fixMaxAttempts = 3
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// fleetLogsTail returns the last log lines of the fleet's containers (for the
+// Fixer when a patched service fails to come up).
+func (rc *runCtx) fleetLogsTail(ctx context.Context) string {
+	ps, _ := runCmdCombinedQuiet(ctx, "docker", rc.composeArgs("ps", "-a", "--format", "{{.Service}}: {{.Status}}"), time.Minute)
+	out, _ := runCmdCombinedQuiet(ctx, "docker", rc.composeArgs("logs", "--no-color", "--tail", "12"), time.Minute)
+	logs := strings.TrimSpace(out)
+	if logs == "" {
+		logs = "(no output; the process printed nothing before stopping or hanging)"
+	}
+	return "container status:\n" + tailStr(strings.TrimSpace(ps), 400) + "\nlogs:\n" + tailStr(logs, 900)
 }
 
 func (rc *runCtx) composeBuild(ctx context.Context) (string, error) {
@@ -383,13 +434,34 @@ func (rc *runCtx) fixInputs(h types.Hypothesis) ([]string, map[string]string, st
 	return paths, orig, ""
 }
 
+// checkInWorktree writes newFiles into the worktree, runs the language
+// checks on the changed ones, and restores the original contents.
+func (rc *runCtx) checkInWorktree(ctx context.Context, orig, newFiles map[string]string) error {
+	var changed []string
+	for f, c := range newFiles {
+		if c == orig[f] {
+			continue
+		}
+		changed = append(changed, f)
+		_ = os.WriteFile(filepath.Join(rc.worktree, f), []byte(c), 0o644)
+	}
+	defer func() {
+		for _, f := range changed {
+			_ = os.WriteFile(filepath.Join(rc.worktree, f), []byte(orig[f]), 0o644)
+		}
+	}()
+	_, err := runFixChecks(ctx, rc.worktree, changed)
+	return err
+}
+
 // earlyProposal is a Fixer proposal made right after TEST confirmed, so the
 // model call happens while the model is available; FIX applies it later.
 type earlyProposal struct {
-	fp  agents.FixProposal
-	tok llm.Tokens
-	err error
-	at  string
+	fp       agents.FixProposal
+	tok      llm.Tokens
+	err      error
+	checkErr string // the last early language-check failure, if any
+	at       string
 }
 
 var earlyFix = map[*runCtx]earlyProposal{}
@@ -408,17 +480,27 @@ func (rc *runCtx) proposeEarly(ctx context.Context) {
 	if _, orig, ferr := rc.fixInputs(h); ferr == "" {
 		prev := ""
 		var ep earlyProposal
-		for attempt := 1; attempt <= 2; attempt++ {
+		for attempt := 1; attempt <= fixMaxAttempts; attempt++ {
 			fp, tok, err := agents.ProposeFix(withRole(ctx, "fixer"), p, rc.postModel(), h, orig, prev)
 			ep = earlyProposal{fp: fp, tok: tok, err: err, at: time.Now().Format(time.RFC3339)}
 			if err != nil {
 				prev = err.Error()
 				continue
 			}
-			if _, aerr := agents.ApplyEdits(orig, fp.Edits); aerr != nil {
+			nf, aerr := agents.ApplyEdits(orig, fp.Edits)
+			if aerr != nil {
 				prev = "apply: " + aerr.Error()
 				continue
 			}
+			// Language check now too, so a retry can use the model while
+			// it is available; FIX re-checks before deploying.
+			if cerr := rc.checkInWorktree(ctx, orig, nf); cerr != nil {
+				prev = cerr.Error()
+				ep.err = nil
+				ep.checkErr = cerr.Error()
+				continue
+			}
+			ep.checkErr = ""
 			break
 		}
 		earlyFix[rc] = ep
