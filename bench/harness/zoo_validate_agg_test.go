@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -50,6 +52,66 @@ func TestAggregateZooStatus(t *testing.T) {
 	}
 	if agg = AggregateZoo(dir, "x"); agg.Status != "partial" || agg.Totals["FAIL"] != 1 {
 		t.Fatalf("one fail: status %s totals %v", agg.Status, agg.Totals)
+	}
+}
+
+func TestAggregateZooReadsRunFilesAndStubs(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// run file (--out): file status "partial" describes the 15-target run
+	write("liarhealth", `{"status":"partial","redline_commit":"abc","status_note":"PASS. note","targets":[{"name":"liarhealth","kind":"bug","pass":true,"trigger_matched_count":3,"baseline_stable_count":3,"baseline_verdicts":["STABLE","STABLE","STABLE"],"finished_at":"2026-12-01T00:02:16Z"}]}`)
+	write("herdlock", `{"status":"partial","targets":[{"name":"herdlock","kind":"bug","pass":false,"finished_at":"x"}]}`)
+	write("coldstart", `{"status":"partial","targets":[{"name":"coldstart","kind":"bug","pass":false,"finished_at":""}]}`)
+	write("fanout", `{"name":"fanout","status":"NOT_RUN","status_note":"never validated"}`)
+	write("stampede", `{"status":"partial","targets":[{"name":"other","pass":true,"finished_at":"x"}]}`)
+	agg := AggregateZoo(dir, "results/zoo_validation")
+	got := map[string]ZooAggEntry{}
+	for _, e := range agg.Targets {
+		got[e.Target] = e
+	}
+	if e := got["liarhealth"]; e.State != "PASS" || !e.Pass || e.Name != "liarhealth" || e.Format != "run_file" || e.TriggerMatched != 3 || e.RedlineCommit != "abc" || e.Note != "PASS. note" {
+		t.Fatalf("liarhealth %+v", e)
+	}
+	if e := got["herdlock"]; e.State != "FAIL" || e.Pass {
+		t.Fatalf("herdlock %+v", e)
+	}
+	if e := got["coldstart"]; e.State != "IN_PROGRESS" {
+		t.Fatalf("coldstart %+v", e)
+	}
+	if e := got["fanout"]; e.State != "NOT_RUN" || e.Note != "never validated" || !strings.Contains(agg.Summary["fanout"], "never validated") {
+		t.Fatalf("fanout %+v %q", e, agg.Summary["fanout"])
+	}
+	if e := got["stampede"]; e.State != "MISSING" {
+		t.Fatalf("stampede (no entry for it) %+v", e)
+	}
+	if agg.Totals["PASS"] != 1 || agg.Totals["NOT_RUN"] != 1 || agg.Status != "partial" {
+		t.Fatalf("totals %v", agg.Totals)
+	}
+}
+
+func TestAggregateFeedsValidationGate(t *testing.T) {
+	dir := t.TempDir()
+	r := ZooResult{Name: "mailgate", Kind: "bug", Pass: true, TriggerMatched: 3, BaselineStable: 3, FinishedAt: "x"}
+	if err := WriteTargetDoc(dir, ZooTargetDoc{Target: "mailgate", Status: "finished", Pass: true, Result: r}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "agg.json")
+	if _, err := WriteAggregate(dir, "x", out); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := ValidationGate(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := gate("mailgate", AnswerKey{Kind: "bug"}); !ok {
+		t.Fatalf("mailgate gated out: %s", why)
+	}
+	if ok, _ := gate("retrystorm", AnswerKey{Kind: "bug"}); ok {
+		t.Fatal("missing target passed the gate")
 	}
 }
 

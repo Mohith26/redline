@@ -1,6 +1,6 @@
 {
   "status": "partial",
-  "updated_at": "2026-12-01T06:11:38Z",
+  "updated_at": "2026-12-01T07:58:24Z",
   "rule": "Spec 14.1: every bug target's known trigger gives an accepted verdict in 3 of 3 conclusive runs and its baseline is STABLE in 3 of 3; every control is STABLE 3 of 3 at baseline and under every applicable known trigger (control-triggers=dominant: every non-load-only known trigger, plus the dominant load-only trigger (highest surge, then longest, then most retries); a STABLE control never times out, so retry settings of the dominated load-only triggers never fire). status is complete only when all 15 targets have a finished per-target file that passes.",
   "source": "results/zoo_validation/\u003ctarget\u003e.json (one file per target; this file is rebuilt from them by AggregateZoo)",
   "harness_commits": [
@@ -29,15 +29,15 @@
   },
   "method": "Fleet per spec 7.2: entry service x target.yaml replicas behind rl-lb (least_conn, 5 s per-try upstream timeout, retry-on-next-upstream 1 which fires on transport errors only because a timed-out client cancels the proxied request, active /healthz checks every 1 s, passive ejection off, mem_limit 512m; rl-lb image redline-rl-lb:zoo built from cmd/rl-lb unmodified, which shares one upstream Transport and answers 502 on upstream transport errors), dependencies once each. Fresh fleet per repeat (compose down -v, up --force-recreate). rl-load (linux build of cmd/rl-load) runs as a container (4 CPUs, GOMAXPROCS=4 so the Go runtime is never CFS-throttled) on the fleet network and targets rl-lb directly, so Docker Desktop's host port forwarder is not in the measured path; its control endpoint is published on 127.0.0.1 for rate changes, and the run clock starts when that endpoint first answers. Protocol per spec 8.1, fast profile (x0.4): warmup 12 s, baseline 12 s at 1.0x, vulnerable 12 s, trigger T = truth duration_s, recovery W = max(24, 1.6T), and on trigger runs a hysteresis probe (12 s at 0.5x, 24 s back at L). Levers via internal/levers (L2 docker pause/kill of the last N entry replicas, L3 docker update cpus+cpuset, L8 redis FLUSHALL via docker exec, L9 parallel docker restart, L12 rl-lb POST /config) applied at the start of the trigger window and reverted at its end; L11 client retry is the rl-load retry/backoff/timeout flags; L1 via the rl-load control endpoint. Load: a load-only trigger is a surge during T; otherwise the trigger's load is L, held from the vulnerable window through recovery, and the control run uses the same L and env levers with trigger levers off. Verdicts from internal/judge.Classify with judge.DefaultThresholds() unchanged. Each arm runs until it has `repeats` conclusive runs (max repeats+max_extra attempts); an INCONCLUSIVE run (judge: offered-weighted mean generator lag over the run \u003e 2% or baseline CV \u003e 0.05, i.e. the run could not be measured) is recorded in *_attempts with its cause in inconclusive_cause and replaced with the next seed; it never counts toward pass or fail.",
   "summary": {
-    "_totals": "6 of 15 targets pass (0 fail, 1 in progress, 8 missing)",
+    "_totals": "8 of 15 targets pass (1 fail, 1 in progress, 1 not run, 4 missing)",
     "clean-go": "PASS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
     "clean-node": "PASS baseline=[STABLE STABLE STABLE] trigger=[] (attempts: baseline=[STABLE STABLE STABLE] trigger=[]) controls: unboundq: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); mailgate: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE]); stampede: [N/A: no cache service to flush] (attempts []); sinkhole: [STABLE STABLE STABLE] (attempts [STABLE ERROR STABLE STABLE]); coldstart: [STABLE STABLE STABLE] (attempts [STABLE STABLE STABLE])",
     "clean-py": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "coldstart": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "fanout": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
+    "coldstart": "PASS baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK]) note: PASS. Change: known trigger client_retry max 3 -\u003e 5 (half-load amplified offer 390/s vs ~200/s capacity). Run used rl-lb mem_limit 128m; OOM of target containers not checked for this run (docker events buffer rolled over). A rerun on the 512m harness was queued and cancelled by the MVP priority change.",
+    "fanout": "NOT_RUN baseline=[] trigger=[] (attempts: baseline=[] trigger=[]) note: Retuned (shard 1 ms per call in flight, baseline 18 -\u003e 28 rps, trigger 2.0x for 20 s; prior main run baseline was [STABLE, METASTABLE_STUCK, STABLE]) but never validated: waited in the slot queue until the MVP priority change stopped zoo work. No verdicts exist for the retuned target.",
     "gcspiral": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "herdlock": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
-    "liarhealth": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
+    "herdlock": "FAIL baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK]) note: FAIL (deterministic, wrong class). After retune (baseline 175 -\u003e 120 rps, 2 s proxy request budget, trigger 2.0x surge 30 s) the trigger gives METASTABLE_STUCK 3/3 instead of COLLAPSE_RECOVERED; baseline STABLE 3/3. Likely cause: abandoned /api and token calls still occupy idp slots, so the backlog built during a 2x surge never drains at 1.0x. Next step: smaller surge (1.4-1.5x at 120 rps) or bound the idp queue. Run used rl-lb mem_limit 512m; die events seen were compose teardown (exit 137 at down), no oom events.",
+    "liarhealth": "PASS baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK INCONCLUSIVE METASTABLE_STUCK]) note: PASS. Target unchanged. Earlier main INCONCLUSIVEs came from the old judge rule (any single tick with lag \u003e 2%); the current judge gates on offered-weighted mean lag. Run used rl-lb mem_limit 128m (before the 512m harness fix); OOM of target containers was not checked for this run (docker events buffer had rolled over).",
     "mailgate": "PASS baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[INCONCLUSIVE METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK])",
     "poolhog": "PASS baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK METASTABLE_STUCK METASTABLE_STUCK] (attempts: baseline=[STABLE STABLE STABLE] trigger=[METASTABLE_STUCK INCONCLUSIVE METASTABLE_STUCK INCONCLUSIVE METASTABLE_STUCK])",
     "retrystorm": "IN_PROGRESS baseline=[] trigger=[] (attempts: baseline=[] trigger=[])",
@@ -47,16 +47,24 @@
     "unboundq": "MISSING baseline=[] trigger=[] (attempts: baseline=[] trigger=[])"
   },
   "totals": {
+    "FAIL": 1,
     "IN_PROGRESS": 1,
-    "MISSING": 8,
-    "PASS": 6
+    "MISSING": 4,
+    "NOT_RUN": 1,
+    "PASS": 8
   },
   "targets": [
     {
       "target": "mailgate",
+      "name": "mailgate",
       "kind": "bug",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/mailgate.json",
+      "format": "target_doc",
+      "redline_commit": "0f2c7035f9d6bc90fe9b1b5b9ae6beb6d207fb75",
       "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
       "target_commit": "b46569c9b8df2d66a81f704578f8607eda7e31bd",
       "expected_verdict": "METASTABLE",
@@ -95,9 +103,15 @@
     },
     {
       "target": "retrystorm",
+      "name": "retrystorm",
       "kind": "bug",
       "state": "IN_PROGRESS",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
       "file": "results/zoo_validation/retrystorm.json",
+      "format": "target_doc",
+      "redline_commit": "007ff4b34403ce5af383b8872ee92fbd7c77e589",
       "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
       "target_commit": "0f2c7035f9d6bc90fe9b1b5b9ae6beb6d207fb75",
       "expected_verdict": "METASTABLE",
@@ -111,15 +125,25 @@
     },
     {
       "target": "stampede",
+      "name": "stampede",
       "kind": "",
       "state": "MISSING",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
       "file": "results/zoo_validation/stampede.json"
     },
     {
       "target": "poolhog",
+      "name": "poolhog",
       "kind": "bug",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/poolhog.json",
+      "format": "target_doc",
+      "redline_commit": "6d0dbf1cbc11a8f5444c8a994a5ddcc887bd3d7e",
       "harness_commit": "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1",
       "target_commit": "3ca47816831b0d3da64ff77a1b06dd1c99e78740",
       "expected_verdict": "COLLAPSE_RECOVERED",
@@ -161,15 +185,25 @@
     },
     {
       "target": "unboundq",
+      "name": "unboundq",
       "kind": "",
       "state": "MISSING",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
       "file": "results/zoo_validation/unboundq.json"
     },
     {
       "target": "sinkhole",
+      "name": "sinkhole",
       "kind": "bug",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/sinkhole.json",
+      "format": "target_doc",
+      "redline_commit": "56014c241a0fee2b3d216463382125184991c7ac",
       "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
       "target_commit": "3ca47816831b0d3da64ff77a1b06dd1c99e78740",
       "expected_verdict": "COLLAPSE_RECOVERED",
@@ -206,15 +240,55 @@
     },
     {
       "target": "coldstart",
-      "kind": "",
-      "state": "MISSING",
-      "file": "results/zoo_validation/coldstart.json"
+      "name": "coldstart",
+      "kind": "bug",
+      "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
+      "file": "results/zoo_validation/coldstart.json",
+      "format": "run_file",
+      "note": "PASS. Change: known trigger client_retry max 3 -\u003e 5 (half-load amplified offer 390/s vs ~200/s capacity). Run used rl-lb mem_limit 128m; OOM of target containers not checked for this run (docker events buffer rolled over). A rerun on the 512m harness was queued and cancelled by the MVP priority change.",
+      "redline_commit": "04731477a98e2c74fb8345867c7f877af032f010",
+      "expected_verdict": "METASTABLE_STUCK",
+      "accepted_verdicts": [
+        "METASTABLE_STUCK"
+      ],
+      "baseline_rps": 130,
+      "replicas": 6,
+      "baseline_verdicts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "baseline_attempts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "trigger_verdicts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK"
+      ],
+      "trigger_attempts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK"
+      ],
+      "finished_at": "2026-11-30T23:54:16Z"
     },
     {
       "target": "timeoutcascade",
+      "name": "timeoutcascade",
       "kind": "bug",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/timeoutcascade.json",
+      "format": "target_doc",
+      "redline_commit": "f65b1775321347da9fae8358ba2b3b3cdce4659a",
       "harness_commit": "0b8bf66165279af329fad141b9fd05d9bbb8c9ac",
       "target_commit": "b46569c9b8df2d66a81f704578f8607eda7e31bd",
       "expected_verdict": "COLLAPSE_RECOVERED",
@@ -247,33 +321,124 @@
     },
     {
       "target": "gcspiral",
+      "name": "gcspiral",
       "kind": "",
       "state": "MISSING",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
       "file": "results/zoo_validation/gcspiral.json"
     },
     {
       "target": "liarhealth",
-      "kind": "",
-      "state": "MISSING",
-      "file": "results/zoo_validation/liarhealth.json"
+      "name": "liarhealth",
+      "kind": "bug",
+      "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 3,
+      "baseline_stable_count": 3,
+      "file": "results/zoo_validation/liarhealth.json",
+      "format": "run_file",
+      "note": "PASS. Target unchanged. Earlier main INCONCLUSIVEs came from the old judge rule (any single tick with lag \u003e 2%); the current judge gates on offered-weighted mean lag. Run used rl-lb mem_limit 128m (before the 512m harness fix); OOM of target containers was not checked for this run (docker events buffer had rolled over).",
+      "redline_commit": "ddbd6771d75676745e3c839d875503f25911f8a5",
+      "expected_verdict": "METASTABLE",
+      "accepted_verdicts": [
+        "CRASH_LOOP",
+        "METASTABLE",
+        "METASTABLE_STUCK",
+        "METASTABLE_LOAD_RECOVERABLE"
+      ],
+      "baseline_rps": 90,
+      "replicas": 6,
+      "baseline_verdicts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "baseline_attempts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "trigger_verdicts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK"
+      ],
+      "trigger_attempts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "INCONCLUSIVE",
+        "METASTABLE_STUCK"
+      ],
+      "inconclusive_causes": [
+        "trigger seed 13: "
+      ],
+      "finished_at": "2026-12-01T00:02:16Z"
     },
     {
       "target": "fanout",
+      "name": "fanout",
       "kind": "",
-      "state": "MISSING",
-      "file": "results/zoo_validation/fanout.json"
+      "state": "NOT_RUN",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
+      "file": "results/zoo_validation/fanout.json",
+      "format": "not_run",
+      "note": "Retuned (shard 1 ms per call in flight, baseline 18 -\u003e 28 rps, trigger 2.0x for 20 s; prior main run baseline was [STABLE, METASTABLE_STUCK, STABLE]) but never validated: waited in the slot queue until the MVP priority change stopped zoo work. No verdicts exist for the retuned target."
     },
     {
       "target": "herdlock",
-      "kind": "",
-      "state": "MISSING",
-      "file": "results/zoo_validation/herdlock.json"
+      "name": "herdlock",
+      "kind": "bug",
+      "state": "FAIL",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 3,
+      "file": "results/zoo_validation/herdlock.json",
+      "format": "run_file",
+      "note": "FAIL (deterministic, wrong class). After retune (baseline 175 -\u003e 120 rps, 2 s proxy request budget, trigger 2.0x surge 30 s) the trigger gives METASTABLE_STUCK 3/3 instead of COLLAPSE_RECOVERED; baseline STABLE 3/3. Likely cause: abandoned /api and token calls still occupy idp slots, so the backlog built during a 2x surge never drains at 1.0x. Next step: smaller surge (1.4-1.5x at 120 rps) or bound the idp queue. Run used rl-lb mem_limit 512m; die events seen were compose teardown (exit 137 at down), no oom events.",
+      "redline_commit": "50d40f54fc841d49b9e54089557c055dcee838de",
+      "expected_verdict": "COLLAPSE_RECOVERED",
+      "accepted_verdicts": [
+        "COLLAPSE_RECOVERED"
+      ],
+      "baseline_rps": 120,
+      "replicas": 6,
+      "baseline_verdicts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "baseline_attempts": [
+        "STABLE",
+        "STABLE",
+        "STABLE"
+      ],
+      "trigger_verdicts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK"
+      ],
+      "trigger_attempts": [
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK",
+        "METASTABLE_STUCK"
+      ],
+      "finished_at": "2026-12-01T01:17:49Z"
     },
     {
       "target": "clean-go",
+      "name": "clean-go",
       "kind": "control",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/clean-go.json",
+      "format": "target_doc",
+      "redline_commit": "8bd55db3b5d16dd115afdded2f90298da84c03bd",
       "harness_commit": "48b3ff752a8925bab0ea7ea25f0ec3670ea1f405",
       "target_commit": "3ca47816831b0d3da64ff77a1b06dd1c99e78740",
       "expected_verdict": "STABLE",
@@ -303,9 +468,15 @@
     },
     {
       "target": "clean-node",
+      "name": "clean-node",
       "kind": "control",
       "state": "PASS",
+      "pass": true,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 3,
       "file": "results/zoo_validation/clean-node.json",
+      "format": "target_doc",
+      "redline_commit": "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1",
       "harness_commit": "7ea66c07ced0f530dbcfa81cda3a54d8fbfeaeb1",
       "target_commit": "3ca47816831b0d3da64ff77a1b06dd1c99e78740",
       "expected_verdict": "STABLE",
@@ -335,8 +506,12 @@
     },
     {
       "target": "clean-py",
+      "name": "clean-py",
       "kind": "",
       "state": "MISSING",
+      "pass": false,
+      "trigger_matched_count": 0,
+      "baseline_stable_count": 0,
       "file": "results/zoo_validation/clean-py.json"
     }
   ]

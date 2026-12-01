@@ -19,7 +19,7 @@ This is how Redline works on `main` for the `v0.1.0` MVP. Every rule names the f
          -> web app (redline serve), CI gate (redline check), MCP server (redline mcp)
 ```
 
-- **CLI and engine**: `cmd/redline`. `run.go` wires the state machine, `stages.go` holds BASELINE through REPORT, `protocol.go` runs one experiment, `teststage.go` applies the confirmation rule and the search methods, `trace.go` does TRACE and VERIFY, `fix.go` does FIX, `fleet.go` and `toxiproxy.go` build the fleet, `loadgen.go` runs the generator container, `imagecache.go` reuses images.
+- **CLI and engine**: `cmd/redline`. `run.go` wires the state machine, `stages.go` holds BASELINE through REPORT, `protocol.go` runs one experiment, `teststage.go` applies the confirmation rule and the search methods, `trace.go` does TRACE and VERIFY, `fix.go` does FIX with `fixcheck.go` for the per-language patch check, `fleet.go` and `toxiproxy.go` build the fleet, `loadgen.go` runs the generator container, `imagecache.go` reuses images.
 - **Load balancer**: `cmd/rl-lb`, a Go reverse proxy in a container. Policies `round_robin`, `least_conn`, `random`; optional passive ejection and active health checks; per-try upstream timeout; optional retry on the next upstream; a 502 on upstream failure; per-upstream counters at `/_lb/stats`; config replaced at run time (lever L12).
 - **Traffic generator**: `cmd/rl-load`, open loop. Arrivals follow a Poisson schedule at the target rate and never wait for responses, so a slow service cannot slow the offered load down. It models client timeouts and retries, fills request templates from seeded generators, and writes a per-request record log and a per-second aggregate.
 - **Judge**: `internal/judge` (`judge.go` classifier, `config.go` thresholds loader, `attribution.go` mechanism signals).
@@ -164,15 +164,31 @@ All methods share the protocol, the judge, the run budget, and the confirmation 
 
 ## Fixer and the accept rule (Section 13)
 
-`cmd/redline/fix.go`, `internal/agents/fixer_agent.go`, `internal/fixer/fixer.go`.
+<!-- inputs: fix_attempts=3, startup_wait_s=90, verify_repeats=3, retrace_steps=2, trace_step_div=4 -->
 
-1. The investigation already works on a private copy in `runs/<id>/worktree` (a plain copy, not a git worktree).
-2. The Fixer sees the confirmed hypothesis and the full text of up to 3 files its evidence cites, and returns at most 4 exact find and replace edits (small local models rarely write a diff that applies). Redline applies them and writes the unified diff as `fix.patch`.
-3. **Validate and retry.** If the output is not valid JSON, the edits do not apply, they change nothing, or the rebuild fails, the original files are restored and the error text goes back to the Fixer for one more attempt. Two failed attempts record the fix as failed.
-4. After a successful build the fleet is recreated, and the fix is recorded failed if the entry does not answer HTTP within 90 s. That startup failure is not retried today.
-5. VERIFY (`verify` in `trace.go`, `fixer.Decide`): rerun the confirming experiment 3 times (any bad repeat rejects); compare baseline windows before and after (goodput may not drop by more than 2%, p99 may not rise by more than 10%); re-trace the most sensitive lever one step past the confirming value (the edge must move by at least one step). Accept only if all hold. Redline never pushes a patch anywhere.
+`cmd/redline/fix.go` (FIX), `cmd/redline/fixcheck.go` (the language check), `internal/agents/fixer_agent.go` (prompt, schema, edit application), `cmd/redline/trace.go` (`verify`), `internal/fixer/fixer.go` (`Decide`).
 
-**Not on `main` yet.** A pre-build syntax check of the patched files (per language, inside a throwaway container) with its output fed back for the retry is in progress on a separate branch. Until it merges, a patch that breaks syntax is caught by the build or the startup probe instead.
+1. The investigation already works on a private copy in `runs/<id>/worktree` (a plain copy, not a git worktree). A redo of FIX first restores any file an earlier FIX patched (originals are kept in `runs/<id>/fix.orig`) and deletes stale `fix.patch` and `fix.attempt-*.patch` files, so every FIX starts from the unfixed code.
+2. The Fixer sees the confirmed hypothesis and the full, line-numbered text of up to 3 files its evidence cites, and returns at most 4 edits. The preferred edit names a line range and gives the new text for it (small local models rarely copy a block verbatim, and a find text with `...` elision never matches); exact find and replace edits are still accepted. Overlapping ranges are an error. If a range edit repeats the line just outside its range as its first or last line, the duplicate is dropped. Edits that introduce a secret are refused.
+3. **Validate and retry, up to 3 attempts** (`fixMaxAttempts`). An attempt fails, and its error text goes back to the Fixer for the next attempt, when:
+   - the output is not valid JSON for the schema, or an edit does not apply;
+   - the edits change nothing, or change only whitespace and indentation (`whitespaceOnly`);
+   - the language check fails. Each changed file is checked inside a throwaway container built from the image the target's own Dockerfile uses, with no network: `node --check` for JavaScript, `python -m py_compile` for Python, `go vet ./...` in the file's module for Go. The exact checker output plus the patched lines around the error go back. If no suitable image is present locally the check is skipped and recorded as skipped; checks never pull;
+   - the rebuild fails (the build log tail goes back);
+   - the recreated fleet does not come up, or the entry does not answer HTTP within 90 s (container status and a log tail go back). This catches patches that pass the syntax check but break startup, such as a module that returns before it listens.
+
+   Every failed attempt restores the original files. Each attempt's diff is kept as `fix.attempt-<n>.patch`, and the applied one as `fix.patch`. After 3 failures FIX is recorded failed and the fleet is rebuilt on the unfixed code.
+4. **VERIFY** (`verify` in `trace.go`). Rerun the confirming experiment up to 3 times on the fixed build (seeds 201 to 203):
+   - **Any failure class rejects.** A repeat that is COLLAPSE_RECOVERED, CRASH_LOOP, or either METASTABLE class counts as bad whatever the hypothesis predicted (`verifyBad`), and one bad repeat stops VERIFY with a rejection.
+   - **INCONCLUSIVE never passes.** An INCONCLUSIVE repeat stops VERIFY and the fix is not accepted, because the measurement cannot be trusted.
+   - Compare baseline windows: the median baseline goodput and p99 of the verify repeats against the confirming trials. Goodput may not drop by more than 2% and p99 may not rise by more than 10%; improvements never count against a fix.
+   - Re-trace the most sensitive traced lever on the fixed build, up to 2 steps past the confirming value (one step is a quarter of the distance from the harmless end to the confirming value). The fixed service must stay non-bad at least one step past the old edge.
+   - `fixer.Decide` accepts only if all of these hold and all 3 repeats ran. Redline never pushes a patch anywhere.
+5. The Fixer, Analyst, and Reporter may use a different local model from the suspects (`REDLINE_POST_MODEL`, with time windows in `REDLINE_MODEL_WINDOWS` and a fallback in `REDLINE_POST_FALLBACK`). For the agent methods, the first Fixer proposal is made right after TEST (`proposeEarly`, with its own apply and language-check retries) so it lands inside a model window; FIX still applies, checks, builds, and probes it before anything is deployed.
+
+**What the accept rule does not prove.** VERIFY measures whether the bad verdict is gone without regressing the baseline. It does not check that the patch addresses the cited mechanism. On `timeoutcascade` an accepted patch removes the service's concurrency cap, which passes the rule but is not a fix I would ship (`results/S_engine_detection.json`). A semantic check of the patch against the hypothesis is future work.
+
+**History.** Before commit `a21e143`, VERIFY counted only the predicted class as bad, so a CRASH_LOOP repeat did not reject a fix for a METASTABLE prediction, and a whitespace-only `mailgate` patch was accepted. The false accept is kept as evidence in `results/demo_runs/mailgate/team/`.
 
 ## Answer-key hygiene and integrity
 
