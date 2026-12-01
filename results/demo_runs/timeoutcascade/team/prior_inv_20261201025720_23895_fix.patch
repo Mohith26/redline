@@ -1,0 +1,15 @@
+--- a/src/back/server.js
++++ b/src/back/server.js
+@@ -13,6 +13,12 @@
+     return Promise.resolve();
+   }
+   return new Promise((resolve) => waiting.push(resolve));
++} {
++  if (busy < SLOTS) {
++    busy += 1;
++    return Promise.resolve();
++  }
++  return new Promise((resolve) => waiting.push(resolve));
+ }
+ 
+ function release() {

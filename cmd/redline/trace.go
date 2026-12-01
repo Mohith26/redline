@@ -403,7 +403,11 @@ func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 		vr.Trials = append(vr.Trials, t.N)
 		g0s = append(g0s, t.Verdict.Metrics.G0)
 		p0s = append(p0s, t.Verdict.Metrics.P0MS)
-		if isBadFor(t.Verdict.Class, h.PredictedVerdict) {
+		if t.Verdict.Class == judge.Inconclusive {
+			vr.Reason = fmt.Sprintf("verify repeat %d was INCONCLUSIVE (measurement not trustworthy); fix not accepted", i+1)
+			return vr
+		}
+		if verifyBad(t.Verdict.Class, h.PredictedVerdict) {
 			vr.BadRepeats++
 			break // one bad repeat already rejects
 		}
@@ -452,7 +456,7 @@ func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 			}
 			vr.Trials = append(vr.Trials, t.N)
 			vr.RetraceProbe, vr.RetraceVerdict = probe, string(t.Verdict.Class)
-			if isBadFor(t.Verdict.Class, h.PredictedVerdict) {
+			if t.Verdict.Class == judge.Inconclusive || verifyBad(t.Verdict.Class, h.PredictedVerdict) {
 				break
 			}
 			vr.EdgeAfterLowerBound = probe
@@ -463,6 +467,14 @@ func (rc *runCtx) verify(ctx context.Context) verifyRecord {
 	ev.Repeats = vr.Repeats
 	vr.Accepted, vr.Reason = fixer.Decide(ev, fixer.DefaultLimits())
 	return vr
+}
+
+// verifyBad is stricter than the TEST match: after a fix, the service must
+// not fail at all at the confirming trigger, so any failure class (collapse,
+// crash loop, metastable) counts, not only the predicted one. A fix that
+// turns a metastable failure into a crash loop is not a fix.
+func verifyBad(got judge.Class, predicted string) bool {
+	return isBadFor(got, predicted) || got == judge.CollapseRecovered || got == judge.CrashLoop || judge.IsMetastable(got)
 }
 
 // mostSensitive returns the traced lever with the largest margin.

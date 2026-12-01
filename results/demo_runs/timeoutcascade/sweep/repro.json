@@ -1,0 +1,150 @@
+{
+  "confirming_trial": {
+    "n": 2,
+    "kind": "screen",
+    "hypothesis_id": "hyp_sweep_00_a4773745",
+    "seed": 11,
+    "trigger_on": true,
+    "surge": 1.64,
+    "load_L": 1,
+    "started_at": "2026-11-30T22:58:46.924938Z",
+    "load_t0": "2026-11-30T22:58:50.60743Z",
+    "trigger_s": 43,
+    "trigger": {
+      "load": 1.64,
+      "duration_s": 43
+    },
+    "env": {
+      "cpu_cores": [
+        2
+      ],
+      "client_retry": {
+        "max": 1,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "round_robin"
+    },
+    "verdict": {
+      "Class": "COLLAPSE_RECOVERED",
+      "Thresholds": {
+        "StableFrac": 0.9,
+        "CollapseFrac": 0.5,
+        "CollapseWinS": 5,
+        "RecoveryFrac": 0.9,
+        "BaselineCVMax": 0.05,
+        "GeneratorLagMax": 0.02,
+        "HysteresisFrac": 0.9
+      },
+      "Metrics": {
+        "G0": 1,
+        "P0MS": 43.813,
+        "BaselineCV": 0,
+        "MinGTrigger": 0,
+        "DurationCollapsedS": 47,
+        "GRec": 1,
+        "HysteresisRecovered": false,
+        "GeneratorLagMax": 0.014285714285714285,
+        "GeneratorLagMean": 0.00020120724346076458
+      },
+      "Reason": "collapsed during trigger window but recovered"
+    },
+    "events": [
+      {
+        "at_s": 0.6,
+        "wall_time": "2026-11-30T22:58:50.421033Z",
+        "id": "L3",
+        "name": "cpu_cores",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 0.6,
+        "wall_time": "2026-11-30T22:58:50.421064Z",
+        "id": "L11",
+        "name": "client_retry",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 0.6,
+        "wall_time": "2026-11-30T22:58:50.423602Z",
+        "id": "L12",
+        "name": "lb_policy",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 36,
+        "wall_time": "2026-11-30T22:59:26.609629Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "surge 1.64x"
+      },
+      {
+        "at_s": 79,
+        "wall_time": "2026-11-30T23:00:09.612257Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "back to L 1.00x"
+      }
+    ],
+    "timeseries": "/tmp/rl-detect/runs/inv_20261130225643_93034/trials/002-screen.json",
+    "wall_s": 152,
+    "hysteresis_probe": false,
+    "entry_restarts": 0
+  },
+  "env": {
+    "cpu_cores": [
+      2
+    ],
+    "client_retry": {
+      "max": 1,
+      "backoff": "none",
+      "timeout_ms": 1000
+    },
+    "lb_policy": "round_robin"
+  },
+  "expected_verdict": "COLLAPSE_RECOVERED",
+  "how_to_rerun": "redline run /Users/mohithgajjela/redline-detect/bench/targets/timeoutcascade --profile fast --method sweep (the trigger above is applied by TEST)",
+  "scenario": {
+    "arrival_seed": 11,
+    "client_retry": {
+      "backoff": "none",
+      "max": 1,
+      "timeout_ms": 1000
+    },
+    "duration": "136s",
+    "mix": {
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/",
+          "weight": 1
+        }
+      ]
+    },
+    "rate": {
+      "kind": "constant",
+      "start": 140
+    },
+    "slo_ms": 500,
+    "target": "http://127.0.0.1:\u003centry port\u003e",
+    "template_seed": 56998
+  },
+  "schedule": {
+    "profile": "fast",
+    "recovery_rate_rps": 140,
+    "surge_rate_rps": 229.6,
+    "trigger_off_at_s": 67,
+    "trigger_on_at_s": 24
+  },
+  "trigger": {
+    "load": 1.64,
+    "duration_s": 43
+  }
+}

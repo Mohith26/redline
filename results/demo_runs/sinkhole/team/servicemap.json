@@ -1,0 +1,18 @@
+{
+  "services": [
+    {
+      "name": "node",
+      "replicas": 1,
+      "port": 0,
+      "lang": "unknown"
+    },
+    {
+      "name": "go",
+      "replicas": 1,
+      "port": 0,
+      "lang": "go"
+    }
+  ],
+  "edges": null,
+  "routes": null
+}

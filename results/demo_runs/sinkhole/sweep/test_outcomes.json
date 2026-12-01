@@ -1,0 +1,79 @@
+[
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_sweep_03_57b69ebb",
+        "author": "search.sweep",
+        "class": "other",
+        "mechanism": "Search point sampled from the restart_wave region of the lever space; no causal model.",
+        "evidence": null,
+        "env": {
+          "cpu_cores": [
+            2
+          ],
+          "client_retry": {
+            "max": 3,
+            "backoff": "none",
+            "timeout_ms": 1000
+          },
+          "lb_policy": "least_conn"
+        },
+        "trigger": {
+          "load": 1.85,
+          "restart_wave": 3,
+          "duration_s": 49
+        },
+        "predicted_verdict": "COLLAPSE_RECOVERED",
+        "signals": null,
+        "falsifier": "The point does not tip the service.",
+        "prior": 0.1
+      },
+      "source": "search.sweep"
+    },
+    "effective_hypothesis": {
+      "id": "hyp_sweep_03_57b69ebb",
+      "author": "search.sweep",
+      "class": "other",
+      "mechanism": "Search point sampled from the restart_wave region of the lever space; no causal model.",
+      "evidence": null,
+      "env": {
+        "cpu_cores": [
+          2
+        ],
+        "client_retry": {
+          "max": 3,
+          "backoff": "none",
+          "timeout_ms": 1000
+        },
+        "lb_policy": "least_conn"
+      },
+      "trigger": {
+        "load": 1.85,
+        "restart_wave": 3,
+        "duration_s": 49
+      },
+      "predicted_verdict": "COLLAPSE_RECOVERED",
+      "signals": null,
+      "falsifier": "The point does not tip the service.",
+      "prior": 0.1
+    },
+    "status": "CONFIRMED_UNEXPLAINED",
+    "reason": "bad 2/2 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data",
+    "own_trigger": {
+      "bad": 2,
+      "runs": 2,
+      "trials": [
+        5,
+        6
+      ]
+    },
+    "control_stable": 2,
+    "control_runs": 2,
+    "control_trials": [
+      7,
+      8
+    ],
+    "confirmed_at": "own",
+    "runs_used_before": 4
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "tag": "tc-sweep",
+    "target": "timeoutcascade",
+    "method": "sweep",
+    "llm": "none",
+    "rc": 0,
+    "wall_s": 899,
+    "investigation_id": "inv_20261130225643_93034",
+    "command": "redline run bench/targets/timeoutcascade --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 110m --detect-only",
+    "engine_commit": "31a25f9",
+    "finished": "Mon Nov 30 18:11:41 EST 2026"
+  }
+]

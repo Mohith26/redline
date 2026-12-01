@@ -1,0 +1,24 @@
+{
+  "Class": "STABLE",
+  "Thresholds": {
+    "StableFrac": 0.9,
+    "CollapseFrac": 0.5,
+    "CollapseWinS": 5,
+    "RecoveryFrac": 0.9,
+    "BaselineCVMax": 0.05,
+    "GeneratorLagMax": 0.02,
+    "HysteresisFrac": 0.9
+  },
+  "Metrics": {
+    "G0": 1,
+    "P0MS": 41.674,
+    "BaselineCV": 0,
+    "MinGTrigger": 1,
+    "DurationCollapsedS": 0,
+    "GRec": 1,
+    "HysteresisRecovered": false,
+    "GeneratorLagMax": 0,
+    "GeneratorLagMean": 0
+  },
+  "Reason": "min trigger goodput above stable threshold"
+}

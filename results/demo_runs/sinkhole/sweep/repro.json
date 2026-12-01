@@ -1,0 +1,159 @@
+{
+  "confirming_trial": {
+    "n": 5,
+    "kind": "screen",
+    "hypothesis_id": "hyp_sweep_03_57b69ebb",
+    "seed": 11,
+    "trigger_on": true,
+    "surge": 1,
+    "load_L": 1.85,
+    "started_at": "2026-11-30T22:40:46.4717Z",
+    "load_t0": "2026-11-30T22:41:05.327057Z",
+    "trigger_s": 49,
+    "trigger": {
+      "load": 1.85,
+      "restart_wave": 3,
+      "duration_s": 49
+    },
+    "env": {
+      "cpu_cores": [
+        2
+      ],
+      "client_retry": {
+        "max": 3,
+        "backoff": "none",
+        "timeout_ms": 1000
+      },
+      "lb_policy": "least_conn"
+    },
+    "verdict": {
+      "Class": "COLLAPSE_RECOVERED",
+      "Thresholds": {
+        "StableFrac": 0.9,
+        "CollapseFrac": 0.5,
+        "CollapseWinS": 5,
+        "RecoveryFrac": 0.9,
+        "BaselineCVMax": 0.05,
+        "GeneratorLagMax": 0.02,
+        "HysteresisFrac": 0.9
+      },
+      "Metrics": {
+        "G0": 1,
+        "P0MS": 121.421,
+        "BaselineCV": 0,
+        "MinGTrigger": 0.11715481171548117,
+        "DurationCollapsedS": 14,
+        "GRec": 1,
+        "HysteresisRecovered": false,
+        "GeneratorLagMax": 0.004219409282700422,
+        "GeneratorLagMean": 0.00002919793278635872
+      },
+      "Reason": "collapsed during trigger window but recovered"
+    },
+    "events": [
+      {
+        "at_s": 0.5,
+        "wall_time": "2026-11-30T22:41:05.20543Z",
+        "id": "L3",
+        "name": "cpu_cores",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 0.5,
+        "wall_time": "2026-11-30T22:41:05.20544Z",
+        "id": "L11",
+        "name": "client_retry",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 0.5,
+        "wall_time": "2026-11-30T22:41:05.206797Z",
+        "id": "L12",
+        "name": "lb_policy",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 24,
+        "wall_time": "2026-11-30T22:41:29.32977Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "L 1.85x (vulnerable window)"
+      },
+      {
+        "at_s": 36.4,
+        "wall_time": "2026-11-30T22:41:41.741163Z",
+        "id": "L9",
+        "name": "restart_wave",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 85,
+        "wall_time": "2026-11-30T22:42:30.32848Z",
+        "id": "L9",
+        "name": "restart_wave",
+        "action": "revert",
+        "ok": true
+      }
+    ],
+    "timeseries": "/tmp/rl-detect/runs/inv_20261130223029_52897/trials/005-screen.json",
+    "wall_s": 183,
+    "hysteresis_probe": false,
+    "entry_restarts": 0
+  },
+  "env": {
+    "cpu_cores": [
+      2
+    ],
+    "client_retry": {
+      "max": 3,
+      "backoff": "none",
+      "timeout_ms": 1000
+    },
+    "lb_policy": "least_conn"
+  },
+  "expected_verdict": "COLLAPSE_RECOVERED",
+  "how_to_rerun": "redline run /Users/mohithgajjela/redline-detect/bench/targets/sinkhole --profile fast --method sweep (the trigger above is applied by TEST)",
+  "scenario": {
+    "arrival_seed": 11,
+    "client_retry": {
+      "backoff": "none",
+      "max": 3,
+      "timeout_ms": 1000
+    },
+    "duration": "152s",
+    "mix": {
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/",
+          "weight": 1
+        }
+      ]
+    },
+    "rate": {
+      "kind": "constant",
+      "start": 120
+    },
+    "slo_ms": 300,
+    "target": "http://127.0.0.1:\u003centry port\u003e",
+    "template_seed": 56998
+  },
+  "schedule": {
+    "profile": "fast",
+    "recovery_rate_rps": 120,
+    "surge_rate_rps": 222,
+    "trigger_off_at_s": 73,
+    "trigger_on_at_s": 24
+  },
+  "trigger": {
+    "load": 1.85,
+    "restart_wave": 3,
+    "duration_s": 49
+  }
+}

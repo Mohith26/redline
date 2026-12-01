@@ -1,0 +1,1204 @@
+{
+  "candidates": 6,
+  "code_access": "full",
+  "edge_map": "/tmp/rl-detect/runs/inv_20261201030519_31364/edge_map.json",
+  "finding_hypothesis": {
+    "id": "hyp_lock_contention_core_scaling_b17421e7",
+    "author": "suspect.lock_contention_core_scaling",
+    "class": "lock_contention_core_scaling",
+    "mechanism": "The `sync.Mutex` `sessionsMu` is held during HTTP requests to the mailbox service, leading to contention as the number of concurrent requests increases.",
+    "evidence": [
+      {
+        "file": "src/gateway/main.go",
+        "line": 22,
+        "quote": "var sessionsMu sync.Mutex"
+      },
+      {
+        "file": "src/gateway/main.go",
+        "line": 45,
+        "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+      },
+      {
+        "file": "src/gateway/main.go",
+        "line": 119,
+        "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(...), nil); ... httpClient.Do(req); ... }"
+      }
+    ],
+    "env": {
+      "cpu_cores": [
+        8
+      ]
+    },
+    "trigger": {
+      "load": 1.5,
+      "capacity_loss": {
+        "n": 2,
+        "mode": "hang"
+      },
+      "duration_s": 60
+    },
+    "predicted_verdict": "METASTABLE",
+    "signals": [
+      "Increased latency",
+      "502 Bad Gateway errors"
+    ],
+    "falsifier": "Remove the `sync.Mutex` and observe if the issue persists.",
+    "prior": 0.3
+  },
+  "finding_path": "/tmp/rl-detect/runs/inv_20261201030519_31364/finding-find_inv_20261201030519_31364.json",
+  "fix": {
+    "status": "applied",
+    "reason": "Correct the variable declaration in the NewRequest call to avoid the go vet error.",
+    "source": "llm.ollama",
+    "patch": "/tmp/rl-detect/runs/inv_20261201030519_31364/fix.patch",
+    "files": [
+      "src/gateway/main.go"
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "rationale": "Move the lock acquisition and release inside the getSession function to ensure it is not held during HTTP requests to the mailbox service.",
+        "edits": [
+          {
+            "file": "src/gateway/main.go",
+            "start_line": 49,
+            "end_line": 62,
+            "replace": "func getSession(user string) (*Session, error) {\n    sessionsMu.Lock()\n    defer sessionsMu.Unlock()\n    s, ok := sessions[user]\n    if !ok || time.Now().After(s.Expires) {\n        s = \u0026Session{User: user, Expires: time.Now().Add(5 * time.Minute)}\n        sessions[user] = s\n    }\n    next := nonceCtr + 1\n    if err := registerNonce(user, next); err != nil {\n        return nil, err\n    }\n    nonceCtr = next\n    s.Nonce = next\n    return s, nil\n}"
+          }
+        ],
+        "error": "your edit changed only whitespace or indentation, which does not change behavior; change the code that causes the mechanism",
+        "tokens": 2947
+      },
+      {
+        "n": 2,
+        "rationale": "Replace `httpClient.Do(req)` with `http.NewRequest` to avoid holding the mutex during the HTTP request, which reduces lock contention.",
+        "edits": [
+          {
+            "file": "src/gateway/main.go",
+            "start_line": 118,
+            "end_line": 118,
+            "replace": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), bytesReader(body))"
+          }
+        ],
+        "check": "go vet ./... in src/gateway: FAILED",
+        "error": "check failed (go vet ./... in src/gateway):\n# mailgate/gateway\n# [mailgate/gateway]\nvet: ./main.go:118:8: no new variables on left side of :=\nYour patched src/gateway/main.go around line 118 (numbered):\n 111| \t}\n 112| \ts, err := getSession(user)\n 113| \tif err != nil {\n 114| \t\thttp.Error(w, \"session\", 502)\n 115| \t\treturn\n 116| \t}\n 117| \treq, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), nil)\n 118| req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), bytesReader(body))\n 119| \treq.Header.Set(\"Content-Type\", \"application/json\")\n 120| \tresp, err := httpClient.Do(req)\n 121| \tif err != nil {\n 122| \t\thttp.Error(w, \"upstream\", 502)\n 123| \t\treturn\n 124| \t}\n",
+        "tokens": 2886
+      },
+      {
+        "n": 3,
+        "rationale": "Correct the variable declaration in the NewRequest call to avoid the go vet error.",
+        "edits": [
+          {
+            "file": "src/gateway/main.go",
+            "start_line": 117,
+            "end_line": 118,
+            "replace": " 117|  req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), bytesReader(body))"
+          }
+        ],
+        "check": "go vet ./... in src/gateway: ok",
+        "tokens": 3146
+      }
+    ],
+    "build_wall_s": 4.6471085
+  },
+  "inconclusive_trials": 0,
+  "investigation_id": "inv_20261201030519_31364",
+  "llm": "ollama",
+  "llm_calls": 39,
+  "llm_errors": 0,
+  "llm_tokens": 63521,
+  "llm_totals": {
+    "calls": 5,
+    "completion_tokens": 613,
+    "prompt_tokens": 9320,
+    "total_tokens": 9933,
+    "usd": 0,
+    "wall_ms": 6686
+  },
+  "method": "team",
+  "model": "qwen2.5:7b",
+  "model_calls": [
+    {
+      "role": "cartographer",
+      "ok": true,
+      "dropped": "cartographer added 1 knob(s)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.retry_timeout",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "retry_timeout",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.cache_stampede",
+      "ok": true,
+      "hypothesis_id": "hyp_cache_stampede",
+      "class": "cache_stampede",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.pools_queues",
+      "ok": false,
+      "error": "agents: citation check: quote \"func getSession(user string) (*Session, error) { sessionsMu.Lock(); defer sessionsMu.Unlock(); s, ok := sessions[user]; if !ok || time.Now().After(s.Expires) { s = \u0026Session{User: user, Expires: time.Now().Add(5 * time.Minute)}; sessions[user] = s; } next := nonceCtr + 1; if err := registerNonce(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\" not found near src/gateway/main.go:171",
+      "dropped": "invalid output dropped (citation check)",
+      "schema_ok": true,
+      "citation_ok": false,
+      "citation_exact": false,
+      "raw_tail": "e(user, next); err != nil { return nil, err; } nonceCtr = next; s.Nonce = next; return s, nil; }\"}],\"falsifier\":\"Increase the max_idle_connections and max_idle_connections_per_host values, or decrease the idle_connection_timeout value to allow more connections to be reused and reduce the likelihood of connection pool exhaustion.\",\"id\":\"hyp_001\",\"mechanism\":\"HTTP client connection pool exhaustion\",\"predicted_verdict\":\"DEGRADED_RECOVERED\",\"prior\":0.3,\"signals\":[\"HTTP 502 errors\",\"Increased latency for requests to /inbox, /send, and /search\"],\"trigger\":{\"concurrent_requests\":128,\"duration_s\":60}}",
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.lock_core",
+      "ok": true,
+      "hypothesis_id": "hyp_lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.memory_gc",
+      "ok": true,
+      "hypothesis_id": "hyp_memory_gc",
+      "class": "memory_gc",
+      "dropped": "predicted_verdict STABLE contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.lb_failover",
+      "ok": true,
+      "hypothesis_id": "hyp_lb_sinkhole",
+      "class": "lb_failover",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "suspect.recovery",
+      "ok": true,
+      "hypothesis_id": "hyp_001",
+      "class": "recovery_backlog",
+      "dropped": "predicted_verdict DEGRADED_RECOVERED contradicts a failure hypothesis; treated as unset (METASTABLE)",
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": true,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "planner",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false,
+      "recorded_at": "2026-11-30T21:00:53-05:00"
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    },
+    {
+      "role": "analyst",
+      "ok": true,
+      "schema_ok": true,
+      "citation_ok": true,
+      "citation_exact": false
+    },
+    {
+      "role": "reporter",
+      "ok": false,
+      "error": "intro introduced numbers not in its inputs: [60 1.5 502]",
+      "schema_ok": false,
+      "citation_ok": false,
+      "citation_exact": false
+    }
+  ],
+  "num_ctx": 4096,
+  "outcomes": [
+    {
+      "class": "retry_timeout",
+      "control_runs": 0,
+      "control_stable": 0,
+      "escalation_bad": 1,
+      "escalation_runs": 3,
+      "hypothesis_id": "hyp_001_6134051a",
+      "own_bad": 0,
+      "own_runs": 3,
+      "reason": "bad 0/3 at own trigger, 1/3 at escalation",
+      "signals": null,
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "UNRESOLVED"
+    },
+    {
+      "class": "lb_failover",
+      "control_runs": 0,
+      "control_stable": 0,
+      "escalation_bad": 0,
+      "escalation_runs": 3,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+      "own_bad": 0,
+      "own_runs": 3,
+      "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+      "signals": null,
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "REFUTED"
+    },
+    {
+      "class": "recovery_backlog",
+      "control_runs": 0,
+      "control_stable": 0,
+      "escalation_bad": 0,
+      "escalation_runs": 3,
+      "hypothesis_id": "hyp_001_c42c4ac7",
+      "own_bad": 0,
+      "own_runs": 3,
+      "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+      "signals": null,
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "REFUTED"
+    },
+    {
+      "class": "cache_stampede",
+      "control_runs": 0,
+      "control_stable": 0,
+      "escalation_bad": 0,
+      "escalation_runs": 3,
+      "hypothesis_id": "hyp_cache_stampede_c671305e",
+      "own_bad": 0,
+      "own_runs": 3,
+      "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+      "signals": null,
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "REFUTED"
+    },
+    {
+      "class": "lock_contention_core_scaling",
+      "control_runs": 2,
+      "control_stable": 2,
+      "escalation_bad": 0,
+      "escalation_runs": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "own_bad": 2,
+      "own_runs": 4,
+      "reason": "bad 2/4 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data",
+      "signals": [
+        {
+          "signal": "Increased latency",
+          "seen": false,
+          "detail": "unknown signal"
+        },
+        {
+          "signal": "502 Bad Gateway errors",
+          "seen": false,
+          "detail": "unknown signal"
+        }
+      ],
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "CONFIRMED_UNEXPLAINED"
+    },
+    {
+      "class": "memory_gc",
+      "control_runs": 0,
+      "control_stable": 0,
+      "escalation_bad": 0,
+      "escalation_runs": 0,
+      "hypothesis_id": "hyp_memory_gc_c73a151e",
+      "own_bad": 0,
+      "own_runs": 2,
+      "reason": "run budget ended before the candidate was decided",
+      "signals": null,
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "status": "UNRESOLVED"
+    }
+  ],
+  "post_model": "qwen2.5:7b",
+  "profile": "fast",
+  "redline_tuple": {
+    "capacity_loss": 2,
+    "client_retry_max": 3,
+    "cpu_cores": 8,
+    "duration_s": 60,
+    "load": 1.5
+  },
+  "replay_path": "/tmp/rl-detect/runs/inv_20261201030519_31364/finding-find_inv_20261201030519_31364.replay.json.gz",
+  "run_budget": 30,
+  "runs_to_first_confirmation": 28,
+  "safe_neighbor": {
+    "capacity_loss": 1,
+    "duration_s": 53,
+    "load": 1.4375
+  },
+  "security_notes": [],
+  "seed": 1,
+  "status": "CONFIRMED_UNEXPLAINED",
+  "suspect_prompt_version": "v4",
+  "target": "mailgate",
+  "test_runs_used": 52,
+  "thresholds": {
+    "StableFrac": 0.9,
+    "CollapseFrac": 0.5,
+    "CollapseWinS": 5,
+    "RecoveryFrac": 0.9,
+    "BaselineCVMax": 0.05,
+    "GeneratorLagMax": 0.02,
+    "HysteresisFrac": 0.9
+  },
+  "thresholds_source": "/Users/mohithgajjela/redline-detect2/configs/judge.yaml",
+  "total_trials": 55,
+  "trials": [
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "baseline",
+      "kind": "baseline",
+      "min_g_trigger": 1,
+      "n": 1,
+      "seed": 1,
+      "surge": 1,
+      "trigger_s": 30,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 2,
+      "seed": 11,
+      "surge": 1.6,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 189
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 3,
+      "seed": 12,
+      "surge": 1.6,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 129
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 4,
+      "seed": 13,
+      "surge": 1.6,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 107
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a_esc",
+      "kind": "escalation",
+      "min_g_trigger": 1,
+      "n": 5,
+      "seed": 21,
+      "surge": 2,
+      "trigger_s": 15,
+      "verdict": "STABLE",
+      "wall_s": 99
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0,
+      "n": 6,
+      "seed": 22,
+      "surge": 2,
+      "trigger_s": 15,
+      "verdict": "DEGRADED_RECOVERED",
+      "wall_s": 79
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_6134051a_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0,
+      "n": 7,
+      "seed": 23,
+      "surge": 2,
+      "trigger_s": 15,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 80
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 8,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+      "kind": "trigger",
+      "min_g_trigger": 0.987,
+      "n": 9,
+      "seed": 12,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 199
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 10,
+      "seed": 13,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1_esc",
+      "kind": "escalation",
+      "min_g_trigger": 1,
+      "n": 11,
+      "seed": 21,
+      "surge": 1,
+      "trigger_s": 90,
+      "verdict": "STABLE",
+      "wall_s": 274
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.994,
+      "n": 12,
+      "seed": 22,
+      "surge": 1,
+      "trigger_s": 90,
+      "verdict": "STABLE",
+      "wall_s": 274
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.994,
+      "n": 13,
+      "seed": 23,
+      "surge": 1,
+      "trigger_s": 90,
+      "verdict": "STABLE",
+      "wall_s": 274
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 14,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 97
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7",
+      "kind": "trigger",
+      "min_g_trigger": 0.98,
+      "n": 15,
+      "seed": 12,
+      "surge": 1,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 76
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7",
+      "kind": "trigger",
+      "min_g_trigger": 0.984,
+      "n": 16,
+      "seed": 13,
+      "surge": 1,
+      "trigger_s": 10,
+      "verdict": "STABLE",
+      "wall_s": 75
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.984,
+      "n": 17,
+      "seed": 21,
+      "surge": 1,
+      "trigger_s": 15,
+      "verdict": "STABLE",
+      "wall_s": 81
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7_esc",
+      "kind": "escalation",
+      "min_g_trigger": 1,
+      "n": 18,
+      "seed": 22,
+      "surge": 1,
+      "trigger_s": 15,
+      "verdict": "STABLE",
+      "wall_s": 81
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_001_c42c4ac7_esc",
+      "kind": "escalation",
+      "min_g_trigger": 1,
+      "n": 19,
+      "seed": 23,
+      "surge": 1,
+      "trigger_s": 15,
+      "verdict": "STABLE",
+      "wall_s": 80
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e",
+      "kind": "trigger",
+      "min_g_trigger": 0.972,
+      "n": 20,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 20,
+      "verdict": "STABLE",
+      "wall_s": 93
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e",
+      "kind": "trigger",
+      "min_g_trigger": 0.991,
+      "n": 21,
+      "seed": 12,
+      "surge": 1,
+      "trigger_s": 20,
+      "verdict": "STABLE",
+      "wall_s": 92
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 22,
+      "seed": 13,
+      "surge": 1,
+      "trigger_s": 20,
+      "verdict": "STABLE",
+      "wall_s": 92
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.728,
+      "n": 23,
+      "seed": 21,
+      "surge": 1,
+      "trigger_s": 30,
+      "verdict": "DEGRADED_RECOVERED",
+      "wall_s": 120
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.732,
+      "n": 24,
+      "seed": 22,
+      "surge": 1,
+      "trigger_s": 30,
+      "verdict": "DEGRADED_RECOVERED",
+      "wall_s": 118
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_cache_stampede_c671305e_esc",
+      "kind": "escalation",
+      "min_g_trigger": 0.647,
+      "n": 25,
+      "seed": 23,
+      "surge": 1,
+      "trigger_s": 30,
+      "verdict": "DEGRADED_RECOVERED",
+      "wall_s": 122
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trigger",
+      "min_g_trigger": 0,
+      "n": 26,
+      "seed": 11,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "METASTABLE_STUCK",
+      "wall_s": 233
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trigger",
+      "min_g_trigger": 0,
+      "n": 27,
+      "seed": 12,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "INCONCLUSIVE",
+      "wall_s": 297
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trigger",
+      "min_g_trigger": 0,
+      "n": 28,
+      "seed": 13,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "INCONCLUSIVE",
+      "wall_s": 324
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trigger",
+      "min_g_trigger": 0,
+      "n": 29,
+      "seed": 23,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "METASTABLE_STUCK",
+      "wall_s": 465
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "control",
+      "min_g_trigger": 0.963,
+      "n": 30,
+      "seed": 1,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 326
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "control",
+      "min_g_trigger": 1,
+      "n": 31,
+      "seed": 2,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_memory_gc_c73a151e",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 32,
+      "seed": 11,
+      "surge": 1.6,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_memory_gc_c73a151e",
+      "kind": "trigger",
+      "min_g_trigger": 1,
+      "n": 33,
+      "seed": 12,
+      "surge": 1.6,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0.377,
+      "n": 34,
+      "seed": 100,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "DEGRADED_RECOVERED",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0,
+      "n": 35,
+      "seed": 101,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0,
+      "n": 36,
+      "seed": 102,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0,
+      "n": 37,
+      "seed": 103,
+      "surge": 1,
+      "trigger_s": 32,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 124
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0,
+      "n": 38,
+      "seed": 104,
+      "surge": 1,
+      "trigger_s": 46,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 160
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0,
+      "n": 39,
+      "seed": 105,
+      "surge": 1,
+      "trigger_s": 53,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 178
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "trace",
+      "min_g_trigger": 0.981,
+      "n": 40,
+      "seed": 106,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "STABLE",
+      "wall_s": 196
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0.957,
+      "n": 41,
+      "seed": 300,
+      "surge": 1,
+      "trigger_s": 5,
+      "verdict": "STABLE",
+      "wall_s": 69
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0.961,
+      "n": 42,
+      "seed": 301,
+      "surge": 1,
+      "trigger_s": 40,
+      "verdict": "STABLE",
+      "wall_s": 144
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0.955,
+      "n": 43,
+      "seed": 302,
+      "surge": 1,
+      "trigger_s": 75,
+      "verdict": "STABLE",
+      "wall_s": 235
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0.953,
+      "n": 44,
+      "seed": 303,
+      "surge": 1,
+      "trigger_s": 5,
+      "verdict": "STABLE",
+      "wall_s": 69
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0,
+      "n": 45,
+      "seed": 304,
+      "surge": 1,
+      "trigger_s": 40,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 144
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0,
+      "n": 46,
+      "seed": 305,
+      "surge": 1,
+      "trigger_s": 75,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 235
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0,
+      "n": 47,
+      "seed": 306,
+      "surge": 1,
+      "trigger_s": 5,
+      "verdict": "METASTABLE_STUCK",
+      "wall_s": 105
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0,
+      "n": 48,
+      "seed": 307,
+      "surge": 1,
+      "trigger_s": 40,
+      "verdict": "METASTABLE_LOAD_RECOVERABLE",
+      "wall_s": 180
+    },
+    {
+      "g0": 1,
+      "g_rec": 1,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "edgemap",
+      "min_g_trigger": 0,
+      "n": 49,
+      "seed": 308,
+      "surge": 1,
+      "trigger_s": 75,
+      "verdict": "COLLAPSE_RECOVERED",
+      "wall_s": 235
+    },
+    {
+      "g0": 1,
+      "g_rec": 0.005,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_trigger",
+      "min_g_trigger": 0,
+      "n": 50,
+      "seed": 201,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 235
+    },
+    {
+      "g0": 1,
+      "g_rec": 0.011,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_trigger",
+      "min_g_trigger": 0,
+      "n": 51,
+      "seed": 202,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 234
+    },
+    {
+      "g0": 1,
+      "g_rec": 0.005,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_trigger",
+      "min_g_trigger": 0,
+      "n": 52,
+      "seed": 203,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 234
+    },
+    {
+      "g0": 1,
+      "g_rec": 0.013,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_retrace",
+      "min_g_trigger": 0,
+      "n": 53,
+      "seed": 251,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 234
+    },
+    {
+      "g0": 1,
+      "g_rec": 0,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_retrace",
+      "min_g_trigger": 0,
+      "n": 54,
+      "seed": 252,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 234
+    },
+    {
+      "g0": 1,
+      "g_rec": 0.006,
+      "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+      "kind": "verify_trigger",
+      "min_g_trigger": 0,
+      "n": 55,
+      "seed": 201,
+      "surge": 1,
+      "trigger_s": 60,
+      "verdict": "CRASH_LOOP",
+      "wall_s": 234
+    }
+  ],
+  "verify": {
+    "accepted": false,
+    "reason": "bad verdict still in 1 of 1 repeats",
+    "fix_status": "applied",
+    "bad_repeats": 1,
+    "repeats": 3,
+    "trials": [
+      55
+    ],
+    "before": {
+      "baseline_goodput": 1,
+      "baseline_p99_ms": 54.734
+    },
+    "after": {
+      "baseline_goodput": 1,
+      "baseline_p99_ms": 54.261
+    },
+    "edge_moved": false
+  },
+  "wall_s": 16956
+}

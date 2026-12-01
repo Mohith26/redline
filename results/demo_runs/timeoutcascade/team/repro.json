@@ -1,0 +1,152 @@
+{
+  "confirming_trial": {
+    "n": 3,
+    "kind": "trigger",
+    "hypothesis_id": "hyp_001_c48951ac",
+    "seed": 12,
+    "trigger_on": true,
+    "surge": 1.5,
+    "load_L": 1,
+    "started_at": "2026-12-01T03:03:58.210366Z",
+    "load_t0": "2026-12-01T03:06:47.095179Z",
+    "trigger_s": 60,
+    "trigger": {
+      "load": 1.5,
+      "duration_s": 60
+    },
+    "env": {
+      "cpu_cores": [
+        4
+      ],
+      "memory_mb": 1024
+    },
+    "verdict": {
+      "Class": "METASTABLE_LOAD_RECOVERABLE",
+      "Thresholds": {
+        "StableFrac": 0.9,
+        "CollapseFrac": 0.5,
+        "CollapseWinS": 5,
+        "RecoveryFrac": 0.9,
+        "BaselineCVMax": 0.05,
+        "GeneratorLagMax": 0.02,
+        "HysteresisFrac": 0.9
+      },
+      "Metrics": {
+        "G0": 1,
+        "P0MS": 45.544,
+        "BaselineCV": 0,
+        "MinGTrigger": 0,
+        "DurationCollapsedS": 63,
+        "GRec": 0,
+        "HysteresisRecovered": true,
+        "GeneratorLagMax": 0.06756756756756757,
+        "GeneratorLagMean": 0.0015625
+      },
+      "Reason": "did not recover at load L but recovered after load drop"
+    },
+    "events": [
+      {
+        "at_s": 0.7,
+        "wall_time": "2026-12-01T03:06:46.469536Z",
+        "id": "L3",
+        "name": "cpu_cores",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 1.1,
+        "wall_time": "2026-12-01T03:06:46.885597Z",
+        "id": "L4",
+        "name": "memory_limit",
+        "action": "apply",
+        "ok": true
+      },
+      {
+        "at_s": 36,
+        "wall_time": "2026-12-01T03:07:23.096527Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "surge 1.50x"
+      },
+      {
+        "at_s": 96,
+        "wall_time": "2026-12-01T03:08:23.097844Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "back to L 1.00x"
+      },
+      {
+        "at_s": 192.5,
+        "wall_time": "2026-12-01T03:09:59.56078Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "hysteresis 0.50x"
+      },
+      {
+        "at_s": 204.5,
+        "wall_time": "2026-12-01T03:10:11.562489Z",
+        "id": "L1",
+        "name": "load",
+        "action": "rate",
+        "ok": true,
+        "detail": "hysteresis back to L"
+      }
+    ],
+    "timeseries": "/tmp/rl-detect/runs/inv_20261201025720_23895/trials/003-trigger.json",
+    "wall_s": 398,
+    "hysteresis_probe": true,
+    "entry_restarts": 0,
+    "host_load_wait_s": 160,
+    "host_load_at_start": 11.83
+  },
+  "env": {
+    "cpu_cores": [
+      4
+    ],
+    "memory_mb": 1024
+  },
+  "expected_verdict": "METASTABLE",
+  "how_to_rerun": "redline run /Users/mohithgajjela/redline-detect2/bench/targets/timeoutcascade --profile fast --method team (the trigger above is applied by TEST)",
+  "scenario": {
+    "arrival_seed": 12,
+    "client_retry": {
+      "backoff": "none",
+      "max": 2,
+      "timeout_ms": 1000
+    },
+    "duration": "180s",
+    "mix": {
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/",
+          "weight": 1
+        }
+      ]
+    },
+    "rate": {
+      "kind": "constant",
+      "start": 140
+    },
+    "slo_ms": 500,
+    "target": "http://127.0.0.1:\u003centry port\u003e",
+    "template_seed": 56993
+  },
+  "schedule": {
+    "profile": "fast",
+    "recovery_rate_rps": 140,
+    "surge_rate_rps": 210,
+    "trigger_off_at_s": 84,
+    "trigger_on_at_s": 24
+  },
+  "trigger": {
+    "load": 1.5,
+    "duration_s": 60
+  }
+}

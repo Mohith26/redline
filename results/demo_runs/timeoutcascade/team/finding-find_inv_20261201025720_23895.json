@@ -1,0 +1,169 @@
+{
+  "confirmations": [
+    {
+      "run_id": "inv_20261201025720_23895/trial/3",
+      "seed": 12,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261201025720_23895/trials/003-trigger.json",
+      "verdict_class": "METASTABLE_LOAD_RECOVERABLE"
+    },
+    {
+      "run_id": "inv_20261201025720_23895/trial/4",
+      "seed": 13,
+      "timeseries": "/tmp/rl-detect/runs/inv_20261201025720_23895/trials/004-trigger.json",
+      "verdict_class": "METASTABLE_LOAD_RECOVERABLE"
+    }
+  ],
+  "confirmed": true,
+  "confirmed_at": "own",
+  "control_runs": 2,
+  "control_stable": 2,
+  "edge_map": "/tmp/rl-detect/runs/inv_20261201025720_23895/edge_map.json",
+  "edge_trace": [
+    {
+      "lever": "load",
+      "benign_end": 1,
+      "confirming_value": 1.5,
+      "range_max": 4,
+      "integer": false,
+      "edge": 1.5,
+      "safe_neighbor": 1.1875,
+      "margin": 0,
+      "runs": 5,
+      "boundary_repeat_bad": false
+    },
+    {
+      "lever": "duration_s",
+      "benign_end": 5,
+      "confirming_value": 60,
+      "range_max": 120,
+      "integer": true,
+      "edge": 11,
+      "safe_neighbor": 5,
+      "margin": 0.8909090909090909,
+      "runs": 4,
+      "boundary_repeat_bad": true
+    }
+  ],
+  "fix": {
+    "status": "applied",
+    "reason": "Ensure that the waiting queue does not grow indefinitely by limiting its size to the number of slots.",
+    "source": "llm.ollama",
+    "patch": "/tmp/rl-detect/runs/inv_20261201025720_23895/fix.patch",
+    "files": [
+      "src/back/server.js"
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "rationale": "Ensure that the waiting queue does not grow indefinitely by limiting its size to the number of slots.",
+        "edits": [
+          {
+            "file": "src/back/server.js",
+            "start_line": 10,
+            "end_line": 16,
+            "replace": "function acquire() {\n  if (busy \u003c SLOTS) {\n    busy += 1;\n    return Promise.resolve();\n  }\n  if (waiting.length \u003c SLOTS) {\n    waiting.push(new Promise((resolve) =\u003e resolve()));\n  }\n  return waiting.shift();\n}"
+          }
+        ],
+        "check": "node --check src/back/server.js: ok",
+        "tokens": 1181
+      }
+    ],
+    "build_wall_s": 1.5645337499999998
+  },
+  "headline": "timeoutcascade collapses and recovers only after load drops when load surges to 1.5x normal for 11 s and clients retry up to 2 times and the service runs on 4 cores.",
+  "hypothesis": {
+    "id": "hyp_001_c48951ac",
+    "author": "suspect.pools_queues",
+    "class": "pools_queues",
+    "mechanism": "The backend service uses a small pool of query slots (4) without admission control. When the pool is full, requests are queued in an array. If the load exceeds the pool capacity, requests will queue indefinitely, leading to a growing backlog and eventually a collapse of the service.",
+    "evidence": [
+      {
+        "file": "src/back/server.js",
+        "line": 10,
+        "quote": "function acquire() {"
+      },
+      {
+        "file": "src/back/server.js",
+        "line": 14,
+        "quote": "return new Promise((resolve) =\u003e waiting.push(resolve));"
+      }
+    ],
+    "env": {
+      "cpu_cores": [
+        4
+      ],
+      "memory_mb": 1024
+    },
+    "trigger": {
+      "load": 1.5,
+      "duration_s": 60
+    },
+    "predicted_verdict": "METASTABLE",
+    "signals": [
+      "backlog_after_restart",
+      "queue_unbounded"
+    ],
+    "falsifier": "The service recovers and maintains goodput after the trigger is removed.",
+    "prior": 0.8
+  },
+  "hypothesis_id": "hyp_001_c48951ac",
+  "hypothesis_source": "team.recorded qwen2.5:7b 2026-11-30T20:33:17-05:00",
+  "id": "find_inv_20261201025720_23895",
+  "investigation_id": "inv_20261201025720_23895",
+  "mechanism_attributed": true,
+  "mechanism_paragraph": "The backend service uses a small pool of 4 query slots without admission control. When the pool is full, requests are queued in an array. If the load exceeds the pool capacity, requests queue indefinitely, leading to a growing backlog and eventually a collapse of the service. During the test, the service experienced a backlog and queue memory usage increased from 19 MB to 30 MB, confirming the hypothesis.",
+  "mechanism_paragraph_source": "analyst.ollama qwen2.5:7b",
+  "method": "team",
+  "redline_tuple": {
+    "client_retry_max": 2,
+    "cpu_cores": 4,
+    "duration_s": 11,
+    "load": 1.5
+  },
+  "repro_scenario": "/tmp/rl-detect/runs/inv_20261201025720_23895/repro.json",
+  "safe_neighbor": {
+    "duration_s": 5,
+    "load": 1.1875
+  },
+  "signals": [
+    {
+      "signal": "backlog_after_restart",
+      "seen": false,
+      "detail": "no restart lever fired"
+    },
+    {
+      "signal": "queue_unbounded",
+      "seen": true,
+      "detail": "back memory 19 MB -\u003e 30 MB"
+    }
+  ],
+  "status": "CONFIRMED",
+  "verify": {
+    "accepted": true,
+    "reason": "0 of 3 bad after fix; baseline goodput +0.0%, p99 -40.0%; edge now \u003e= 87.50 (was 11.00)",
+    "fix_status": "applied",
+    "bad_repeats": 0,
+    "repeats": 3,
+    "trials": [
+      31,
+      32,
+      33,
+      34,
+      35
+    ],
+    "before": {
+      "baseline_goodput": 1,
+      "baseline_p99_ms": 48.361
+    },
+    "after": {
+      "baseline_goodput": 1,
+      "baseline_p99_ms": 29.006
+    },
+    "retrace_lever": "duration_s",
+    "retrace_probe": 87.5,
+    "retrace_verdict": "STABLE",
+    "edge_before": 11,
+    "edge_after_lower_bound": 87.5,
+    "edge_moved": true
+  }
+}

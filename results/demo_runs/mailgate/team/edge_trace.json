@@ -1,0 +1,53 @@
+{
+  "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+  "levers": [
+    {
+      "lever": "load",
+      "benign_end": 1,
+      "confirming_value": 1.5,
+      "range_max": 4,
+      "integer": false,
+      "edge": 1.5,
+      "safe_neighbor": 1.4375,
+      "margin": 0,
+      "runs": 3,
+      "boundary_repeat_bad": true
+    },
+    {
+      "lever": "duration_s",
+      "benign_end": 5,
+      "confirming_value": 60,
+      "range_max": 120,
+      "integer": true,
+      "edge": 60,
+      "safe_neighbor": 53,
+      "margin": 0,
+      "runs": 3,
+      "boundary_repeat_bad": true
+    },
+    {
+      "lever": "capacity_loss",
+      "benign_end": 0,
+      "confirming_value": 2,
+      "range_max": 5,
+      "integer": true,
+      "edge": 2,
+      "safe_neighbor": 1,
+      "margin": 0,
+      "runs": 1,
+      "boundary_repeat_bad": true
+    }
+  ],
+  "redline_tuple": {
+    "capacity_loss": 2,
+    "client_retry_max": 3,
+    "cpu_cores": 8,
+    "duration_s": 60,
+    "load": 1.5
+  },
+  "safe_neighbor": {
+    "capacity_loss": 1,
+    "duration_s": 53,
+    "load": 1.4375
+  }
+}

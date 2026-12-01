@@ -1,0 +1,37 @@
+{
+  "early_proposal_at": "2026-12-01T00:00:02-05:00",
+  "status": "failed",
+  "reason": "Fixer did not produce an applicable, building patch in 2 attempts",
+  "source": "llm.ollama",
+  "files": [
+    "src/gateway/main.go"
+  ],
+  "attempts": [
+    {
+      "n": 1,
+      "rationale": "Introduce a new variable `nonceCtr` to avoid holding the `sync.Mutex` during HTTP requests, reducing contention.",
+      "edits": [
+        {
+          "file": "src/gateway/main.go",
+          "find": "var sessionsMu sync.Mutex",
+          "replace": "var sessionsMu sync.Mutex\nvar nonceCtr uint64"
+        }
+      ],
+      "error": "apply: edit 1: find text not found in src/gateway/main.go",
+      "tokens": 1696
+    },
+    {
+      "n": 2,
+      "rationale": "Introduce a new variable `nonceCtr` to avoid holding the `sync.Mutex` during HTTP requests, reducing contention.",
+      "edits": [
+        {
+          "file": "src/gateway/main.go",
+          "find": "var sessionsMu sync.Mutex",
+          "replace": "var sessionsMu sync.Mutex\nvar nonceCtr uint64"
+        }
+      ],
+      "error": "apply: edit 1: find text not found in src/gateway/main.go",
+      "tokens": 1696
+    }
+  ]
+}

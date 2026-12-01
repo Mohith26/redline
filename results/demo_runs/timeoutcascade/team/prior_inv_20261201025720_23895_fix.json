@@ -1,0 +1,25 @@
+{
+  "early_proposal_at": "2026-11-30T22:21:23-05:00",
+  "status": "failed",
+  "reason": "fixed service did not come up: entry did not answer at http://127.0.0.1:29093/ within 1m30s",
+  "source": "llm.ollama",
+  "patch": "/tmp/rl-detect/runs/inv_20261201025720_23895/fix.patch",
+  "files": [
+    "src/back/server.js"
+  ],
+  "attempts": [
+    {
+      "n": 1,
+      "rationale": "Adding a conditional check to prevent the pool from being full and causing an infinite queue",
+      "edits": [
+        {
+          "file": "src/back/server.js",
+          "find": "function acquire()",
+          "replace": "function acquire() {\n  if (busy \u003c SLOTS) {\n    busy += 1;\n    return Promise.resolve();\n  }\n  return new Promise((resolve) =\u003e waiting.push(resolve));\n}"
+        }
+      ],
+      "tokens": 766
+    }
+  ],
+  "build_wall_s": 7.001996084
+}

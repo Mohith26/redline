@@ -1,0 +1,41 @@
+[
+  {
+    "tag": "tc-team7g",
+    "target": "timeoutcascade",
+    "method": "team",
+    "llm": "ollama",
+    "rc": 0,
+    "wall_s": 4914,
+    "investigation_id": "inv_20261201025720_23895",
+    "command": "redline run bench/targets/timeoutcascade --profile fast --method team --llm ollama --runs-dir /tmp/rl-detect/runs --deadline 110m --model qwen2.5:7b --deadline 360m --env=REDLINE_HYPOTHESES_CACHE=/Users/mohithgajjela/redline-detect/cassettes/hypotheses --env=REDLINE_MODEL_WINDOWS=20:30-22:00,02:00-03:30 --env=REDLINE_POST_FALLBACK=qwen2.5:3b --env=REDLINE_EDGEMAP_STEPS=3",
+    "engine_commit": "30551f3",
+    "finished": "Mon Nov 30 23:19:14 EST 2026"
+  },
+  {
+    "tag": "tc-fix7b",
+    "rc": 0,
+    "wall_s": 499,
+    "investigation_id": "inv_20261201025720_23895",
+    "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+    "engine_commit": "0da62e1",
+    "finished": "Tue Dec  1 02:08:42 EST 2026"
+  },
+  {
+    "tag": "tc-fix7b-2",
+    "rc": 0,
+    "wall_s": 1191,
+    "investigation_id": "inv_20261201025720_23895",
+    "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+    "engine_commit": "7083e27",
+    "finished": "Tue Dec  1 02:33:17 EST 2026"
+  },
+  {
+    "tag": "tc-verify-3",
+    "rc": 0,
+    "wall_s": 1112,
+    "investigation_id": "inv_20261201025720_23895",
+    "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from VERIFY --runs-dir /tmp/rl-detect/runs --deadline 100m",
+    "engine_commit": "a21e143",
+    "finished": "Tue Dec  1 02:52:12 EST 2026"
+  }
+]

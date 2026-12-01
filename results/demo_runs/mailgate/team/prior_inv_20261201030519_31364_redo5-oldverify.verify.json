@@ -1,0 +1,28 @@
+{
+  "accepted": true,
+  "reason": "0 of 3 bad after fix; baseline goodput +0.0%, p99 -0.5%; edge now \u003e= 1.75 (was 1.50)",
+  "fix_status": "applied",
+  "bad_repeats": 0,
+  "repeats": 3,
+  "trials": [
+    50,
+    51,
+    52,
+    53,
+    54
+  ],
+  "before": {
+    "baseline_goodput": 1,
+    "baseline_p99_ms": 54.734
+  },
+  "after": {
+    "baseline_goodput": 1,
+    "baseline_p99_ms": 54.446
+  },
+  "retrace_lever": "load",
+  "retrace_probe": 1.75,
+  "retrace_verdict": "CRASH_LOOP",
+  "edge_before": 1.5,
+  "edge_after_lower_bound": 1.75,
+  "edge_moved": true
+}

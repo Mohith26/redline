@@ -1,0 +1,11 @@
+--- a/src/gateway/main.go
++++ b/src/gateway/main.go
+@@ -115,7 +115,7 @@
+ 		return
+ 	}
+ 	req, _ := http.NewRequest("POST", fmt.Sprintf("%s/send?user=%s&nonce=%d", mailboxURL, user, s.Nonce), nil)
+-	req.Body = io.NopCloser(bytesReader(body))
++req, _ := http.NewRequest("POST", fmt.Sprintf("%s/send?user=%s&nonce=%d", mailboxURL, user, s.Nonce), bytesReader(body))
+ 	req.Header.Set("Content-Type", "application/json")
+ 	resp, err := httpClient.Do(req)
+ 	if err != nil {

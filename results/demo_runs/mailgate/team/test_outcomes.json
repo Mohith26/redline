@@ -1,0 +1,625 @@
+[
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_001_6134051a",
+        "author": "suspect.retry_timeout",
+        "class": "retry_timeout",
+        "mechanism": "The retry loop is triggered when the HTTP response from the mailbox service is not OK (200). The gateway service retries the request, but the timeout is set to 2 seconds, which is shorter than the downstream mailbox service's p99 latency. This can lead to a retry loop where the gateway keeps retrying the request, causing the goodput to collapse.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 72,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "load": 1.6,
+          "duration_s": 10
+        },
+        "predicted_verdict": "COLLAPSE_RECOVERED",
+        "signals": [
+          "HTTP_502",
+          "RETRY_LOOP"
+        ],
+        "falsifier": "Increase the timeout in the retry loop to match the p99 latency of the mailbox service or use a backoff strategy to avoid a retry loop.",
+        "prior": 0.8
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "trigger.load=1.6 (surge)"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_001_6134051a",
+      "author": "suspect.retry_timeout",
+      "class": "retry_timeout",
+      "mechanism": "The retry loop is triggered when the HTTP response from the mailbox service is not OK (200). The gateway service retries the request, but the timeout is set to 2 seconds, which is shorter than the downstream mailbox service's p99 latency. This can lead to a retry loop where the gateway keeps retrying the request, causing the goodput to collapse.",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 72,
+          "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+        }
+      ],
+      "env": {},
+      "trigger": {
+        "load": 1.6,
+        "duration_s": 10
+      },
+      "predicted_verdict": "COLLAPSE_RECOVERED",
+      "signals": [
+        "HTTP_502",
+        "RETRY_LOOP"
+      ],
+      "falsifier": "Increase the timeout in the retry loop to match the p99 latency of the mailbox service or use a backoff strategy to avoid a retry loop.",
+      "prior": 0.8
+    },
+    "status": "UNRESOLVED",
+    "reason": "bad 0/3 at own trigger, 1/3 at escalation",
+    "own_trigger": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        2,
+        3,
+        4
+      ]
+    },
+    "escalation": {
+      "bad": 1,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        5,
+        6,
+        7
+      ]
+    },
+    "escalated_trigger": {
+      "load": 2,
+      "duration_s": 15
+    },
+    "control_stable": 0,
+    "control_runs": 0,
+    "control_trials": null,
+    "runs_used_before": 0
+  },
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_lb_sinkhole_fa27a4a1",
+        "author": "suspect.lb_failover",
+        "class": "lb_failover",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. This can cause the gateway to sinkhole traffic to a failing replica if the mailbox service is unhealthy, leading to a self-sustaining bad state where the gateway continuously retries and fails, causing load imbalance and potential service degradation.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {
+          "lb_policy": "least_conn"
+        },
+        "trigger": {
+          "restart_wave": 1,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "HTTP_502",
+          "LOAD_IMBALANCE"
+        ],
+        "falsifier": "Ensure the mailbox service is healthy and returns 200 OK consistently to prevent the gateway from sinking traffic to a failing replica.",
+        "prior": 0.7
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "env.lb_policy=least_conn",
+        "trigger.restart_wave=1"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_lb_sinkhole_fa27a4a1",
+      "author": "suspect.lb_failover",
+      "class": "lb_failover",
+      "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. This can cause the gateway to sinkhole traffic to a failing replica if the mailbox service is unhealthy, leading to a self-sustaining bad state where the gateway continuously retries and fails, causing load imbalance and potential service degradation.",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 75,
+          "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+        }
+      ],
+      "env": {
+        "lb_policy": "least_conn"
+      },
+      "trigger": {
+        "restart_wave": 1,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "HTTP_502",
+        "LOAD_IMBALANCE"
+      ],
+      "falsifier": "Ensure the mailbox service is healthy and returns 200 OK consistently to prevent the gateway from sinking traffic to a failing replica.",
+      "prior": 0.7
+    },
+    "status": "REFUTED",
+    "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+    "own_trigger": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        8,
+        9,
+        10
+      ]
+    },
+    "escalation": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        11,
+        12,
+        13
+      ]
+    },
+    "escalated_trigger": {
+      "load": 1.25,
+      "restart_wave": 2,
+      "duration_s": 90
+    },
+    "control_stable": 0,
+    "control_runs": 0,
+    "control_trials": null,
+    "runs_used_before": 6
+  },
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_001_c42c4ac7",
+        "author": "suspect.recovery_backlog",
+        "class": "recovery_backlog",
+        "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. However, this error handling does not account for transient failures or retries, leading to a backlog of requests when the mailbox service is temporarily unavailable.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 75,
+            "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            4
+          ],
+          "memory_mb": 512
+        },
+        "trigger": {
+          "restart_wave": 3,
+          "duration_s": 10
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "HTTP_5XX",
+          "BACKLOG"
+        ],
+        "falsifier": "A temporary failure in the mailbox service that returns a 503 status code should not cause the gateway to return a permanent error, but should instead handle the failure transiently and retry the request.",
+        "prior": 0.5
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "trigger.restart_wave=3"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_001_c42c4ac7",
+      "author": "suspect.recovery_backlog",
+      "class": "recovery_backlog",
+      "mechanism": "The code checks the HTTP status code of the response from the mailbox service and returns an error if it is not 200 OK. However, this error handling does not account for transient failures or retries, leading to a backlog of requests when the mailbox service is temporarily unavailable.",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 75,
+          "quote": "if resp.StatusCode != http.StatusOK { return fmt.Errorf(\"mailbox session: %s\", resp.Status) }"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          4
+        ],
+        "memory_mb": 512
+      },
+      "trigger": {
+        "restart_wave": 3,
+        "duration_s": 10
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "HTTP_5XX",
+        "BACKLOG"
+      ],
+      "falsifier": "A temporary failure in the mailbox service that returns a 503 status code should not cause the gateway to return a permanent error, but should instead handle the failure transiently and retry the request.",
+      "prior": 0.5
+    },
+    "status": "REFUTED",
+    "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+    "own_trigger": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        14,
+        15,
+        16
+      ]
+    },
+    "escalation": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        17,
+        18,
+        19
+      ]
+    },
+    "escalated_trigger": {
+      "load": 1.25,
+      "restart_wave": 4,
+      "duration_s": 15
+    },
+    "control_stable": 0,
+    "control_runs": 0,
+    "control_trials": null,
+    "runs_used_before": 12
+  },
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_cache_stampede_c671305e",
+        "author": "suspect.cache_stampede",
+        "class": "cache_stampede",
+        "mechanism": "HTTP client calls to external service without caching",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 65,
+            "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 89,
+            "quote": "url := fmt.Sprintf(\"%s/inbox?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce); ... httpClient.Get(url); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 138,
+            "quote": "resp, err := httpClient.Get(fmt.Sprintf(\"%s/search?user=%s\u0026q=%s\u0026nonce=%d\", mailboxURL, user, q, s.Nonce)); ... }"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "restart_wave": 3,
+          "duration_s": 20
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "502 Bad Gateway",
+          "High request latency"
+        ],
+        "falsifier": "Implement caching for HTTP client calls",
+        "prior": 0.3
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "trigger.restart_wave=3",
+        "trigger.duration_s=20"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_cache_stampede_c671305e",
+      "author": "suspect.cache_stampede",
+      "class": "cache_stampede",
+      "mechanism": "HTTP client calls to external service without caching",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 65,
+          "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 89,
+          "quote": "url := fmt.Sprintf(\"%s/inbox?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce); ... httpClient.Get(url); ... }"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 138,
+          "quote": "resp, err := httpClient.Get(fmt.Sprintf(\"%s/search?user=%s\u0026q=%s\u0026nonce=%d\", mailboxURL, user, q, s.Nonce)); ... }"
+        }
+      ],
+      "env": {},
+      "trigger": {
+        "restart_wave": 3,
+        "duration_s": 20
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "502 Bad Gateway",
+        "High request latency"
+      ],
+      "falsifier": "Implement caching for HTTP client calls",
+      "prior": 0.3
+    },
+    "status": "REFUTED",
+    "reason": "bad 0/3 at own trigger and 0/3 at escalation",
+    "own_trigger": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        20,
+        21,
+        22
+      ]
+    },
+    "escalation": {
+      "bad": 0,
+      "runs": 3,
+      "conclusive": 3,
+      "inconclusive": 0,
+      "trials": [
+        23,
+        24,
+        25
+      ]
+    },
+    "escalated_trigger": {
+      "load": 1.25,
+      "restart_wave": 4,
+      "duration_s": 30
+    },
+    "control_stable": 0,
+    "control_runs": 0,
+    "control_trials": null,
+    "runs_used_before": 18
+  },
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_lock_contention_core_scaling_b17421e7",
+        "author": "suspect.lock_contention_core_scaling",
+        "class": "lock_contention_core_scaling",
+        "mechanism": "The `sync.Mutex` `sessionsMu` is held during HTTP requests to the mailbox service, leading to contention as the number of concurrent requests increases.",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 22,
+            "quote": "var sessionsMu sync.Mutex"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 45,
+            "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 119,
+            "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(...), nil); ... httpClient.Do(req); ... }"
+          }
+        ],
+        "env": {
+          "cpu_cores": [
+            8
+          ]
+        },
+        "trigger": {
+          "load": 1.5,
+          "capacity_loss": {
+            "n": 2,
+            "mode": "hang"
+          },
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "Increased latency",
+          "502 Bad Gateway errors"
+        ],
+        "falsifier": "Remove the `sync.Mutex` and observe if the issue persists.",
+        "prior": 0.3
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "env.cpu_cores=8",
+        "trigger.capacity_loss=2 hang",
+        "trigger.load=1.5 (held L)"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_lock_contention_core_scaling_b17421e7",
+      "author": "suspect.lock_contention_core_scaling",
+      "class": "lock_contention_core_scaling",
+      "mechanism": "The `sync.Mutex` `sessionsMu` is held during HTTP requests to the mailbox service, leading to contention as the number of concurrent requests increases.",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 22,
+          "quote": "var sessionsMu sync.Mutex"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 45,
+          "quote": "func registerNonce(user string, nonce uint64) error { ... httpClient.Post(...); ... }"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 119,
+          "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(...), nil); ... httpClient.Do(req); ... }"
+        }
+      ],
+      "env": {
+        "cpu_cores": [
+          8
+        ]
+      },
+      "trigger": {
+        "load": 1.5,
+        "capacity_loss": {
+          "n": 2,
+          "mode": "hang"
+        },
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "Increased latency",
+        "502 Bad Gateway errors"
+      ],
+      "falsifier": "Remove the `sync.Mutex` and observe if the issue persists.",
+      "prior": 0.3
+    },
+    "status": "CONFIRMED_UNEXPLAINED",
+    "reason": "bad 2/4 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data",
+    "own_trigger": {
+      "bad": 2,
+      "runs": 4,
+      "conclusive": 2,
+      "inconclusive": 2,
+      "trials": [
+        26,
+        27,
+        28,
+        29
+      ]
+    },
+    "control_stable": 2,
+    "control_runs": 2,
+    "control_trials": [
+      30,
+      31
+    ],
+    "confirmed_at": "own",
+    "signals": [
+      {
+        "signal": "Increased latency",
+        "seen": false,
+        "detail": "unknown signal"
+      },
+      {
+        "signal": "502 Bad Gateway errors",
+        "seen": false,
+        "detail": "unknown signal"
+      }
+    ],
+    "runs_used_before": 24
+  },
+  {
+    "candidate": {
+      "hypothesis": {
+        "id": "hyp_memory_gc_c73a151e",
+        "author": "suspect.memory_gc",
+        "class": "memory_gc",
+        "mechanism": "HTTP client connection pool",
+        "evidence": [
+          {
+            "file": "src/gateway/main.go",
+            "line": 29,
+            "quote": "var httpClient = \u0026http.Client{Timeout: 2 * time.Second, Transport: \u0026http.Transport{MaxIdleConns: 512, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}}"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 118,
+            "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), nil)"
+          },
+          {
+            "file": "src/gateway/main.go",
+            "line": 120,
+            "quote": "resp, err := httpClient.Do(req)"
+          }
+        ],
+        "env": {},
+        "trigger": {
+          "load": 1.6,
+          "duration_s": 60
+        },
+        "predicted_verdict": "METASTABLE",
+        "signals": [
+          "memory_pressure",
+          "gc_pause"
+        ],
+        "falsifier": "reduce_http_client_connections, increase_max_idle_connections_per_host, decrease_request_rate",
+        "prior": 0.3
+      },
+      "source": "team.recorded qwen2.5:7b 2026-11-30T21:00:53-05:00",
+      "planner_added": [
+        "trigger.load=1.6 (surge)"
+      ]
+    },
+    "effective_hypothesis": {
+      "id": "hyp_memory_gc_c73a151e",
+      "author": "suspect.memory_gc",
+      "class": "memory_gc",
+      "mechanism": "HTTP client connection pool",
+      "evidence": [
+        {
+          "file": "src/gateway/main.go",
+          "line": 29,
+          "quote": "var httpClient = \u0026http.Client{Timeout: 2 * time.Second, Transport: \u0026http.Transport{MaxIdleConns: 512, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}}"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 118,
+          "quote": "req, _ := http.NewRequest(\"POST\", fmt.Sprintf(\"%s/send?user=%s\u0026nonce=%d\", mailboxURL, user, s.Nonce), nil)"
+        },
+        {
+          "file": "src/gateway/main.go",
+          "line": 120,
+          "quote": "resp, err := httpClient.Do(req)"
+        }
+      ],
+      "env": {},
+      "trigger": {
+        "load": 1.6,
+        "duration_s": 60
+      },
+      "predicted_verdict": "METASTABLE",
+      "signals": [
+        "memory_pressure",
+        "gc_pause"
+      ],
+      "falsifier": "reduce_http_client_connections, increase_max_idle_connections_per_host, decrease_request_rate",
+      "prior": 0.3
+    },
+    "status": "UNRESOLVED",
+    "reason": "run budget ended before the candidate was decided",
+    "own_trigger": {
+      "bad": 0,
+      "runs": 2,
+      "conclusive": 2,
+      "inconclusive": 0,
+      "trials": [
+        32,
+        33
+      ]
+    },
+    "control_stable": 0,
+    "control_runs": 0,
+    "control_trials": null,
+    "runs_used_before": 28
+  }
+]

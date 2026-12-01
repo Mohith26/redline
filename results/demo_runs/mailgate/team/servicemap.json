@@ -1,0 +1,52 @@
+{
+  "services": [
+    {
+      "name": "gateway",
+      "replicas": 1,
+      "port": 0,
+      "lang": "go",
+      "knobs": [
+        {
+          "kind": "lock",
+          "name": "sync.Mutex",
+          "evidence": "src/gateway/main.go:22"
+        },
+        {
+          "kind": "timeout",
+          "name": "2",
+          "evidence": "src/gateway/main.go:30"
+        },
+        {
+          "kind": "timeout",
+          "name": "60",
+          "evidence": "src/gateway/main.go:34"
+        },
+        {
+          "kind": "timeout",
+          "name": "3",
+          "evidence": "src/gateway/main.go:171"
+        },
+        {
+          "kind": "retry",
+          "name": "resp.StatusCode != http.StatusOK",
+          "scope": "cartographer",
+          "evidence": "src/gateway/main.go:72"
+        }
+      ]
+    },
+    {
+      "name": "mailbox",
+      "replicas": 1,
+      "port": 0,
+      "lang": "go"
+    }
+  ],
+  "edges": [
+    {
+      "from": "gateway",
+      "to": "mailbox",
+      "proto": "tcp"
+    }
+  ],
+  "routes": null
+}

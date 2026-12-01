@@ -1,0 +1,33 @@
+[
+  {
+    "tag": "sh-team3c",
+    "target": "sinkhole",
+    "method": "team",
+    "llm": "ollama",
+    "rc": 1,
+    "wall_s": 5877,
+    "investigation_id": "inv_20261201024726_11967",
+    "command": "redline run bench/targets/sinkhole --profile fast --method team --llm ollama --runs-dir /tmp/rl-detect/runs --deadline 110m --model qwen2.5:3b --budget-runs 40 --deadline 300m --env=REDLINE_EDGEMAP_STEPS=3",
+    "engine_commit": "30551f3",
+    "finished": "Mon Nov 30 23:25:23 EST 2026"
+  },
+  {
+    "tag": "sh-team-resume",
+    "rc": 1,
+    "wall_s": 0,
+    "investigation_id": "inv_20261201024726_11967",
+    "command": "REDLINE_EDGEMAP_STEPS=3 REDLINE_LLM_GATE_WAIT_S=1200 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/sinkhole --resume inv_20261201024726_11967 --runs-dir /tmp/rl-detect/runs --deadline 200m",
+    "engine_commit": "684f749",
+    "finished": "Tue Dec  1 00:47:38 EST 2026"
+  },
+  {
+    "tag": "sh-team-redo",
+    "rc": 0,
+    "wall_s": 4772,
+    "investigation_id": "inv_20261201024726_11967",
+    "command": "REDLINE_EDGEMAP_STEPS=3 REDLINE_LLM_GATE_WAIT_S=1200 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/sinkhole --resume inv_20261201024726_11967 --redo-from TEST --runs-dir /tmp/rl-detect/runs --deadline 200m",
+    "engine_commit": "20c1f45",
+    "finished": "Tue Dec  1 02:08:01 EST 2026",
+    "engine_commit_note": "binary built from 20c1f45; launcher recorded HEAD at finish (7e50acd) by mistake"
+  }
+]

@@ -1,0 +1,81 @@
+[
+  {
+    "role": "cartographer",
+    "ok": true,
+    "dropped": "cartographer added 0 knob(s)",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  },
+  {
+    "role": "suspect.retry_timeout",
+    "ok": true,
+    "hypothesis_id": "hyp_retry_timeout",
+    "class": "retry_timeout",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.cache_stampede",
+    "ok": true,
+    "hypothesis_id": "hyp_cache_stampede",
+    "class": "cache_stampede",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.pools_queues",
+    "ok": true,
+    "hypothesis_id": "hyp_node_pool_queues",
+    "class": "pools_queues",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.lock_core",
+    "ok": true,
+    "hypothesis_id": "hyp_lock_contention_core_scaling",
+    "class": "lock_contention_core_scaling",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.memory_gc",
+    "ok": true,
+    "hypothesis_id": "hyp_index_fetch",
+    "class": "memory_gc",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.lb_failover",
+    "ok": true,
+    "hypothesis_id": "hyp_lb_failover",
+    "class": "lb_failover",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": true
+  },
+  {
+    "role": "suspect.recovery",
+    "ok": true,
+    "hypothesis_id": "hyp_index_fetch_issue",
+    "class": "recovery_backlog",
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false,
+    "citation_repaired": 1
+  },
+  {
+    "role": "planner",
+    "ok": true,
+    "schema_ok": true,
+    "citation_ok": true,
+    "citation_exact": false
+  }
+]

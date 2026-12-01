@@ -1,0 +1,1089 @@
+{
+  "id": "S_engine_detection",
+  "updated_at": "2026-12-01T02:53:44-0500",
+  "description": "Per demo target x method: `redline run` detection, edge trace, Fixer and VERIFY (Section 13.5) results on real measurements. Scoring against truth.yaml happens only in this script.",
+  "command": "python3 scripts/engine_detection_final.py scripts/engine_detection_manifest.json results/S_engine_detection.json results/demo_runs",
+  "note": "MVP demo targets. Sweep cells are --detect-only. Team SUSPECT hypotheses: recorded qwen2.5:7b cache for timeoutcascade and mailgate, live qwen2.5:3b for sinkhole. Post-confirmation roles (Fixer, Analyst, Reporter) use qwen2.5:7b only inside 02:00-03:30 ET and qwen2.5:3b outside it (see models_by_role per call). Fixer and VERIFY changes made during this run are listed in each cell's notes with the commit that carried them; every invocation's exact command and engine commit is under invocations.",
+  "scoring": "\"confirmed\" is the engine's own verdict. Whether the\nconfirmed hypothesis is the planted bug is scored HERE, by reading the\ntarget's truth.yaml; this script is the only place truth.yaml is read, and\nnothing in cmd/ or internal/ imports it (internal/integrity enforces that).\n\n  found               status CONFIRMED or CONFIRMED_UNEXPLAINED and the\n                      confirmed verdict class is in the target's accepted\n                      verdicts (expected_verdict or accepted_verdicts)\n  mechanism_correct   found, the confirmed hypothesis's class equals\n                      truth bug_class, and one of its evidence lines lies in\n                      the truth location range (search methods have no\n                      mechanism and score null)\n  attributed          status CONFIRMED (a claimed Section 8.4 signal was seen)",
+  "cells": [
+    {
+      "target": "timeoutcascade",
+      "method": "sweep",
+      "investigation_id": "inv_20261130225643_93034",
+      "invocations": [
+        {
+          "tag": "tc-sweep",
+          "command": "redline run bench/targets/timeoutcascade --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 110m --detect-only",
+          "engine_commit": "31a25f9",
+          "rc": 0,
+          "wall_s": 899,
+          "finished": "Mon Nov 30 18:11:41 EST 2026"
+        }
+      ],
+      "status": "CONFIRMED_UNEXPLAINED",
+      "confirmed": true,
+      "verdict_class": "COLLAPSE_RECOVERED",
+      "expected_verdicts": [
+        "COLLAPSE_RECOVERED"
+      ],
+      "found": true,
+      "attributed": false,
+      "hypothesis_class": "other",
+      "truth_class": "retry_timeout",
+      "class_match": null,
+      "cites_truth_range": null,
+      "mechanism_correct": null,
+      "runs_to_first_confirmation": 5,
+      "test_runs_used": 5,
+      "run_budget": 30,
+      "inconclusive_trials": 0,
+      "total_trials_all_stages": 6,
+      "candidates": 0,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_sweep_00_a4773745",
+          "class": "other",
+          "status": "CONFIRMED_UNEXPLAINED",
+          "reason": "bad 2/2 at own trigger, control STABLE 2/3, no claimed mechanism signal in the data"
+        }
+      ],
+      "finding_trigger": {
+        "load": 1.64,
+        "duration_s": 43
+      },
+      "edge_tuple": null,
+      "safe_neighbor": null,
+      "fix_status": "skipped",
+      "fix_reason": "--detect-only",
+      "fix_attempts": [],
+      "prior_fix_runs": [],
+      "verify": {
+        "accepted": false,
+        "reason": "--detect-only",
+        "fix_status": "skipped",
+        "bad_repeats": 0,
+        "repeats": 0,
+        "edge_moved": false
+      },
+      "model": "qwen2.5:7b",
+      "post_model": null,
+      "models_by_role_last_invocation": {},
+      "models_by_role_all_saved_ledgers": {},
+      "saved_ledgers": [],
+      "suspect_hypotheses": null,
+      "llm_tokens_first_run": 0,
+      "llm_calls_last_invocation": 0,
+      "llm_tokens_last_invocation": 0,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 0,
+      "llm_usd": 0,
+      "engine_wall_s": 894,
+      "launcher_wall_s_total": 899,
+      "notes": "--detect-only search baseline (no model, no mechanism, no Fixer).",
+      "evidence_dir": "results/demo_runs/timeoutcascade/sweep",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_trace.json",
+        "finding-find_inv_20261130225643_93034.json",
+        "finding-find_inv_20261130225643_93034.replay.json.gz",
+        "fix.json",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "repro.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    },
+    {
+      "target": "timeoutcascade",
+      "method": "team",
+      "investigation_id": "inv_20261201025720_23895",
+      "invocations": [
+        {
+          "tag": "tc-team7g",
+          "command": "redline run bench/targets/timeoutcascade --profile fast --method team --llm ollama --runs-dir /tmp/rl-detect/runs --deadline 110m --model qwen2.5:7b --deadline 360m --env=REDLINE_HYPOTHESES_CACHE=/Users/mohithgajjela/redline-detect/cassettes/hypotheses --env=REDLINE_MODEL_WINDOWS=20:30-22:00,02:00-03:30 --env=REDLINE_POST_FALLBACK=qwen2.5:3b --env=REDLINE_EDGEMAP_STEPS=3",
+          "engine_commit": "30551f3",
+          "rc": 0,
+          "wall_s": 4914,
+          "finished": "Mon Nov 30 23:19:14 EST 2026"
+        },
+        {
+          "tag": "tc-fix7b",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "0da62e1",
+          "rc": 0,
+          "wall_s": 499,
+          "finished": "Tue Dec  1 02:08:42 EST 2026"
+        },
+        {
+          "tag": "tc-fix7b-2",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "7083e27",
+          "rc": 0,
+          "wall_s": 1191,
+          "finished": "Tue Dec  1 02:33:17 EST 2026"
+        },
+        {
+          "tag": "tc-verify-3",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/timeoutcascade --resume inv_20261201025720_23895 --redo-from VERIFY --runs-dir /tmp/rl-detect/runs --deadline 100m",
+          "engine_commit": "a21e143",
+          "rc": 0,
+          "wall_s": 1112,
+          "finished": "Tue Dec  1 02:52:12 EST 2026"
+        }
+      ],
+      "status": "CONFIRMED",
+      "confirmed": true,
+      "verdict_class": "METASTABLE_LOAD_RECOVERABLE",
+      "expected_verdicts": [
+        "COLLAPSE_RECOVERED"
+      ],
+      "found": false,
+      "attributed": true,
+      "hypothesis_class": "pools_queues",
+      "truth_class": "retry_timeout",
+      "class_match": false,
+      "cites_truth_range": false,
+      "mechanism_correct": false,
+      "runs_to_first_confirmation": 4,
+      "test_runs_used": 20,
+      "run_budget": 30,
+      "inconclusive_trials": 3,
+      "total_trials_all_stages": 35,
+      "candidates": 7,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_001_c48951ac",
+          "class": "pools_queues",
+          "status": "CONFIRMED",
+          "reason": "bad 2/3 at own trigger, control STABLE 2/2, mechanism signal seen"
+        },
+        {
+          "hypothesis_id": "hyp_retry_timeout_6134051a",
+          "class": "retry_timeout",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        },
+        {
+          "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+          "class": "lock_contention_core_scaling",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        },
+        {
+          "hypothesis_id": "hyp_back_cache_c671305e",
+          "class": "cache_stampede",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        },
+        {
+          "hypothesis_id": "hyp_memory_gc_c73a151e",
+          "class": "memory_gc",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        },
+        {
+          "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+          "class": "lb_failover",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        },
+        {
+          "hypothesis_id": "hyp_backlog_c42c4ac7",
+          "class": "recovery_backlog",
+          "status": "UNRESOLVED",
+          "reason": "not tested: an earlier candidate was confirmed"
+        }
+      ],
+      "finding_trigger": {
+        "load": 1.5,
+        "duration_s": 60
+      },
+      "edge_tuple": {
+        "client_retry_max": 2,
+        "cpu_cores": 4,
+        "duration_s": 11,
+        "load": 1.5
+      },
+      "safe_neighbor": {
+        "duration_s": 5,
+        "load": 1.1875
+      },
+      "fix_status": "applied",
+      "fix_reason": "Ensure that the waiting queue does not grow indefinitely by limiting its size to the number of slots.",
+      "fix_attempts": [
+        {
+          "n": 1,
+          "check": "node --check src/back/server.js: ok",
+          "error": "",
+          "tokens": 1181
+        }
+      ],
+      "prior_fix_runs": [
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/fix.json",
+          "status": "failed",
+          "reason": "fixed service did not come up: entry did not answer at http://127.0.0.1:29093/ within 1m30s",
+          "attempt_errors": [
+            ""
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/fix.patch",
+          "status": null,
+          "reason": "",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/verify.json",
+          "status": null,
+          "reason": "no fix applied (failed): fixed service did not come up: entry did not answer at http://127.0.0.1:29093/ within 1m30s",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.fix.json",
+          "status": "applied",
+          "reason": "Passing an empty array as the second argument to `Promise` ensures the promise is not rejected due to the `resolve` callback being called with an error, which could otherwise cause the queue to fail and lead to a service collapse.",
+          "attempt_errors": [
+            ""
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.fix.patch",
+          "status": null,
+          "reason": "",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.verify.json",
+          "status": null,
+          "reason": "bad verdict still in 1 of 1 repeats",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo2-oldverify.verify.json",
+          "status": null,
+          "reason": "0 of 3 bad after fix; baseline goodput +0.0%, p99 -40.3%; edge now >= 87.50 (was 11.00)",
+          "attempt_errors": []
+        }
+      ],
+      "verify": {
+        "accepted": true,
+        "reason": "0 of 3 bad after fix; baseline goodput +0.0%, p99 -40.0%; edge now >= 87.50 (was 11.00)",
+        "fix_status": "applied",
+        "bad_repeats": 0,
+        "repeats": 3,
+        "before": {
+          "baseline_goodput": 1,
+          "baseline_p99_ms": 48.361
+        },
+        "after": {
+          "baseline_goodput": 1,
+          "baseline_p99_ms": 29.006
+        },
+        "retrace_lever": "duration_s",
+        "retrace_probe": 87.5,
+        "retrace_verdict": "STABLE",
+        "edge_before": 11,
+        "edge_after_lower_bound": 87.5,
+        "edge_moved": true
+      },
+      "model": "qwen2.5:7b",
+      "post_model": "qwen2.5:7b",
+      "models_by_role_last_invocation": {
+        "analyst": {
+          "models": [
+            "qwen2.5:7b"
+          ],
+          "calls": 1,
+          "tokens": 596,
+          "errors": 0
+        },
+        "reporter": {
+          "models": [
+            "qwen2.5:7b"
+          ],
+          "calls": 1,
+          "tokens": 316,
+          "errors": 0
+        }
+      },
+      "models_by_role_all_saved_ledgers": {
+        "analyst": {
+          "models": [
+            "qwen2.5:7b",
+            "qwen2.5:3b"
+          ],
+          "calls": 4,
+          "tokens": 2385,
+          "errors": 0
+        },
+        "reporter": {
+          "models": [
+            "qwen2.5:7b",
+            "qwen2.5:3b"
+          ],
+          "calls": 4,
+          "tokens": 1312,
+          "errors": 0
+        },
+        "fixer": {
+          "models": [
+            "qwen2.5:3b",
+            "qwen2.5:7b"
+          ],
+          "calls": 4,
+          "tokens": 3676,
+          "errors": 0
+        }
+      },
+      "saved_ledgers": [
+        "/tmp/rl-detect2/preredo/inv_20261201025720_23895/llm_calls.json",
+        "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.llm_calls.json",
+        "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo2-oldverify.llm_calls.json"
+      ],
+      "suspect_hypotheses": "recorded qwen2.5:7b cache",
+      "llm_tokens_first_run": 2626,
+      "llm_calls_last_invocation": 2,
+      "llm_tokens_last_invocation": 912,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 2777,
+      "llm_usd": 0,
+      "engine_wall_s": 17687,
+      "launcher_wall_s_total": 7716,
+      "notes": "First run (engine 30551f3): qwen2.5:3b Fixer patch duplicated a function body; it is valid CommonJS but returns before listen(), so the service never came up (FIX failed). Redo 1 (qwen2.5:7b, 0da62e1): patch applied (passes an extra arg to the Promise constructor, a no-op); VERIFY rejected it: METASTABLE_LOAD_RECOVERABLE in the first repeat. Redo 2 (7083e27): patch applied and accepted; re-verified with the stricter VERIFY rule (a21e143, --redo-from VERIFY): ACCEPTED again, 0/3 bad, baseline p99 -40%, duration_s edge from 11 to >= 87.5. Caveat: the accepted patch removes the 4-slot concurrency cap (acquire never blocks), and this target's backend work is a timer, so the cap was its capacity limit; the fix satisfies Section 13.5 on real measurements but is not a production-valid fix and does not touch the truth location (edge timeout). The confirmed hypothesis class (pools_queues) is not the truth class (retry_timeout).",
+      "evidence_dir": "results/demo_runs/timeoutcascade/team",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_map.json",
+        "edge_trace.json",
+        "finding-find_inv_20261201025720_23895.json",
+        "finding-find_inv_20261201025720_23895.replay.json.gz",
+        "fix.attempt-1.patch",
+        "fix.json",
+        "fix.patch",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "prior_inv_20261201025720_23895_fix.json",
+        "prior_inv_20261201025720_23895_fix.patch",
+        "prior_inv_20261201025720_23895_llm_calls.json",
+        "prior_inv_20261201025720_23895_redo1-7b.fix.json",
+        "prior_inv_20261201025720_23895_redo1-7b.fix.patch",
+        "prior_inv_20261201025720_23895_redo1-7b.llm_calls.json",
+        "prior_inv_20261201025720_23895_redo1-7b.verify.json",
+        "prior_inv_20261201025720_23895_redo2-oldverify.llm_calls.json",
+        "prior_inv_20261201025720_23895_redo2-oldverify.verify.json",
+        "prior_inv_20261201025720_23895_verify.json",
+        "repro.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    },
+    {
+      "target": "mailgate",
+      "method": "sweep",
+      "investigation_id": "inv_20261201055133_2362",
+      "invocations": [
+        {
+          "tag": "mg-sweep",
+          "command": "redline run bench/targets/mailgate --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 100m --detect-only",
+          "engine_commit": "0da62e1",
+          "rc": 0,
+          "wall_s": 1510,
+          "finished": "Tue Dec  1 01:16:43 EST 2026"
+        }
+      ],
+      "status": "CONFIRMED_UNEXPLAINED",
+      "confirmed": true,
+      "verdict_class": "CRASH_LOOP",
+      "expected_verdicts": [
+        "METASTABLE",
+        "METASTABLE_LOAD_RECOVERABLE",
+        "METASTABLE_STUCK"
+      ],
+      "found": false,
+      "attributed": false,
+      "hypothesis_class": "other",
+      "truth_class": "lock_contention_core_scaling",
+      "class_match": null,
+      "cites_truth_range": null,
+      "mechanism_correct": null,
+      "runs_to_first_confirmation": 7,
+      "test_runs_used": 7,
+      "run_budget": 30,
+      "inconclusive_trials": 0,
+      "total_trials_all_stages": 8,
+      "candidates": 0,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_sweep_00_c5b95662",
+          "class": "other",
+          "status": "CONFIRMED_UNEXPLAINED",
+          "reason": "bad 2/2 at escalation trigger, control STABLE 2/2, no claimed mechanism signal in the data"
+        }
+      ],
+      "finding_trigger": {
+        "load": 2.2125,
+        "duration_s": 63
+      },
+      "edge_tuple": null,
+      "safe_neighbor": null,
+      "fix_status": "skipped",
+      "fix_reason": "--detect-only",
+      "fix_attempts": [],
+      "prior_fix_runs": [],
+      "verify": {
+        "accepted": false,
+        "reason": "--detect-only",
+        "fix_status": "skipped",
+        "bad_repeats": 0,
+        "repeats": 0,
+        "edge_moved": false
+      },
+      "model": "qwen2.5:7b",
+      "post_model": "qwen2.5:7b",
+      "models_by_role_last_invocation": {},
+      "models_by_role_all_saved_ledgers": {},
+      "saved_ledgers": [],
+      "suspect_hypotheses": null,
+      "llm_tokens_first_run": 0,
+      "llm_calls_last_invocation": 0,
+      "llm_tokens_last_invocation": 0,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 0,
+      "llm_usd": 0,
+      "engine_wall_s": 1507,
+      "launcher_wall_s_total": 1510,
+      "notes": "--detect-only search baseline (no model, no mechanism, no Fixer).",
+      "evidence_dir": "results/demo_runs/mailgate/sweep",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_trace.json",
+        "finding-find_inv_20261201055133_2362.json",
+        "finding-find_inv_20261201055133_2362.replay.json.gz",
+        "fix.json",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "repro.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    },
+    {
+      "target": "mailgate",
+      "method": "team",
+      "investigation_id": "inv_20261201030519_31364",
+      "invocations": [
+        {
+          "tag": "mg-team7g",
+          "command": "redline run bench/targets/mailgate --profile fast --method team --llm ollama --runs-dir /tmp/rl-detect/runs --deadline 110m --model qwen2.5:7b --deadline 360m --env=REDLINE_HYPOTHESES_CACHE=/Users/mohithgajjela/redline-detect/cassettes/hypotheses --env=REDLINE_MODEL_WINDOWS=20:30-22:00,02:00-03:30 --env=REDLINE_POST_FALLBACK=qwen2.5:3b --env=REDLINE_EDGEMAP_STEPS=3",
+          "engine_commit": "30551f3",
+          "rc": 0,
+          "wall_s": 9552,
+          "finished": "Tue Dec  1 00:44:30 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "0da62e1",
+          "rc": 0,
+          "wall_s": 230,
+          "finished": "Tue Dec  1 02:04:34 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-2",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "7e50acd",
+          "rc": 0,
+          "wall_s": 212,
+          "finished": "Tue Dec  1 02:08:52 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-3",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "911fce6",
+          "rc": 0,
+          "wall_s": 9,
+          "finished": "Tue Dec  1 02:10:10 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-4",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "b1b3b5b",
+          "rc": 0,
+          "wall_s": 25,
+          "finished": "Tue Dec  1 02:12:28 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-5",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 110m",
+          "engine_commit": "7083e27",
+          "rc": 0,
+          "wall_s": 1202,
+          "finished": "Tue Dec  1 02:33:13 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-6",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 100m",
+          "engine_commit": "a21e143",
+          "rc": 0,
+          "wall_s": 213,
+          "finished": "Tue Dec  1 02:37:03 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-7",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 100m",
+          "engine_commit": "70dc642",
+          "rc": 0,
+          "wall_s": 112,
+          "finished": "Tue Dec  1 02:37:03 EST 2026"
+        },
+        {
+          "tag": "mg-fix7b-8",
+          "command": "REDLINE_LLM_GATE_WAIT_S=900 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/mailgate --resume inv_20261201030519_31364 --redo-from FIX --runs-dir /tmp/rl-detect/runs --deadline 100m",
+          "engine_commit": "70dc642",
+          "rc": 0,
+          "wall_s": 602,
+          "finished": "Tue Dec  1 02:52:09 EST 2026"
+        }
+      ],
+      "status": "CONFIRMED_UNEXPLAINED",
+      "confirmed": true,
+      "verdict_class": "METASTABLE_STUCK",
+      "expected_verdicts": [
+        "METASTABLE",
+        "METASTABLE_LOAD_RECOVERABLE",
+        "METASTABLE_STUCK"
+      ],
+      "found": true,
+      "attributed": false,
+      "hypothesis_class": "lock_contention_core_scaling",
+      "truth_class": "lock_contention_core_scaling",
+      "class_match": true,
+      "cites_truth_range": true,
+      "mechanism_correct": true,
+      "runs_to_first_confirmation": 28,
+      "test_runs_used": 46,
+      "run_budget": 30,
+      "inconclusive_trials": 2,
+      "total_trials_all_stages": 55,
+      "candidates": 6,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_001_6134051a",
+          "class": "retry_timeout",
+          "status": "UNRESOLVED",
+          "reason": "bad 0/3 at own trigger, 1/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_lb_sinkhole_fa27a4a1",
+          "class": "lb_failover",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_001_c42c4ac7",
+          "class": "recovery_backlog",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_cache_stampede_c671305e",
+          "class": "cache_stampede",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+          "class": "lock_contention_core_scaling",
+          "status": "CONFIRMED_UNEXPLAINED",
+          "reason": "bad 2/4 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data"
+        },
+        {
+          "hypothesis_id": "hyp_memory_gc_c73a151e",
+          "class": "memory_gc",
+          "status": "UNRESOLVED",
+          "reason": "run budget ended before the candidate was decided"
+        }
+      ],
+      "finding_trigger": {
+        "load": 1.5,
+        "capacity_loss": {
+          "n": 2,
+          "mode": "hang"
+        },
+        "duration_s": 60
+      },
+      "edge_tuple": {
+        "capacity_loss": 2,
+        "client_retry_max": 3,
+        "cpu_cores": 8,
+        "duration_s": 60,
+        "load": 1.5
+      },
+      "safe_neighbor": {
+        "capacity_loss": 1,
+        "duration_s": 53,
+        "load": 1.4375
+      },
+      "fix_status": "applied",
+      "fix_reason": "Correct the variable declaration in the NewRequest call to avoid the go vet error.",
+      "fix_attempts": [
+        {
+          "n": 1,
+          "check": null,
+          "error": "your edit changed only whitespace or indentation, which does not change behavior; change the code that causes the mechanism",
+          "tokens": 2947
+        },
+        {
+          "n": 2,
+          "check": "go vet ./... in src/gateway: FAILED",
+          "error": "check failed (go vet ./... in src/gateway):",
+          "tokens": 2886
+        },
+        {
+          "n": 3,
+          "check": "go vet ./... in src/gateway: ok",
+          "error": "",
+          "tokens": 3146
+        }
+      ],
+      "prior_fix_runs": [
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.json",
+          "status": "failed",
+          "reason": "Fixer did not produce an applicable, building patch in 2 attempts",
+          "attempt_errors": [
+            "apply: edit 1: find text not found in src/gateway/main.go",
+            "apply: edit 1: find text not found in src/gateway/main.go"
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo1-7b.json",
+          "status": "failed",
+          "reason": "Fixer did not produce a patch that applies, passes the language check, builds, and comes up in 3 attempts; last error: apply: edit 1: find text not found in src/gateway/main.go",
+          "attempt_errors": [
+            "apply: edit 1: find text not found in src/gateway/main.go",
+            "apply: edit 1: find text not found in src/gateway/main.go",
+            "apply: edit 1: find text not found in src/gateway/main.go"
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo2-7b.json",
+          "status": "failed",
+          "reason": "Fixer did not produce a patch that applies, passes the language check, builds, and comes up in 3 attempts; last error: apply: edit 1: find text not found in src/gateway/main.go. The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as who",
+          "attempt_errors": [
+            "apply: edit 1: find text not found in src/gateway/main.go. \"find\" must be the exact lines from the file; do not abbreviate code with \"...\". The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:",
+            "apply: edit 1: find text not found in src/gateway/main.go. The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:",
+            "apply: edit 1: find text not found in src/gateway/main.go. The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:"
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo3-7b.json",
+          "status": "failed",
+          "reason": "Fixer did not produce a patch that applies, passes the language check, builds, and comes up in 3 attempts; last error: apply: edit 1: find text not found in src/gateway/main.go. \"find\" must be the exact lines from the file; do not abbreviate code with \"...\". The file's exact text where you meant to ",
+          "attempt_errors": [
+            "apply: edit 1: find text not found in src/gateway/main.go. \"find\" must be the exact lines from the file; do not abbreviate code with \"...\". The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:",
+            "apply: edit 1: find text not found in src/gateway/main.go. \"find\" must be the exact lines from the file; do not abbreviate code with \"...\". The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:",
+            "apply: edit 1: find text not found in src/gateway/main.go. \"find\" must be the exact lines from the file; do not abbreviate code with \"...\". The file's exact text where you meant to edit (from line 65) is below; copy \"find\" from it character for character, as whole lines:"
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo4-7b.json",
+          "status": "failed",
+          "reason": "Fixer did not produce a patch that applies, passes the language check, builds, and comes up in 3 attempts; last error: check failed (go vet ./... in src/gateway):",
+          "attempt_errors": [
+            "check failed (go vet ./... in src/gateway):",
+            "check failed (go vet ./... in src/gateway):",
+            "check failed (go vet ./... in src/gateway):"
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.fix.json",
+          "status": "applied",
+          "reason": "Correct the function definition to match the function body, removing the redundant function declaration.",
+          "attempt_errors": [
+            "check failed (go vet ./... in src/gateway):",
+            ""
+          ]
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.fix.patch",
+          "status": null,
+          "reason": "",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.verify.json",
+          "status": null,
+          "reason": "0 of 3 bad after fix; baseline goodput +0.0%, p99 -0.5%; edge now >= 1.75 (was 1.50)",
+          "attempt_errors": []
+        },
+        {
+          "source": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo6.fix.json",
+          "status": "failed",
+          "reason": "Fixer did not produce a patch that applies, passes the language check, builds, and comes up in 3 attempts; last error: check failed (go vet ./... in src/gateway):",
+          "attempt_errors": [
+            "check failed (go vet ./... in src/gateway):",
+            "your edit changed only whitespace or indentation, which does not change behavior; change the code that causes the mechanism",
+            "check failed (go vet ./... in src/gateway):"
+          ]
+        }
+      ],
+      "verify": {
+        "accepted": false,
+        "reason": "bad verdict still in 1 of 1 repeats",
+        "fix_status": "applied",
+        "bad_repeats": 1,
+        "repeats": 3,
+        "before": {
+          "baseline_goodput": 1,
+          "baseline_p99_ms": 54.734
+        },
+        "after": {
+          "baseline_goodput": 1,
+          "baseline_p99_ms": 54.261
+        },
+        "edge_moved": false
+      },
+      "model": "qwen2.5:7b",
+      "post_model": "qwen2.5:7b",
+      "models_by_role_last_invocation": {
+        "fixer": {
+          "models": [
+            "qwen2.5:7b"
+          ],
+          "calls": 3,
+          "tokens": 8979,
+          "errors": 0
+        },
+        "analyst": {
+          "models": [
+            "qwen2.5:7b"
+          ],
+          "calls": 1,
+          "tokens": 623,
+          "errors": 0
+        },
+        "reporter": {
+          "models": [
+            "qwen2.5:7b"
+          ],
+          "calls": 1,
+          "tokens": 331,
+          "errors": 0
+        }
+      },
+      "models_by_role_all_saved_ledgers": {
+        "fixer": {
+          "models": [
+            "qwen2.5:7b",
+            "qwen2.5:3b"
+          ],
+          "calls": 8,
+          "tokens": 20344,
+          "errors": 0
+        },
+        "analyst": {
+          "models": [
+            "qwen2.5:7b",
+            "qwen2.5:3b"
+          ],
+          "calls": 3,
+          "tokens": 1863,
+          "errors": 0
+        },
+        "reporter": {
+          "models": [
+            "qwen2.5:7b",
+            "qwen2.5:3b"
+          ],
+          "calls": 3,
+          "tokens": 1043,
+          "errors": 0
+        }
+      },
+      "saved_ledgers": [
+        "/tmp/rl-detect2/preredo/inv_20261201030519_31364/llm_calls.json",
+        "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.llm_calls.json"
+      ],
+      "suspect_hypotheses": "recorded qwen2.5:7b cache",
+      "llm_tokens_first_run": 6212,
+      "llm_calls_last_invocation": 5,
+      "llm_tokens_last_invocation": 9933,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 54023,
+      "llm_usd": 0,
+      "engine_wall_s": 16956,
+      "launcher_wall_s_total": 12157,
+      "notes": "First run: early qwen2.5:3b Fixer proposals did not apply (find text not found). Redos with qwen2.5:7b in the 02:00-03:30 window, each fixing the engine side of the failure: 1-3 find with '...' elision never matched (7b copies the abbreviated evidence quote); 4 line-range edits applied but failed go vet (moved declarations); 5 a whitespace-only re-indent was ACCEPTED by the old VERIFY rule because CRASH_LOOP did not count as bad for a METASTABLE prediction (false accept, kept as evidence; fixed in a21e143: any failure class rejects, whitespace-only patches are refused in 6a9163e); 6 three attempts failed (whitespace refused, go vet errors); 7 no-op (started while 6 was still in REPORT, saw DONE); 8 (70dc642) applied a near no-op change (request body passed to NewRequest) and VERIFY REJECTED it: CRASH_LOOP in the first repeat. Final: confirmed, correct mechanism class, no accepted fix. Ledgers of redos 2, 3, 4 and 6 were overwritten by the next redo (all ran 02:05-02:45 ET, inside the window, Fixer on qwen2.5:7b per the fix.json copies' timing); fixer token counts include cassette replays of identical requests.",
+      "evidence_dir": "results/demo_runs/mailgate/team",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_map.json",
+        "edge_trace.json",
+        "finding-find_inv_20261201030519_31364.json",
+        "finding-find_inv_20261201030519_31364.replay.json.gz",
+        "fix.attempt-2.patch",
+        "fix.attempt-3.patch",
+        "fix.json",
+        "fix.patch",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "prior_inv_20261201030519_31364_fix.json",
+        "prior_inv_20261201030519_31364_fix.redo1-7b.json",
+        "prior_inv_20261201030519_31364_fix.redo2-7b.json",
+        "prior_inv_20261201030519_31364_fix.redo3-7b.json",
+        "prior_inv_20261201030519_31364_fix.redo4-7b.json",
+        "prior_inv_20261201030519_31364_llm_calls.json",
+        "prior_inv_20261201030519_31364_redo5-oldverify.fix.json",
+        "prior_inv_20261201030519_31364_redo5-oldverify.fix.patch",
+        "prior_inv_20261201030519_31364_redo5-oldverify.llm_calls.json",
+        "prior_inv_20261201030519_31364_redo5-oldverify.verify.json",
+        "prior_inv_20261201030519_31364_redo6.fix.json",
+        "repro.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    },
+    {
+      "target": "sinkhole",
+      "method": "sweep",
+      "investigation_id": "inv_20261130223029_52897",
+      "invocations": [
+        {
+          "tag": "sh-sweep2",
+          "command": "redline run bench/targets/sinkhole --profile fast --method sweep --llm none --runs-dir /tmp/rl-detect/runs --deadline 110m --detect-only",
+          "engine_commit": "8b73732",
+          "rc": 0,
+          "wall_s": 1356,
+          "finished": null
+        }
+      ],
+      "status": "CONFIRMED_UNEXPLAINED",
+      "confirmed": true,
+      "verdict_class": "COLLAPSE_RECOVERED",
+      "expected_verdicts": [
+        "COLLAPSE_RECOVERED",
+        "CRASH_LOOP",
+        "METASTABLE"
+      ],
+      "found": true,
+      "attributed": false,
+      "hypothesis_class": "other",
+      "truth_class": "lb_failover",
+      "class_match": null,
+      "cites_truth_range": null,
+      "mechanism_correct": null,
+      "runs_to_first_confirmation": 7,
+      "test_runs_used": 7,
+      "run_budget": 30,
+      "inconclusive_trials": 0,
+      "total_trials_all_stages": 8,
+      "candidates": 0,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_sweep_03_57b69ebb",
+          "class": "other",
+          "status": "CONFIRMED_UNEXPLAINED",
+          "reason": "bad 2/2 at own trigger, control STABLE 2/2, no claimed mechanism signal in the data"
+        }
+      ],
+      "finding_trigger": {
+        "load": 1.85,
+        "restart_wave": 3,
+        "duration_s": 49
+      },
+      "edge_tuple": null,
+      "safe_neighbor": null,
+      "fix_status": "skipped",
+      "fix_reason": "--detect-only",
+      "fix_attempts": [],
+      "prior_fix_runs": [],
+      "verify": {
+        "accepted": false,
+        "reason": "--detect-only",
+        "fix_status": "skipped",
+        "bad_repeats": 0,
+        "repeats": 0,
+        "edge_moved": false
+      },
+      "model": "qwen2.5:7b",
+      "post_model": null,
+      "models_by_role_last_invocation": {},
+      "models_by_role_all_saved_ledgers": {},
+      "saved_ledgers": [],
+      "suspect_hypotheses": null,
+      "llm_tokens_first_run": 0,
+      "llm_calls_last_invocation": 0,
+      "llm_tokens_last_invocation": 0,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 0,
+      "llm_usd": 0,
+      "engine_wall_s": 1353,
+      "launcher_wall_s_total": 1356,
+      "notes": "--detect-only search baseline (no model, no mechanism, no Fixer).",
+      "evidence_dir": "results/demo_runs/sinkhole/sweep",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_trace.json",
+        "finding-find_inv_20261130223029_52897.json",
+        "finding-find_inv_20261130223029_52897.replay.json.gz",
+        "fix.json",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "repro.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    },
+    {
+      "target": "sinkhole",
+      "method": "team",
+      "investigation_id": "inv_20261201024726_11967",
+      "invocations": [
+        {
+          "tag": "sh-team3c",
+          "command": "redline run bench/targets/sinkhole --profile fast --method team --llm ollama --runs-dir /tmp/rl-detect/runs --deadline 110m --model qwen2.5:3b --budget-runs 40 --deadline 300m --env=REDLINE_EDGEMAP_STEPS=3",
+          "engine_commit": "30551f3",
+          "rc": 1,
+          "wall_s": 5877,
+          "finished": "Mon Nov 30 23:25:23 EST 2026"
+        },
+        {
+          "tag": "sh-team-resume",
+          "command": "REDLINE_EDGEMAP_STEPS=3 REDLINE_LLM_GATE_WAIT_S=1200 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/sinkhole --resume inv_20261201024726_11967 --runs-dir /tmp/rl-detect/runs --deadline 200m",
+          "engine_commit": "684f749",
+          "rc": 1,
+          "wall_s": 0,
+          "finished": "Tue Dec  1 00:47:38 EST 2026"
+        },
+        {
+          "tag": "sh-team-redo",
+          "command": "REDLINE_EDGEMAP_STEPS=3 REDLINE_LLM_GATE_WAIT_S=1200 REDLINE_MODEL_WINDOWS=02:00-03:30 REDLINE_POST_FALLBACK=qwen2.5:3b REDLINE_POST_MODEL=qwen2.5:7b redline run bench/targets/sinkhole --resume inv_20261201024726_11967 --redo-from TEST --runs-dir /tmp/rl-detect/runs --deadline 200m",
+          "engine_commit": "20c1f45",
+          "rc": 0,
+          "wall_s": 4772,
+          "finished": "Tue Dec  1 02:08:01 EST 2026"
+        }
+      ],
+      "status": "NO_FINDING",
+      "confirmed": false,
+      "verdict_class": null,
+      "expected_verdicts": [
+        "COLLAPSE_RECOVERED",
+        "CRASH_LOOP",
+        "METASTABLE"
+      ],
+      "found": false,
+      "attributed": false,
+      "hypothesis_class": null,
+      "truth_class": "lb_failover",
+      "class_match": null,
+      "cites_truth_range": null,
+      "mechanism_correct": null,
+      "runs_to_first_confirmation": null,
+      "test_runs_used": 40,
+      "run_budget": 40,
+      "inconclusive_trials": 3,
+      "total_trials_all_stages": 41,
+      "candidates": 7,
+      "outcomes": [
+        {
+          "hypothesis_id": "hyp_node_pool_queues_c48951ac",
+          "class": "pools_queues",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_lock_contention_core_scaling_b17421e7",
+          "class": "lock_contention_core_scaling",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_retry_timeout_6134051a",
+          "class": "retry_timeout",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_index_fetch_issue_c42c4ac7",
+          "class": "recovery_backlog",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_cache_stampede_c671305e",
+          "class": "cache_stampede",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_index_fetch_c73a151e",
+          "class": "memory_gc",
+          "status": "REFUTED",
+          "reason": "bad 0/3 at own trigger and 0/3 at escalation"
+        },
+        {
+          "hypothesis_id": "hyp_lb_failover_fa27a4a1",
+          "class": "lb_failover",
+          "status": "UNRESOLVED",
+          "reason": "run budget ended before the candidate was decided"
+        }
+      ],
+      "finding_trigger": null,
+      "edge_tuple": null,
+      "safe_neighbor": null,
+      "fix_status": "skipped",
+      "fix_reason": "no confirmed finding",
+      "fix_attempts": [],
+      "prior_fix_runs": [],
+      "verify": {
+        "accepted": false,
+        "reason": "no confirmed finding",
+        "fix_status": "skipped",
+        "bad_repeats": 0,
+        "repeats": 0,
+        "edge_moved": false
+      },
+      "model": "qwen2.5:3b",
+      "post_model": "qwen2.5:7b",
+      "models_by_role_last_invocation": {},
+      "models_by_role_all_saved_ledgers": {},
+      "saved_ledgers": [],
+      "suspect_hypotheses": "live",
+      "llm_tokens_first_run": 0,
+      "llm_calls_last_invocation": 0,
+      "llm_tokens_last_invocation": 0,
+      "fixer_tokens_all_attempts_incl_cassette_replays": 0,
+      "llm_usd": 0,
+      "engine_wall_s": 15632,
+      "launcher_wall_s_total": 10649,
+      "notes": "qwen2.5:3b live SUSPECT (7 candidates). First run failed after 21/40 runs (reset fleet: entry did not answer). --resume on a FAILED investigation is a no-op (sh-team-resume); added --redo-from TEST and continued (sh-team-redo, 20c1f45): 4 more candidates REFUTED, lb_failover (the truth class) UNRESOLVED when the 40-run budget ended. No confirmation. Earlier attempts not in this cell: sh-team3b inv_20261130235147_65016 (3b, 30/30 runs, no confirmation) and sh-team7b inv_20261201020525_67223 (recorded 7b hypotheses gave a single memory_gc candidate; reset-fleet failure after 5 runs).",
+      "evidence_dir": "results/demo_runs/sinkhole/team",
+      "evidence_files": [
+        "baseline_verdict.json",
+        "edge_trace.json",
+        "fix.json",
+        "hypotheses.json",
+        "llm_calls.json",
+        "model_calls.json",
+        "servicemap.json",
+        "summary.json",
+        "test_outcomes.json",
+        "verify.json"
+      ]
+    }
+  ]
+}

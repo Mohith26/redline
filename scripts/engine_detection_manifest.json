@@ -1,0 +1,109 @@
+{
+ "note": "MVP demo targets. Sweep cells are --detect-only. Team SUSPECT hypotheses: recorded qwen2.5:7b cache for timeoutcascade and mailgate, live qwen2.5:3b for sinkhole. Post-confirmation roles (Fixer, Analyst, Reporter) use qwen2.5:7b only inside 02:00-03:30 ET and qwen2.5:3b outside it (see models_by_role per call). Fixer and VERIFY changes made during this run are listed in each cell's notes with the commit that carried them; every invocation's exact command and engine commit is under invocations.",
+ "cells": [
+  {
+   "target": "timeoutcascade",
+   "method": "sweep",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261130225643_93034",
+   "meta": [
+    "/tmp/rl-detect/meta/tc-sweep.json"
+   ],
+   "notes": "--detect-only search baseline (no model, no mechanism, no Fixer)."
+  },
+  {
+   "target": "timeoutcascade",
+   "method": "team",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261201025720_23895",
+   "meta": [
+    "/tmp/rl-detect/meta/tc-team7g.json",
+    "/tmp/rl-detect2/meta/tc-fix7b.json",
+    "/tmp/rl-detect2/meta/tc-fix7b-2.json",
+    "/tmp/rl-detect2/meta/tc-verify-3.json"
+   ],
+   "prior_fix": [
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/fix.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/fix.patch",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/verify.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.fix.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.fix.patch",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.verify.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo2-oldverify.verify.json"
+   ],
+   "notes": "First run (engine 30551f3): qwen2.5:3b Fixer patch duplicated a function body; it is valid CommonJS but returns before listen(), so the service never came up (FIX failed). Redo 1 (qwen2.5:7b, 0da62e1): patch applied (passes an extra arg to the Promise constructor, a no-op); VERIFY rejected it: METASTABLE_LOAD_RECOVERABLE in the first repeat. Redo 2 (7083e27): patch applied and accepted; re-verified with the stricter VERIFY rule (a21e143, --redo-from VERIFY): ACCEPTED again, 0/3 bad, baseline p99 -40%, duration_s edge from 11 to >= 87.5. Caveat: the accepted patch removes the 4-slot concurrency cap (acquire never blocks), and this target's backend work is a timer, so the cap was its capacity limit; the fix satisfies Section 13.5 on real measurements but is not a production-valid fix and does not touch the truth location (edge timeout). The confirmed hypothesis class (pools_queues) is not the truth class (retry_timeout).",
+   "first_summary": "/tmp/rl-detect2/preredo/inv_20261201025720_23895/summary.json",
+   "ledgers": [
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/llm_calls.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo1-7b.llm_calls.json",
+    "/tmp/rl-detect2/preredo/inv_20261201025720_23895/redo2-oldverify.llm_calls.json"
+   ]
+  },
+  {
+   "target": "mailgate",
+   "method": "sweep",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261201055133_2362",
+   "meta": [
+    "/tmp/rl-detect2/meta/mg-sweep.json"
+   ],
+   "notes": "--detect-only search baseline (no model, no mechanism, no Fixer)."
+  },
+  {
+   "target": "mailgate",
+   "method": "team",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261201030519_31364",
+   "meta": [
+    "/tmp/rl-detect/meta/mg-team7g.json",
+    "/tmp/rl-detect2/meta/mg-fix7b.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-2.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-3.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-4.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-5.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-6.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-7.json",
+    "/tmp/rl-detect2/meta/mg-fix7b-8.json"
+   ],
+   "prior_fix": [
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo1-7b.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo2-7b.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo3-7b.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/fix.redo4-7b.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.fix.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.fix.patch",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.verify.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo6.fix.json"
+   ],
+   "notes": "First run: early qwen2.5:3b Fixer proposals did not apply (find text not found). Redos with qwen2.5:7b in the 02:00-03:30 window, each fixing the engine side of the failure: 1-3 find with '...' elision never matched (7b copies the abbreviated evidence quote); 4 line-range edits applied but failed go vet (moved declarations); 5 a whitespace-only re-indent was ACCEPTED by the old VERIFY rule because CRASH_LOOP did not count as bad for a METASTABLE prediction (false accept, kept as evidence; fixed in a21e143: any failure class rejects, whitespace-only patches are refused in 6a9163e); 6 three attempts failed (whitespace refused, go vet errors); 7 no-op (started while 6 was still in REPORT, saw DONE); 8 (70dc642) applied a near no-op change (request body passed to NewRequest) and VERIFY REJECTED it: CRASH_LOOP in the first repeat. Final: confirmed, correct mechanism class, no accepted fix. Ledgers of redos 2, 3, 4 and 6 were overwritten by the next redo (all ran 02:05-02:45 ET, inside the window, Fixer on qwen2.5:7b per the fix.json copies' timing); fixer token counts include cassette replays of identical requests.",
+   "first_summary": "/tmp/rl-detect2/preredo/inv_20261201030519_31364/summary.json",
+   "ledgers": [
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/llm_calls.json",
+    "/tmp/rl-detect2/preredo/inv_20261201030519_31364/redo5-oldverify.llm_calls.json"
+   ]
+  },
+  {
+   "target": "sinkhole",
+   "method": "sweep",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261130223029_52897",
+   "meta": [
+    "/tmp/rl-detect/meta/sh-sweep2.json"
+   ],
+   "notes": "--detect-only search baseline (no model, no mechanism, no Fixer)."
+  },
+  {
+   "target": "sinkhole",
+   "method": "team",
+   "runs_root": "/tmp/rl-detect/runs",
+   "investigation_id": "inv_20261201024726_11967",
+   "meta": [
+    "/tmp/rl-detect/meta/sh-team3c.json",
+    "/tmp/rl-detect2/meta/sh-team-resume.json",
+    "/tmp/rl-detect2/meta/sh-team-redo.json"
+   ],
+   "notes": "qwen2.5:3b live SUSPECT (7 candidates). First run failed after 21/40 runs (reset fleet: entry did not answer). --resume on a FAILED investigation is a no-op (sh-team-resume); added --redo-from TEST and continued (sh-team-redo, 20c1f45): 4 more candidates REFUTED, lb_failover (the truth class) UNRESOLVED when the 40-run budget ended. No confirmation. Earlier attempts not in this cell: sh-team3b inv_20261130235147_65016 (3b, 30/30 runs, no confirmation) and sh-team7b inv_20261201020525_67223 (recorded 7b hypotheses gave a single memory_gc candidate; reset-fleet failure after 5 runs)."
+  }
+ ]
+}

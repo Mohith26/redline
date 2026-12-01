@@ -1,0 +1,75 @@
+{
+  "axes": [
+    {
+      "lever": "duration_s",
+      "max": 75,
+      "min": 5,
+      "steps": 3,
+      "values": [
+        5,
+        40,
+        75
+      ]
+    },
+    {
+      "lever": "load",
+      "max": 1.88,
+      "min": 1,
+      "steps": 3,
+      "values": [
+        1,
+        1.44,
+        1.88
+      ]
+    }
+  ],
+  "cells_measured": 9,
+  "cells_total": 9,
+  "frontier": [
+    1.44,
+    1.44,
+    null
+  ],
+  "frontier_axis": "load",
+  "frontier_load": 1.5,
+  "grid": [
+    [
+      "STABLE",
+      "METASTABLE_LOAD_RECOVERABLE",
+      "METASTABLE_LOAD_RECOVERABLE"
+    ],
+    [
+      "STABLE",
+      "METASTABLE_LOAD_RECOVERABLE",
+      "METASTABLE_LOAD_RECOVERABLE"
+    ],
+    [
+      "STABLE",
+      "INCONCLUSIVE",
+      "INCONCLUSIVE"
+    ]
+  ],
+  "grid_steps": 3,
+  "hypothesis_id": "hyp_001_c48951ac",
+  "note": "3x3 grid (default 5x5; smaller only via REDLINE_EDGEMAP_STEPS for time); each cell is one trial with both lever values applied; UNMEASURED cells were not run (investigation deadline)",
+  "profile": "fast",
+  "run_ids": [
+    [
+      "inv_20261201025720_23895/trial/16",
+      "inv_20261201025720_23895/trial/17",
+      "inv_20261201025720_23895/trial/18"
+    ],
+    [
+      "inv_20261201025720_23895/trial/19",
+      "inv_20261201025720_23895/trial/20",
+      "inv_20261201025720_23895/trial/21"
+    ],
+    [
+      "inv_20261201025720_23895/trial/22",
+      "inv_20261201025720_23895/trial/23",
+      "inv_20261201025720_23895/trial/24"
+    ]
+  ],
+  "target": "timeoutcascade",
+  "ts": "2026-12-01T04:17:17Z"
+}
